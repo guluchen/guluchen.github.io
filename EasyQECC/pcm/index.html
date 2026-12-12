@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PCM library | EasyQECC</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../style.css" />
+  <link rel="stylesheet" href="catalog.css" />
+  <script src="catalog.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand library-back" href="../">EasyQECC</a>
+    <span class="mode-hint">PCM library</span>
+  </header>
+  <main class="catalog">
+    <h1>Parity-check matrices</h1>
+    <p class="catalog-intro">Download QEC Challenge stabilizer matrices with maximum check weight 4–6 and an exact code distance.</p>
+
+    <div class="catalog-filters" role="group" aria-label="Filter matrices">
+      <label for="matrix-search">Search code
+        <input id="matrix-search" type="search" placeholder="Code ID or [[n,k,d]]" />
+      </label>
+      <label for="matrix-weight">Maximum check weight
+        <select id="matrix-weight">
+          <option value="">All weights</option>
+          <option value="4">4</option>
+          <option value="5">5</option>
+          <option value="6">6</option>
+        </select>
+      </label>
+      <label for="matrix-type">Code type
+        <select id="matrix-type">
+          <option value="">All types</option>
+          <option value="CSS">CSS</option>
+          <option value="stabilizer">General stabilizer</option>
+        </select>
+      </label>
+    </div>
+
+    <p id="matrix-status" class="mode-hint" role="status">Loading matrices…</p>
+    <noscript><p>Enable JavaScript to browse the library, or open the <a href="catalog.json">catalog JSON</a>.</p></noscript>
+
+    <div class="catalog-scroll">
+      <table aria-label="QEC Challenge parity-check matrices">
+        <thead>
+          <tr>
+            <th scope="col">Code ID</th>
+            <th scope="col">[[n,k,d]]</th>
+            <th scope="col">Weight</th>
+            <th scope="col">Type</th>
+            <th scope="col">Distance evidence</th>
+            <th scope="col">File</th>
+          </tr>
+        </thead>
+        <tbody id="matrix-rows"></tbody>
+      </table>
+    </div>
+
+    <nav class="catalog-pages" aria-label="Catalog pages">
+      <button type="button" id="matrix-previous" disabled>Previous</button>
+      <button type="button" id="matrix-next" disabled>Next</button>
+    </nav>
+
+    <footer class="catalog-footer">
+      <a href="https://qecchallenge.com/">QEC Challenge</a>
+      <a href="catalog.json">Catalog JSON</a>
+      <a href="LICENSE.txt">Matrix license</a>
+    </footer>
+  </main>
+</body>
+</html>

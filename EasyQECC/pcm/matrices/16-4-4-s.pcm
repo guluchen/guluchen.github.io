@@ -1,0 +1,17 @@
+# [[16,4,4]] | maximum check weight 5 | stabilizer
+# QEC Challenge 16-4-4-s https://qecchallenge.com/codes/16-4-4-s.html
+# Exact distance evidence QEC Challenge certificate
+# QEC Challenge attribution @MicheldeMessieres
+# Original checks exported to Pauli strings under Apache License 2.0.
+XZIZYIIIIIIZIIII
+ZXZIIYIIZIIIIIII
+IZXZIIYIIZIIIIII
+ZIZXIIIYIIZIIIII
+IIIIIIIXIIYIYXZI
+IIIIXIIIIIIYIYXZ
+IIIIIXIIYIIIZIYX
+IIIIIIXIIYIIXZIY
+IIYIIIIXXXIIYIII
+IIIYXIIIIXXIIYII
+YIIIIXIIIIXXIIYI
+IYIIIIXIXIIXIIIY

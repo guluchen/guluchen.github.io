@@ -1,0 +1,19 @@
+# [[14,6,2]] | maximum check weight 6 | CSS
+# QEC Challenge 14-6-2 https://qecchallenge.com/codes/14-6-2.html
+# Exact distance evidence DistQLDPC CC
+# QEC Challenge attribution Zijian Liang Ke Liu Hao Song Yu-An Chen
+# Original checks exported to Pauli strings under Apache License 2.0.
+XXXIIIIXXXIIII
+IXIXXIIIXIXXII
+IIXIXXIIIXIXXI
+IIXXIIXIIXXIIX
+XIIIXIXXIIIXIX
+XIIXIXIXIIXIXI
+IXIIIXXIXIIIXX
+ZIIIZZIZIIIZZI
+ZZIIIIZZZIIIIZ
+ZIZZIIIZIZZIII
+IZIZIZIIZIZIZI
+IZZIZIIIZZIZII
+IIZIIZZIIZIIZZ
+IIIZZIZIIIZZIZ
