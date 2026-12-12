@@ -141,7 +141,7 @@ self.onmessage = async (ev) => {
     if (msg.type === "parseGraph") {
       await ensureReady();
       const json = parseGraphEl(msg.id || "custom", msg.el || "");
-      self.postMessage({ type: "graph", graph: JSON.parse(json) });
+      self.postMessage({ type: "graph", requestId: msg.requestId, graph: JSON.parse(json) });
       return;
     }
     if (msg.type === "solve") {
@@ -180,6 +180,7 @@ self.onmessage = async (ev) => {
   } catch (e) {
     self.postMessage({
       type: "error",
+      requestId: msg.requestId,
       message: String(e && e.message ? e.message : e),
     });
   }

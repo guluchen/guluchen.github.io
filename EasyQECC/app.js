@@ -17,7 +17,7 @@ const COLORS = {
 
 const SESSION_KEY = "easyqecc-demo-live-v5";
 /** Bump when static catalog/assets change so Pages CDN cannot serve stale JSON. */
-const ASSET_V = "20261213-auto-pcm";
+const ASSET_V = "20261213-auto-pcm2";
 const DEFAULT_PRESET_ID = "iqm-aphrodite-54";
 const DEFAULT_PLACE_CODE = "examples/matrices/surface-9-1-3.pcm";
 /** Default custom edge list (same as examples/graphs/grid-5x5.el). */
@@ -99,6 +99,7 @@ const state = {
   backend: null,
   worker: null,
   workerReady: null,
+  graphParseId: 0,
   /** Bumped to ignore stale worker message listeners (Cancel / re-Run). */
   wasmRunId: 0,
   cancelWasmRun: null,
@@ -1060,11 +1061,13 @@ function workerReady() {
 
 function workerParseGraph(id, elText) {
   const w = ensureWorker();
+  const requestId = ++state.graphParseId;
   return workerReady().then(
     () =>
       new Promise((resolve, reject) => {
         const onMsg = (ev) => {
           const msg = ev.data || {};
+          if (msg.requestId !== requestId) return;
           if (msg.type === "graph") {
             w.removeEventListener("message", onMsg);
             resolve(msg.graph);
@@ -1074,7 +1077,7 @@ function workerParseGraph(id, elText) {
           }
         };
         w.addEventListener("message", onMsg);
-        w.postMessage({ type: "parseGraph", id, el: elText });
+        w.postMessage({ type: "parseGraph", requestId, id, el: elText });
       })
   );
 }
@@ -1096,6 +1099,7 @@ async function previewCustomGraph() {
     } else {
       g = await workerParseGraph("custom", text);
     }
+    if (el("presetSelect").value !== "custom" || el("customEl").value !== text) return;
     state.graphEl.custom = text;
     const hadCoords = !!(g.coords && g.coords.length === g.n_vertices);
     g.coords = resolveGraphCoords(g, text);
@@ -1543,8 +1547,8 @@ async function runLiveWasm(body) {
       else resolve();
     };
     const onMsg = (ev) => {
-      if (runId !== state.wasmRunId) return;
       const msg = ev.data || {};
+      if (runId !== state.wasmRunId || msg.requestId != null) return;
       if (msg.type === "event" && msg.event) {
         handleEvent(msg.event);
         return;
