@@ -1,0 +1,34 @@
+"""Build EasyQECC's best-first weight-4 and weight-4-and-6 PCM indexes."""
+from collections import Counter
+from fractions import Fraction
+import json
+from pathlib import Path
+
+pcm = Path(__file__).resolve().parents[1] / "EasyQECC/pcm"
+catalog = json.loads((pcm / "catalog.json").read_text())
+entries = []
+for row in catalog:
+    weight = row["weight"]
+    if weight not in (4, 6):
+        continue
+    payload = (pcm / "matrices" / f"{row['id']}.pcm").read_bytes()
+    counts = Counter(
+        len(line) - line.count(b"I")
+        for line in payload.splitlines()
+        if line and not line.startswith(b"#")
+    )
+    if max(counts) != weight:
+        raise ValueError(f"wrong maximum check weight for {row['id']}")
+    entries.append({
+        "id": row["id"], "n": row["n"], "k": row["k"], "d": row["d"],
+        "weight": weight, "type": row["type"], "m": sum(counts.values()),
+        "checksAtLeast": [sum(count for w, count in counts.items() if w >= threshold)
+                          for threshold in range(1, weight + 1)],
+    })
+
+entries.sort(key=lambda row: (-Fraction(row["k"] * row["d"] ** 2, row["n"]), row["id"]))
+for name, weights in (("weight-4", {4}), ("weight-4-6", {4, 6})):
+    index = [entry for entry in entries if entry["weight"] in weights]
+    lines = ",\n".join(json.dumps(entry, separators=(",", ":")) for entry in index)
+    (pcm / f"place-{name}.json").write_text(f"[\n{lines}\n]\n")
+    print(f"{name}: {len(index)} matrices")
