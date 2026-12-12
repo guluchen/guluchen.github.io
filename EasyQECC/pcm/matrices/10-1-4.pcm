@@ -1,0 +1,14 @@
+# [[10,1,4]] | maximum check weight 4 | stabilizer
+# QEC Challenge 10-1-4 https://qecchallenge.com/codes/10-1-4.html
+# Exact distance evidence DistQLDPC CC
+# QEC Challenge attribution @WillyNilsson
+# Original checks exported to Pauli strings under Apache License 2.0.
+XIIIIIZIZZ
+IXZIZIIIIZ
+IZXIIZZIII
+IIXXXIIIZI
+YIIIIXYZII
+XIIZZIIXII
+IXIXIYIYII
+IIIIZYXIYI
+ZIXIIIIYIY

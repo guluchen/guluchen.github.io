@@ -1,0 +1,10 @@
+# [[8,3,2]] | maximum check weight 4 | CSS
+# QEC Challenge 8-3-2 https://qecchallenge.com/codes/8-3-2.html
+# Exact distance evidence DistQLDPC CC
+# QEC Challenge attribution @mathysrennela
+# Original checks exported to Pauli strings under Apache License 2.0.
+XXXXIIII
+IIIIXXXX
+XXIIXXII
+ZZZZIIII
+IIIIZZZZ
