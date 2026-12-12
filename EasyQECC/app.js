@@ -17,7 +17,7 @@ const COLORS = {
 
 const SESSION_KEY = "easyqecc-demo-live-v5";
 /** Bump when static catalog/assets change so Pages CDN cannot serve stale JSON. */
-const ASSET_V = "20261103i";
+const ASSET_V = "20261213-auto-pcm";
 const DEFAULT_PRESET_ID = "iqm-aphrodite-54";
 const DEFAULT_PLACE_CODE = "examples/matrices/surface-9-1-3.pcm";
 /** Default custom edge list (same as examples/graphs/grid-5x5.el). */
@@ -101,6 +101,7 @@ const state = {
   workerReady: null,
   /** Bumped to ignore stale worker message listeners (Cancel / re-Run). */
   wasmRunId: 0,
+  cancelWasmRun: null,
   /** Cached .el text for WASM Live (keyed by preset id). */
   graphEl: {},
   presets: [],
@@ -1535,6 +1536,12 @@ async function runLiveWasm(body) {
   updateRunBadge();
   saveLiveSession();
   await new Promise((resolve, reject) => {
+    const finish = (error) => {
+      w.removeEventListener("message", onMsg);
+      state.cancelWasmRun = null;
+      if (error) reject(error);
+      else resolve();
+    };
     const onMsg = (ev) => {
       if (runId !== state.wasmRunId) return;
       const msg = ev.data || {};
@@ -1543,16 +1550,19 @@ async function runLiveWasm(body) {
         return;
       }
       if (msg.type === "solveDone") {
-        w.removeEventListener("message", onMsg);
-        if (runId === state.wasmRunId) resolve();
+        finish();
         return;
       }
       if (msg.type === "error") {
-        w.removeEventListener("message", onMsg);
-        if (runId === state.wasmRunId) {
-          reject(new Error(msg.message || "wasm solve failed"));
-        }
+        finish(new Error(msg.message || "wasm solve failed"));
       }
+    };
+    state.cancelWasmRun = () => {
+      state.wasmRunId += 1;
+      w.terminate();
+      state.worker = null;
+      state.workerReady = null;
+      finish();
     };
     w.addEventListener("message", onMsg);
     w.postMessage({ type: "solve", request: body });
@@ -1609,7 +1619,8 @@ async function runLive() {
     } else {
       await loadGraph(graphId);
     }
-    if (state.backend !== "http") {
+    const autoPcm = body.matrix === "qecchallenge:auto";
+    if (state.backend !== "http" || autoPcm) {
       if (!body.el) {
         body.el = state.graphEl[graphId];
         if (!body.el) {
@@ -1739,7 +1750,7 @@ function handleEvent(ev) {
         );
       }
     }
-    if (ev.status === "found" && el("saveCase").checked) {
+    if (ev.status === "found" && el("saveCase").checked && !ev.params?.auto_pcm) {
       liveLog("Saved into Static cases (if server write succeeded).", "ok");
       refreshCatalog().then(() => {
         if (state.mode === "static") fillCaseSelect();
@@ -1759,7 +1770,9 @@ function handleEvent(ev) {
 async function cancelJob() {
   const id = state.jobId;
   liveLog("Cancelling…", "info");
-  if (state.backend === "wasm" || id === "wasm") {
+  if (id === "wasm" && state.cancelWasmRun) {
+    state.cancelWasmRun();
+  } else if (state.backend === "wasm" || id === "wasm") {
     try {
       // Drop stale worker listeners so Progress lines are not duplicated.
       state.wasmRunId += 1;

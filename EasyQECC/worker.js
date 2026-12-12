@@ -1,6 +1,7 @@
 /* EasyQECC Live Web Worker: Rust encode WASM + JS CaDiCaL (cadical-wasm). */
 
 import { Cadical, createModule } from "./vendor/cadical-wasm/index.js";
+import { AUTO_PCM, findBestPcm } from "./auto-pcm.js?v=20261213-auto-pcm";
 import init, {
   setSatBridge,
   runSolve,
@@ -16,6 +17,7 @@ let solver = null;
 let cadicalMod = null;
 let cancelled = false;
 let deadlineMs = null;
+let placementDeadlineMs = null;
 let timedOut = false;
 
 function pastDeadline() {
@@ -86,7 +88,7 @@ function wireBridge() {
     (lit) => solver.value(lit),
     (ms) => {
       timedOut = false;
-      deadlineMs = performance.now() + Number(ms);
+      deadlineMs = Math.min(performance.now() + Number(ms), placementDeadlineMs ?? Infinity);
       ensureTerminate();
     },
     () => {
@@ -110,7 +112,7 @@ async function ensureReady() {
       },
     });
     // Query string forces browsers/CDNs to fetch the wasm that matches this page build.
-    await init(new URL(`./pkg/easyqecc_wasm_bg.wasm?v=${ASSET_V}`, import.meta.url));
+    await init(new URL(`./pkg/auto-pcm/easyqecc_wasm_bg.wasm?v=${ASSET_V}`, import.meta.url));
     wireBridge();
   })();
   return ready;
@@ -148,15 +150,30 @@ self.onmessage = async (ev) => {
       timedOut = false;
       deadlineMs = null;
       const req = msg.request || {};
-      runSolve(JSON.stringify(req), (evJson) => {
-        let event;
-        try {
-          event = JSON.parse(evJson);
-        } catch (_) {
-          event = { type: "error", message: String(evJson) };
-        }
-        self.postMessage({ type: "event", event });
-      });
+      const report = (event) => self.postMessage({ type: "event", event });
+      if (req.mode === "place" && req.matrix === AUTO_PCM) {
+        const graph = JSON.parse(parseGraphEl(req.graph, req.el));
+        const result = await findBestPcm(graph, req, {
+          assetVersion: ASSET_V,
+          report,
+          solve(candidate) {
+            let outcome;
+            placementDeadlineMs = performance.now() + candidate.timeout_secs * 1000;
+            try {
+              runSolve(JSON.stringify(candidate), (raw) => {
+                const event = JSON.parse(raw);
+                if (["done", "error", "cancelled"].includes(event.type)) outcome = event;
+              });
+              return outcome;
+            } finally {
+              placementDeadlineMs = null;
+            }
+          },
+        });
+        report(result);
+      } else {
+        runSolve(JSON.stringify(req), (raw) => report(JSON.parse(raw)));
+      }
       self.postMessage({ type: "solveDone" });
       return;
     }
