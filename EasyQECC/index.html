@@ -149,7 +149,13 @@
             <option value="examples/matrices/css-15-7-3.pcm">CSS [[15,7,3]]</option>
             <option value="examples/matrices/css-18-1-3.pcm">CSS [[18,1,3]]</option>
           </select>
-          <p class="mode-hint">Auto tries compatible weight-4 and weight-6 codes in kd²/n order using the selected placement constraints.</p>
+          <div id="autoPcmParams" class="hidden">
+            <label for="autoKMin">Minimum logical qubits k</label>
+            <input id="autoKMin" type="number" min="1" step="1" value="1" required />
+            <label for="autoDMin">Minimum distance d</label>
+            <input id="autoDMin" type="number" min="1" step="1" value="1" required />
+            <p class="mode-hint">Eligible codes are tried from highest to lowest kd²/n.</p>
+          </div>
         </div>
 
         <div class="checks">
@@ -198,6 +204,6 @@
     </aside>
   </main>
 
-  <script src="app.js?v=20261213-auto-pcm2"></script>
+  <script src="app.js?v=20261213-auto-pcm-min-k-d"></script>
 </body>
 </html>

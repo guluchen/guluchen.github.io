@@ -17,9 +17,10 @@ const COLORS = {
 
 const SESSION_KEY = "easyqecc-demo-live-v5";
 /** Bump when static catalog/assets change so Pages CDN cannot serve stale JSON. */
-const ASSET_V = "20261213-auto-pcm2";
+const ASSET_V = "20261213-auto-pcm-min-k-d";
 const DEFAULT_PRESET_ID = "iqm-aphrodite-54";
 const DEFAULT_PLACE_CODE = "examples/matrices/surface-9-1-3.pcm";
+const AUTO_PCM = "qecchallenge:auto";
 /** Default custom edge list (same as examples/graphs/grid-5x5.el). */
 const DEFAULT_CUSTOM_EL = `# name: grid-5x5
 # 5x5 grid 4-neighbor (row-major 0..24)
@@ -177,6 +178,8 @@ function saveLiveSession() {
         nFixed: el("nFixed")?.value,
         kFixed: el("kFixed")?.value,
         placeCode: el("placeCode")?.value,
+        autoKMin: el("autoKMin")?.value,
+        autoDMin: el("autoDMin")?.value,
         distanceMode: el("distanceMode")?.value,
         css: el("css")?.checked,
         distinct: el("distinct")?.checked,
@@ -216,6 +219,8 @@ function applyRestoredForm(form) {
   if (form.placeCode && [...el("placeCode").options].some((o) => o.value === form.placeCode)) {
     el("placeCode").value = form.placeCode;
   }
+  if (form.autoKMin != null) el("autoKMin").value = form.autoKMin;
+  if (form.autoDMin != null) el("autoDMin").value = form.autoDMin;
   if (form.distanceMode && [...el("distanceMode").options].some((o) => o.value === form.distanceMode)) {
     el("distanceMode").value = form.distanceMode;
   }
@@ -679,6 +684,8 @@ function snapshotLiveForm() {
     nFixed: el("nFixed").value,
     kFixed: el("kFixed").value,
     placeCode: el("placeCode").value,
+    autoKMin: el("autoKMin").value,
+    autoDMin: el("autoDMin").value,
     distanceMode: el("distanceMode").value,
     css: el("css").checked,
     distinct: el("distinct").checked,
@@ -704,6 +711,8 @@ function applyFormSnapshot(s) {
       el("placeCode").value = placeCode;
     }
   }
+  el("autoKMin").value = s.autoKMin ?? "1";
+  el("autoDMin").value = s.autoDMin ?? "1";
   if (s.distanceMode && [...el("distanceMode").options].some((o) => o.value === s.distanceMode)) {
     el("distanceMode").value = s.distanceMode;
   }
@@ -737,6 +746,8 @@ function setStaticChrome(on) {
     "nFixed",
     "kFixed",
     "placeCode",
+    "autoKMin",
+    "autoDMin",
     "distanceMode",
     "css",
     "distinct",
@@ -927,6 +938,8 @@ function syncTaskParams() {
   }
   el("fixedParams").classList.toggle("hidden", mode !== "fixed");
   el("placeParams").classList.toggle("hidden", mode !== "place");
+  const autoPcm = mode === "place" && el("placeCode").value === AUTO_PCM;
+  el("autoPcmParams").classList.toggle("hidden", !autoPcm);
   el("distanceParams").classList.toggle("hidden", mode === "place");
 }
 
@@ -1575,6 +1588,10 @@ async function runLiveWasm(body) {
 
 async function runLive() {
   if (state.mode !== "live") setMode("live");
+  const mode = el("runMode").value;
+  const matrix = mode === "place" ? el("placeCode").value || DEFAULT_PLACE_CODE : null;
+  const autoPcm = matrix === AUTO_PCM;
+  if (autoPcm && (!el("autoKMin").reportValidity() || !el("autoDMin").reportValidity())) return;
   clearLiveLog();
   state.live.layout = null;
   Object.assign(state.live, pcmFieldsFromLayout(null));
@@ -1584,7 +1601,7 @@ async function runLive() {
   const graphId = el("presetSelect").value;
   const body = {
     graph: graphId,
-    mode: el("runMode").value,
+    mode,
     distance_mode: el("distanceMode").value || "cegar-distqldpc",
     css: el("css").checked,
     distinct_ancilla: el("distinct").checked,
@@ -1611,8 +1628,10 @@ async function runLive() {
     body.n = Number(el("nFixed").value);
     body.k = Number(el("kFixed").value);
   }
-  if (body.mode === "place") {
-    body.matrix = el("placeCode").value || DEFAULT_PLACE_CODE;
+  if (matrix) body.matrix = matrix;
+  if (autoPcm) {
+    body.auto_k_min = el("autoKMin").valueAsNumber;
+    body.auto_d_min = el("autoDMin").valueAsNumber;
   }
 
   el("runBtn").disabled = true;
@@ -1623,7 +1642,6 @@ async function runLive() {
     } else {
       await loadGraph(graphId);
     }
-    const autoPcm = body.matrix === "qecchallenge:auto";
     if (state.backend !== "http" || autoPcm) {
       if (!body.el) {
         body.el = state.graphEl[graphId];
@@ -1804,6 +1822,12 @@ async function cancelJob() {
 el("modeLive").addEventListener("click", () => setMode("live"));
 el("modeStatic").addEventListener("click", () => setMode("static"));
 el("runMode").addEventListener("change", syncTaskParams);
+el("placeCode").addEventListener("change", () => {
+  syncTaskParams();
+  saveLiveSession();
+});
+el("autoKMin").addEventListener("change", saveLiveSession);
+el("autoDMin").addEventListener("change", saveLiveSession);
 el("distanceMode").addEventListener("change", () => {
   // DistQLDPC path is CSS-only; keep the checkbox aligned with the CLI default.
   if (el("distanceMode").value === "cegar-distqldpc") el("css").checked = true;

@@ -17,7 +17,9 @@ export function eligibleMatrices(index, graph, request) {
   // high-degree checks also need separate vertices at each degree threshold.
   return index.filter((code) => {
     const ancillas = request.distinct_ancilla ? code.m : 1;
-    return code.n + ancillas + code.m * flags <= graph.n_vertices
+    return code.k >= (request.auto_k_min ?? 1)
+      && code.d >= (request.auto_d_min ?? 1)
+      && code.n + ancillas + code.m * flags <= graph.n_vertices
       && code.weight + flags <= maximum
       && (!request.css || code.type === "CSS")
       && (!request.distinct_ancilla || code.checksAtLeast.every(
@@ -65,7 +67,8 @@ export async function findBestPcm(graph, request, { assetVersion, solve, report 
   try {
     const index = await (await asset(`place-${indexName}.json`)).json();
     const candidates = eligibleMatrices(index, graph, request);
-    report({ type: "status", message: `Auto PCM · max degree ${maximum} · ${pool} · ${candidates.length} eligible` });
+    const minimums = `k ≥ ${request.auto_k_min ?? 1}, d ≥ ${request.auto_d_min ?? 1}`;
+    report({ type: "status", message: `Auto PCM · max degree ${maximum} · ${pool} · ${minimums} · ${candidates.length} eligible` });
     for (const [i, code] of candidates.entries()) {
       pending = code;
       if (performance.now() >= deadline) return timedOut();
@@ -92,7 +95,7 @@ export async function findBestPcm(graph, request, { assetVersion, solve, report 
       }
       return result || { type: "error", message: `Placement status unavailable for ${code.id}.` };
     }
-    return done("none", "No PCM in this catalog fits the graph and selected placement constraints.");
+    return done("none", `No PCM with ${minimums} fits the graph and selected placement constraints.`);
   } catch (error) {
     if (controller.signal.aborted) return timedOut();
     throw error;
