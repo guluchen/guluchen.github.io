@@ -1,9 +1,11 @@
 /** Best-first placement of exact-distance QEC Challenge matrices. */
 export const AUTO_PCM = "qecchallenge:auto";
 
-export function placementIndex(maxDegree) {
-  if (maxDegree < 4) return null;
-  return maxDegree < 6 ? "weight-4" : "weight-4-6";
+export function placementIndex(maxCheckWeight) {
+  if (maxCheckWeight < 4) return null;
+  if (maxCheckWeight < 5) return "weight-4";
+  if (maxCheckWeight < 6) return "weight-4-5";
+  return "weight-4-6";
 }
 
 export function eligibleMatrices(index, graph, request) {
@@ -38,16 +40,22 @@ export async function findBestPcm(graph, request, { assetVersion, solve, report 
     throw new Error("The browser solver did not supply placement degrees. Reload the demo.");
   }
   const maximum = Math.max(0, ...graph.placement_degrees);
-  const indexName = placementIndex(maximum);
+  const flags = request.flags_per_ancilla || 0;
+  const maxCheckWeight = Math.max(0, maximum - flags);
+  const indexName = placementIndex(maxCheckWeight);
   if (!indexName) {
-    return done("none", `Maximum degree ${maximum} is below the catalog’s minimum check weight of 4.`);
+    return done("none", `Maximum degree ${maximum} with ${flags} flags per ancilla allows check weight at most ${maxCheckWeight}. The catalog starts at weight 4.`);
   }
 
   const controller = new AbortController();
   const duration = (request.timeout_secs > 0 ? request.timeout_secs : 90) * 1000;
   const deadline = performance.now() + duration;
   const timer = setTimeout(() => controller.abort(), duration);
-  const pool = indexName === "weight-4" ? "weight 4" : "weights 4 and 6";
+  const pool = {
+    "weight-4": "weight 4",
+    "weight-4-5": "weights 4 and 5",
+    "weight-4-6": "weights 4 and 6",
+  }[indexName];
   let pending = null;
 
   async function asset(path) {
