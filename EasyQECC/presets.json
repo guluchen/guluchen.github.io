@@ -107,6 +107,30 @@
       "id": "trihex-6",
       "label": "Trihex 6",
       "n_qubits": 28
+    },
+    {
+      "group": "local",
+      "id": "trihex-9",
+      "label": "Trihex 9 (3×3)",
+      "n_qubits": 39
+    },
+    {
+      "group": "local",
+      "id": "trihex-16",
+      "label": "Trihex 16 (4×4)",
+      "n_qubits": 64
+    },
+    {
+      "group": "local",
+      "id": "trihex-25",
+      "label": "Trihex 25 (5×5)",
+      "n_qubits": 95
+    },
+    {
+      "group": "local",
+      "id": "trihex-36",
+      "label": "Trihex 36 (6×6)",
+      "n_qubits": 132
     }
   ]
 }
