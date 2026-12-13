@@ -17,7 +17,7 @@ const COLORS = {
 
 const SESSION_KEY = "easyqecc-demo-live-v5";
 /** Bump when static catalog/assets change so Pages CDN cannot serve stale JSON. */
-const ASSET_V = "20261213-trihex";
+const ASSET_V = "20261213-solver-status";
 const DEFAULT_PRESET_ID = "iqm-aphrodite-54";
 const DEFAULT_PLACE_CODE = "examples/matrices/surface-9-1-3.pcm";
 const AUTO_PCM = "qecchallenge:auto";
@@ -1553,9 +1553,15 @@ async function runLiveWasm(body) {
   updateRunBadge();
   saveLiveSession();
   await new Promise((resolve, reject) => {
-    const finish = (error) => {
+    const finish = (error, discardWorker = false) => {
       w.removeEventListener("message", onMsg);
+      w.removeEventListener("error", onError);
       state.cancelWasmRun = null;
+      if (discardWorker) {
+        w.terminate();
+        state.worker = null;
+        state.workerReady = null;
+      }
       if (error) reject(error);
       else resolve();
     };
@@ -1564,6 +1570,7 @@ async function runLiveWasm(body) {
       if (runId !== state.wasmRunId || msg.requestId != null) return;
       if (msg.type === "event" && msg.event) {
         handleEvent(msg.event);
+        if (msg.event.code === "browser-solver-failure") finish(null, true);
         return;
       }
       if (msg.type === "solveDone") {
@@ -1574,14 +1581,15 @@ async function runLiveWasm(body) {
         finish(new Error(msg.message || "wasm solve failed"));
       }
     };
+    const onError = (event) => {
+      finish(new Error(event.message || "The browser solver worker stopped."), true);
+    };
     state.cancelWasmRun = () => {
       state.wasmRunId += 1;
-      w.terminate();
-      state.worker = null;
-      state.workerReady = null;
-      finish();
+      finish(null, true);
     };
     w.addEventListener("message", onMsg);
+    w.addEventListener("error", onError);
     w.postMessage({ type: "solve", request: body });
   });
 }
