@@ -1,4 +1,4 @@
-"""Build EasyQECC's best-first weight-4 and weight-4-and-6 PCM indexes."""
+"""Build the best-first PCM indexes for EasyQECC's placement degree limits."""
 from collections import Counter
 from fractions import Fraction
 import json
@@ -9,7 +9,7 @@ catalog = json.loads((pcm / "catalog.json").read_text())
 entries = []
 for row in catalog:
     weight = row["weight"]
-    if weight not in (4, 6):
+    if weight not in (4, 5, 6):
         continue
     payload = (pcm / "matrices" / f"{row['id']}.pcm").read_bytes()
     counts = Counter(
@@ -27,7 +27,7 @@ for row in catalog:
     })
 
 entries.sort(key=lambda row: (-Fraction(row["k"] * row["d"] ** 2, row["n"]), row["id"]))
-for name, weights in (("weight-4", {4}), ("weight-4-6", {4, 6})):
+for name, weights in (("weight-4", {4}), ("weight-4-5", {4, 5}), ("weight-4-6", {4, 6})):
     index = [entry for entry in entries if entry["weight"] in weights]
     lines = ",\n".join(json.dumps(entry, separators=(",", ":")) for entry in index)
     (pcm / f"place-{name}.json").write_text(f"[\n{lines}\n]\n")

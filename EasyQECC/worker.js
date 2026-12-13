@@ -1,7 +1,7 @@
 /* EasyQECC Live Web Worker: Rust encode WASM + JS CaDiCaL (cadical-wasm). */
 
 import { Cadical, createModule } from "./vendor/cadical-wasm/index.js";
-import { AUTO_PCM, findBestPcm } from "./auto-pcm.js?v=20261213-solver-status";
+import { AUTO_PCM, findBestPcm } from "./auto-pcm.js?v=20261214-flag-weight";
 import init, {
   setSatBridge,
   runSolve,
