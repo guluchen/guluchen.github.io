@@ -1,7 +1,7 @@
 /* EasyQECC Live Web Worker: Rust encode WASM + JS CaDiCaL (cadical-wasm). */
 
 import { Cadical, createModule } from "./vendor/cadical-wasm/index.js";
-import { AUTO_PCM, findBestPcm } from "./auto-pcm.js?v=20261213-auto-pcm-min-k-d";
+import { AUTO_PCM, findBestPcm } from "./auto-pcm.js?v=20261213-solver-status";
 import init, {
   setSatBridge,
   runSolve,
@@ -19,6 +19,7 @@ let cancelled = false;
 let deadlineMs = null;
 let placementDeadlineMs = null;
 let timedOut = false;
+let solverFailure = null;
 
 function pastDeadline() {
   return deadlineMs != null && performance.now() >= deadlineMs;
@@ -37,31 +38,37 @@ function ensureTerminate() {
 }
 
 function resetSolver() {
-  if (solver) {
-    try {
-      solver.dispose();
-    } catch (_) {
-      /* ignore */
-    }
-  }
+  if (solver) solver.dispose();
   solver = new Cadical(cadicalMod, { quiet: 1 });
   ensureTerminate();
   timedOut = false;
   deadlineMs = null;
 }
 
+function recordSolverFailure(stage, error) {
+  solverFailure ??= `Browser solver failed ${stage}: ${String(error?.message || error)}`;
+}
+
 function wireBridge() {
   setSatBridge(
     () => {
-      resetSolver();
+      try {
+        resetSolver();
+      } catch (error) {
+        recordSolverFailure("during initialization", error);
+        throw error;
+      }
     },
     (lits) => {
-      const arr = [];
-      for (let i = 0; i < lits.length; i++) arr.push(lits[i]);
-      solver.addClause(arr);
+      if (solverFailure) return;
+      try {
+        solver.addClause(lits);
+      } catch (error) {
+        recordSolverFailure("while loading constraints", error);
+      }
     },
     (assumps) => {
-      if (cancelled) return "unknown";
+      if (cancelled || solverFailure) return "unknown";
       if (pastDeadline()) {
         timedOut = true;
         try {
@@ -77,19 +84,27 @@ function wireBridge() {
         for (let i = 0; i < assumps.length; i++) a.push(assumps[i]);
         opts.assumptions = a;
       }
-      const status = solver.solve(opts);
-      // If CaDiCaL returned unknown after the wall deadline, mark timeout even
-      // when the terminate callback was late to fire.
-      if (status === "unknown" && (cancelled || pastDeadline() || timedOut)) {
-        if (!cancelled && (pastDeadline() || timedOut)) timedOut = true;
+      try {
+        const status = solver.solve(opts);
+        if (status === "unknown" && !cancelled && pastDeadline()) timedOut = true;
+        return status;
+      } catch (error) {
+        recordSolverFailure("during CaDiCaL search", error);
+        return "unknown";
       }
-      return status;
     },
-    (lit) => solver.value(lit),
+    (lit) => {
+      if (solverFailure) return false;
+      try {
+        return solver.value(lit);
+      } catch (error) {
+        recordSolverFailure("while reading the layout", error);
+        return false;
+      }
+    },
     (ms) => {
       timedOut = false;
       deadlineMs = Math.min(performance.now() + Number(ms), placementDeadlineMs ?? Infinity);
-      ensureTerminate();
     },
     () => {
       deadlineMs = null;
@@ -116,6 +131,21 @@ async function ensureReady() {
     wireBridge();
   })();
   return ready;
+}
+
+function runBrowserSolve(request, report) {
+  solverFailure = null;
+  try {
+    runSolve(JSON.stringify(request), (raw) => {
+      if (!solverFailure) report(JSON.parse(raw));
+    });
+  } catch (error) {
+    if (!(error instanceof WebAssembly.RuntimeError)) throw error;
+    recordSolverFailure("in WebAssembly", error);
+  }
+  if (solverFailure) {
+    report({ type: "error", code: "browser-solver-failure", message: solverFailure });
+  }
 }
 
 self.onmessage = async (ev) => {
@@ -160,8 +190,7 @@ self.onmessage = async (ev) => {
             let outcome;
             placementDeadlineMs = performance.now() + candidate.timeout_secs * 1000;
             try {
-              runSolve(JSON.stringify(candidate), (raw) => {
-                const event = JSON.parse(raw);
+              runBrowserSolve(candidate, (event) => {
                 if (["done", "error", "cancelled"].includes(event.type)) outcome = event;
               });
               return outcome;
@@ -172,7 +201,7 @@ self.onmessage = async (ev) => {
         });
         report(result);
       } else {
-        runSolve(JSON.stringify(req), (raw) => report(JSON.parse(raw)));
+        runBrowserSolve(req, report);
       }
       self.postMessage({ type: "solveDone" });
       return;

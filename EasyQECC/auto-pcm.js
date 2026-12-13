@@ -83,7 +83,16 @@ export async function findBestPcm(graph, request, { assetVersion, solve, report 
         matrix_text: matrixText,
         timeout_secs: remaining / 1000,
       });
+      if (result?.code === "browser-solver-failure") {
+        return {
+          ...result,
+          message: `${result.message}. Placement of ${code.id} is still undetermined.`,
+        };
+      }
       if (performance.now() >= deadline) return timedOut();
+      if (result?.type === "error" && result.message === "solver interrupted") {
+        return done("interrupted", `CaDiCaL stopped before deciding ${code.id}. The highest-scoring placement is still undetermined.`);
+      }
       if (result?.type === "done" && result.status === "none") continue;
       if (result?.type === "done" && result.status === "timeout") return timedOut();
       if (result?.type === "done" && result.status === "found") {
