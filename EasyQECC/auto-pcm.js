@@ -30,6 +30,68 @@ export function eligibleMatrices(index, graph, request) {
   });
 }
 
+// The catalog contains matrices with maximum check weight at most 6.
+const CATALOG_MAX_WEIGHT = 6;
+
+function sharedNeighborsByWeight(graph, flags) {
+  const degree = graph.placement_degrees;
+  const vertexIndex = new Map(graph.vertices.map((id, index) => [id, index]));
+  const neighbors = degree.map(() => new Set());
+  for (const [a, b] of graph.edges) {
+    const u = vertexIndex.get(a);
+    const v = vertexIndex.get(b);
+    neighbors[u].add(v);
+    neighbors[v].add(u);
+  }
+  // Graph JSON lists hard edges. Any additional potential AMO edge at
+  // either endpoint can add at most one to the size of the intersection.
+  const extra = degree.map((d, v) => d - neighbors[v].size);
+  const capacity = degree.map(d => Math.min(CATALOG_MAX_WEIGHT, d - flags));
+  const shared = Array.from({ length: CATALOG_MAX_WEIGHT + 2 },
+    () => new Uint8Array(CATALOG_MAX_WEIGHT + 2));
+
+  for (let u = 0; u < degree.length; u++) {
+    const a = capacity[u];
+    if (a < 1) continue;
+    for (let v = u + 1; v < degree.length; v++) {
+      const b = capacity[v];
+      if (b < 1) continue;
+      const limit = Math.min(a, b);
+      if (shared[a][b] >= limit) continue;
+
+      const [small, large] = neighbors[u].size <= neighbors[v].size
+        ? [neighbors[u], neighbors[v]] : [neighbors[v], neighbors[u]];
+      let common = extra[u] + extra[v];
+      for (const w of small) {
+        if (common >= limit) break;
+        if (large.has(w)) common++;
+      }
+      const bound = Math.min(limit, common);
+      if (bound > shared[a][b]) shared[a][b] = shared[b][a] = bound;
+    }
+  }
+
+  // A pair with more capacity can also host lighter checks.
+  for (let a = CATALOG_MAX_WEIGHT; a >= 1; a--) {
+    for (let b = CATALOG_MAX_WEIGHT; b >= 1; b--) {
+      shared[a][b] = Math.max(shared[a][b], shared[a + 1][b], shared[a][b + 1]);
+    }
+  }
+  return shared;
+}
+
+export function filterBySharedNeighbors(candidates, graph, request) {
+  if (candidates.length === 0) return candidates;
+  const flags = request.flags_per_ancilla || 0;
+  const maximum = Math.max(0, ...graph.placement_degrees);
+  const shared = sharedNeighborsByWeight(graph, flags);
+  return candidates.filter(code => (code.checkOverlaps ?? []).every(([a, b, overlap]) =>
+    overlap <= shared[a][b]
+    // On a shared ancilla, both supports and both sets of flags must fit.
+    || (!request.distinct_ancilla && a + b - overlap + 2 * flags <= maximum)
+  ));
+}
+
 function done(status, message) {
   return { type: "done", status, message };
 }
@@ -74,9 +136,12 @@ export async function findBestPcm(graph, request, { assetVersion, solve, report 
 
   try {
     const index = await (await asset(`place-${indexName}.json`)).json();
-    const candidates = eligibleMatrices(index, graph, request);
+    const degreeEligible = eligibleMatrices(index, graph, request);
+    const candidates = filterBySharedNeighbors(degreeEligible, graph, request);
+    const skipped = degreeEligible.length - candidates.length;
     const minimums = `k ≥ ${request.auto_k_min ?? 1}, d ≥ ${request.auto_d_min ?? 1}`;
     report({ type: "status", message: `Auto PCM · max degree ${maximum} · ${pool} · ${minimums} · ${candidates.length} eligible` });
+    if (skipped) report({ type: "status", message: `Shared-neighbor check skipped ${skipped} incompatible PCM candidates before SAT.` });
     for (const [i, code] of candidates.entries()) {
       pending = code;
       if (performance.now() >= deadline) return timedOut();
