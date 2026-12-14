@@ -1,4 +1,5 @@
 /** Best-first placement of exact-distance QEC Challenge matrices. */
+import { PLANAR_HARDWARE } from "./planar-hardware.js?v=20261215-planar";
 export const AUTO_PCM = "qecchallenge:auto";
 
 export function placementIndex(maxCheckWeight) {
@@ -92,6 +93,16 @@ export function filterBySharedNeighbors(candidates, graph, request) {
   ));
 }
 
+async function hasPrecomputedPlanarity(request) {
+  if (!request.distinct_ancilla || !globalThis.crypto?.subtle) return false;
+  if (!Object.hasOwn(PLANAR_HARDWARE, request.graph)) return false;
+  // A graph with edited couplers must not inherit a preset's certificate.
+  const input = new TextEncoder().encode(request.el);
+  const digest = await crypto.subtle.digest("SHA-256", input);
+  const hash = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+  return hash === PLANAR_HARDWARE[request.graph];
+}
+
 function done(status, message) {
   return { type: "done", status, message };
 }
@@ -135,12 +146,15 @@ export async function findBestPcm(graph, request, { assetVersion, solve, report 
   }
 
   try {
-    const index = await (await asset(`place-${indexName}.json`)).json();
+    const planar = await hasPrecomputedPlanarity(request);
+    const variant = planar ? `${indexName}-planar` : indexName;
+    const index = await (await asset(`place-${variant}.json`)).json();
     const degreeEligible = eligibleMatrices(index, graph, request);
     const candidates = filterBySharedNeighbors(degreeEligible, graph, request);
     const skipped = degreeEligible.length - candidates.length;
     const minimums = `k ≥ ${request.auto_k_min ?? 1}, d ≥ ${request.auto_d_min ?? 1}`;
     report({ type: "status", message: `Auto PCM · max degree ${maximum} · ${pool} · ${minimums} · ${candidates.length} eligible` });
+    if (planar) report({ type: "status", message: "Planar hardware · using the precomputed planar PCM index." });
     if (skipped) report({ type: "status", message: `Shared-neighbor check skipped ${skipped} incompatible PCM candidates before SAT.` });
     for (const [i, code] of candidates.entries()) {
       pending = code;
