@@ -1,4 +1,5 @@
 /* EasyQECC demo UI — Live (local server) + Static (saved cases). */
+import { createSyndromeView } from "./syndrome-view.js?v=20261218-syndrome";
 
 const COLORS = {
   bg: "#162028",
@@ -6,6 +7,7 @@ const COLORS = {
   edgeOrtho: "#9eb4c2",
   edgeDiag: "#b88858",
   edgeUsed: "#e8eef2",
+  gateFocus: "#80f4d6",
   unused: "#6a7a86",
   data: "#247882",
   ancX: "#2860a0",
@@ -1172,6 +1174,7 @@ async function loadGraph(id) {
 async function loadCase(id) {
   if (!id) return;
   state.staticCaseId = id;
+  const isCurrent = () => state.mode === "static" && state.staticCaseId === id;
   if (el("caseSelect").value !== id) el("caseSelect").value = id;
   // Static view only — never write into state.live.
   el("log").textContent = "";
@@ -1181,6 +1184,7 @@ async function loadCase(id) {
   } catch (_) {
     doc = await fetchJson(`cases/${id}.json`);
   }
+  if (!isCurrent()) return;
   applyCaseParamsToForm(doc);
   const st = doc.status || (doc.layout ? "found" : "none");
   const fallback =
@@ -1210,11 +1214,13 @@ async function loadCase(id) {
       } catch (_) {
         g = await fetchJson(`graphs/${doc.graph}.json?v=${ASSET_V}`);
       }
+      if (!isCurrent()) return;
       state.graph = g;
       const tag = st === "found" ? "case" : st;
       el("stageHead").textContent =
         `${g.name || doc.graph}  ·  ${g.n_vertices} qubits  ·  ${g.edges.length} couplers  ·  ${tag} ${id}`;
     } catch (e) {
+      if (!isCurrent()) return;
       state.graph = null;
       const tag = st === "found" ? "case" : st;
       el("stageHead").textContent =
@@ -1277,7 +1283,7 @@ function usedEdges(layout) {
         add(a, v);
       }
     }
-    for (const f of layout.flags_of_stab[i] || []) add(a, f);
+    for (const f of layout.flags_of_stab?.[i] ?? []) add(a, f);
   }
   return set;
 }
@@ -1332,7 +1338,10 @@ function drawGeomKey(g) {
   ].join("|");
 }
 
+const syndromeView = createSyndromeView(() => draw());
+
 function draw() {
+  syndromeView.update(state.layout, state.graph);
   const canvas = el("graphCanvas");
   const ctx = canvas.getContext("2d");
   const g = state.graph;
@@ -1453,6 +1462,7 @@ function draw() {
   ];
 
   const used = usedEdges(state.layout);
+  const focused = syndromeView.activeGate()?.qubits ?? [];
   const hover = state.hoverHit;
   const hitNodes = [];
   const hitEdges = [];
@@ -1488,6 +1498,16 @@ function draw() {
     ctx.stroke();
   }
 
+  if (focused.length === 2 && focused.every(v => coords[v])) {
+    const [start, end] = focused.map(v => map(coords[v]));
+    ctx.strokeStyle = COLORS.gateFocus;
+    ctx.lineWidth = large ? 4 : 5;
+    ctx.beginPath();
+    ctx.moveTo(...start);
+    ctx.lineTo(...end);
+    ctx.stroke();
+  }
+
   for (let i = 0; i < g.n_vertices; i++) {
     const [x, y] = map(coords[i]);
     const vid = g.vertices[i];
@@ -1496,6 +1516,7 @@ function draw() {
       ? roleOfVertex(state.layout, i)
       : { kind: "unused", label: String(vid) };
     const isHover = hover?.kind === "node" && hover.id === vid;
+    const isFocused = focused.includes(i);
     const fill =
       isHover ? "#e85d4c" :
       role.kind === "data" ? COLORS.data :
@@ -1508,8 +1529,8 @@ function draw() {
     ctx.arc(x, y, isHover ? r + 2 : r, 0, Math.PI * 2);
     ctx.fillStyle = fill;
     ctx.fill();
-    ctx.strokeStyle = isHover ? "#ffd2cc" : COLORS.edgeUsed;
-    ctx.lineWidth = large ? 0.6 : 1;
+    ctx.strokeStyle = isFocused ? COLORS.gateFocus : isHover ? "#ffd2cc" : COLORS.edgeUsed;
+    ctx.lineWidth = isFocused ? 3 : large ? 0.6 : 1;
     ctx.stroke();
     if (showLabels || (state.layout && role.kind !== "unused") || isHover) {
       const label = large && role.kind === "unused" && !isHover ? "" : role.label;

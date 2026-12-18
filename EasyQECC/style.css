@@ -351,3 +351,173 @@ button.cancel {
 }
 
 .hidden { display: none !important; }
+
+.syndrome-circuit,
+.decoder-panel {
+  flex: 0 0 auto;
+  min-width: 0;
+  padding: 0.7rem 1rem;
+  background: var(--bg0);
+  border-block: 1px solid #30404c;
+}
+
+.circuit-toolbar,
+.circuit-controls,
+.decoder-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.circuit-toolbar {
+  justify-content: space-between;
+}
+
+.circuit-toolbar h2 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.circuit-controls select,
+.decoder-toolbar select {
+  width: auto;
+  min-height: 2rem;
+}
+
+.circuit-controls button,
+.decoder-toolbar button {
+  padding: 0.3rem 0.6rem;
+}
+
+.circuit-controls button:disabled,
+.decoder-toolbar button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+#circuitStep {
+  margin: 0.3rem 0 0.55rem;
+  font-family: var(--mono);
+}
+
+#circuitDiagram {
+  --wire-pitch: 1.55rem;
+  overflow: auto;
+  max-height: 15rem;
+  border: 1px solid #30404c;
+  background: var(--bg1);
+}
+
+.circuit-track {
+  display: flex;
+  width: max-content;
+  min-width: 100%;
+  min-height: calc(var(--wire-count) * var(--wire-pitch));
+}
+
+.circuit-labels {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  padding-inline: 0.4rem;
+  background: var(--bg2);
+  font: 0.76rem var(--mono);
+}
+
+.circuit-wire-label {
+  display: flex;
+  align-items: center;
+  height: var(--wire-pitch);
+}
+
+button.circuit-gate {
+  position: relative;
+  flex: 0 0 2.5rem;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+}
+
+button.circuit-gate[aria-pressed="true"] {
+  background: #163d39;
+  color: #80f4d6;
+}
+
+.circuit-rail,
+.circuit-symbol,
+.circuit-connector {
+  position: absolute;
+  top: calc((var(--wire) + 0.5) * var(--wire-pitch));
+  pointer-events: none;
+}
+
+.circuit-rail {
+  width: 100%;
+  left: 0;
+  border-top: 1px solid var(--edge);
+}
+
+.circuit-connector {
+  left: 50%;
+  height: calc(var(--span) * var(--wire-pitch));
+  border-left: 1px solid currentColor;
+}
+
+.circuit-symbol {
+  left: 50%;
+  z-index: 1;
+  transform: translate(-50%, -50%);
+  padding: 0.03rem 0.19rem;
+  border: 1px solid currentColor;
+  background: var(--bg1);
+  font: 0.72rem var(--mono);
+  white-space: nowrap;
+}
+
+.circuit-control {
+  width: 0.38rem;
+  height: 0.38rem;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.circuit-target {
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  font-size: 1.1rem;
+  line-height: 1;
+}
+
+.decoder-panel summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.decoder-toolbar {
+  margin-block: 0.55rem;
+}
+
+.decoder-scroll {
+  overflow: auto;
+}
+
+.decoder-scroll table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font: 0.78rem var(--mono);
+}
+
+.decoder-scroll th,
+.decoder-scroll td {
+  padding: 0.4rem 0.55rem;
+  border-bottom: 1px solid #30404c;
+  white-space: nowrap;
+}

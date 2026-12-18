@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=20261103i" />
+  <link rel="stylesheet" href="style.css?v=20261218-syndrome" />
   <meta http-equiv="Cache-Control" content="no-cache" />
 </head>
 <body>
@@ -190,7 +190,41 @@
         <div class="stage-head" id="stageHead">Select a chip to begin</div>
         <button type="button" class="cancel stage-edit" id="editGraphBtn" hidden>Edit</button>
       </div>
+      <section id="syndromeCircuit" class="syndrome-circuit" aria-labelledby="syndromeTitle" hidden>
+        <div class="circuit-toolbar">
+          <h2 id="syndromeTitle">Syndrome extraction</h2>
+          <div class="circuit-controls">
+            <select id="circuitCheck" aria-label="Stabilizer check"></select>
+            <button id="circuitPrevious" class="cancel" type="button" aria-label="Previous gate">←</button>
+            <button id="circuitNext" class="cancel" type="button" aria-label="Next gate">→</button>
+          </div>
+        </div>
+        <p id="circuitStep" class="mode-hint" role="status"></p>
+        <div id="circuitDiagram" aria-label="Extraction circuit"></div>
+      </section>
       <canvas id="graphCanvas" width="900" height="640"></canvas>
+      <details id="decoderPanel" class="decoder-panel" hidden>
+        <summary>Lookup table decoder</summary>
+        <div class="decoder-toolbar">
+          <select id="decoderMode" aria-label="Error model">
+            <option value="data">Single data error</option>
+            <option value="circuit">Single circuit fault</option>
+          </select>
+          <button id="decoderDownload" class="cancel" type="button">Download CSV</button>
+        </div>
+        <p id="decoderDescription" class="mode-hint"></p>
+        <div class="decoder-scroll">
+          <table aria-label="Syndrome correction table">
+            <thead><tr id="decoderHeaders"></tr></thead>
+            <tbody id="decoderRows"></tbody>
+          </table>
+        </div>
+        <div class="decoder-toolbar">
+          <button id="decoderPrevious" class="cancel" type="button" aria-label="Previous decoder page">←</button>
+          <span id="decoderCount" class="mode-hint" role="status"></span>
+          <button id="decoderNext" class="cancel" type="button" aria-label="Next decoder page">→</button>
+        </div>
+      </details>
     </section>
 
     <aside class="panel">
@@ -204,6 +238,6 @@
     </aside>
   </main>
 
-  <script src="app.js?v=20261215-planar"></script>
+  <script type="module" src="app.js?v=20261218-syndrome"></script>
 </body>
 </html>
