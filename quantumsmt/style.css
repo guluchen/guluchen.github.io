@@ -26,7 +26,6 @@ h1 em{font-style:normal;font-weight:420;color:#48716a;letter-spacing:-1px}
 .nav nav{gap:12px}
 .navlink{font-size:13.5px;font-weight:540;color:#324d4b;min-height:37px;padding:0 11px}
 .navlink:hover,.stepper button:hover,#close:hover,.secondary:hover{background:#eaf2ee}
-#language{min-width:78px;border:1px solid var(--line)}
 .credit{flex-wrap:wrap;gap:5px 18px;font-size:14px;color:#4a6261;border-bottom:1px solid var(--line);padding:19px 0 20px}
 .credit a{text-decoration:none}
 .credit .author{font-weight:670;color:#0b544c}
@@ -163,6 +162,18 @@ h3{font-weight:620;line-height:1.35;letter-spacing:-.4px;font-size:20px}
 .error-msg{color:#8e3c0c;background:#fff3e4}
 .trace-head{gap:8px;flex-wrap:wrap}
 .trace-head h3{font-size:18px}
+.tree-trace{margin:15px 0 17px}
+.tree-trace h4{font-size:14.5px;font-weight:630}
+.machines{border-collapse:collapse;width:100%;margin:12px 0 8px;font-size:12.5px;font-variant-numeric:tabular-nums;color:#294944}
+.machines th,.machines td{font-weight:450;text-align:right;border-bottom:1px solid #e1eae7;padding:6px 7px}
+.machines th:first-child{text-align:left;width:52%}
+.machines thead th{color:var(--muted);font-size:11.5px;background:#f2f6f4;font-weight:610}
+.machines td{font-family:var(--mono)}
+@media(max-width:430px){
+  .machines th:first-child{width:auto}
+  .machines th,.machines td{padding:6px 3px;font-size:12px}
+  .machines thead th{font-size:11px}
+}
 .counts{display:grid;grid-template-columns:repeat(3,1fr);margin-top:12px;background:#f2f6f4;border-radius:8px;padding:12px 6px;font-size:12px;text-align:center;color:var(--muted)}
 .counts b{display:block;color:#183b38;font-size:19px;font-weight:560}
 .counts>div+div{border-left:1px solid var(--line)}
@@ -257,7 +268,6 @@ dialog::backdrop{background:#0c232a77}
   .nav{position:relative;flex-wrap:wrap;gap:8px;padding:18px 0 8px}
   .nav nav{width:100%;margin-left:-7px}
   .navlink{font-size:13px;min-height:36px;padding-inline:8px}
-  #language{position:absolute;right:0;top:16px;min-width:68px}
   .credit{font-size:12.5px;padding:11px 0}
   .paper{display:block;margin-top:3px;font-size:15px}
   .example{margin-top:16px}
@@ -299,7 +309,6 @@ dialog::backdrop{background:#0c232a77}
   .nav h1{font-size:21px;gap:8px}
   .nav img{width:30px;height:30px}
   .navlink{font-size:12px}
-  #language{min-width:54px}
   .tabs{gap:13px;padding-inline:13px}
   .tabs button{font-size:12px}
   #panel,#dialog-body{padding:15px}
@@ -321,7 +330,7 @@ dialog::backdrop{background:#0c232a77}
   .paper{font-size:14.5px}
 }
 @media(max-width:365px){
-  #language svg,.edtitle svg{display:none}
+  .edtitle svg{display:none}
   .tools button{width:32px}
   .tabs{gap:12px;padding-inline:9px}
   .navlink{padding-inline:6px}

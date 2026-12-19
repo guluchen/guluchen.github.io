@@ -1,9 +1,10 @@
-// A single, cancellable worker runs the same parser, normalizer, Z3 and
-// quantum check as the Rust CLI. No SharedArrayBuffer or remote service.
+// One cancellable worker runs the SWTA compiler, Z3 and the quantum check.
+// Each Rust invocation uses a fresh Z3 context.
 "use strict";
-importScripts("./solver.js");
+const asset=file=>new URL(file+self.location.search,self.location.href).href;
+importScripts(asset("./solver.js"));
 const ready = createQuantumSMT({
-  locateFile: file => new URL(file, self.location.href).href
+  locateFile: asset
 });
 ready.then(() => postMessage({type:"ready"})).catch(() => postMessage({type:"load-error"}));
 onmessage = async ({data}) => {
@@ -27,7 +28,8 @@ onmessage = async ({data}) => {
     try { result = JSON.parse(engine.UTF8ToString(ptr)); }
     finally { engine._qsmt_free(ptr); }
     postMessage({type:"done",id,result,ms:performance.now()-start});
-  } catch {
-    postMessage({type:"worker-error",id});
+  } catch (error) {
+    const detail=String(error?.message||error||"WebAssembly trap").slice(0,240);
+    postMessage({type:"worker-error",id,detail});
   }
 };

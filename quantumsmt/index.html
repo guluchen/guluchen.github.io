@@ -8,14 +8,13 @@
   <meta name="referrer" content="no-referrer">
   <title>QuantumSMT solver · Mingsheng Ying’s algorithm in WebAssembly</title>
   <link rel="icon" href="./mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css">
-  <script type="module" src="./app.js"></script>
+  <link rel="stylesheet" href="./style.css?v=rectangle1">
+  <script type="module" src="./app.js?v=rectangle1"></script>
 </head>
 <body>
   <svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
     <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6Q8 3 2.5 5v14q5-2 9.5 1 4.5-3 9.5-1V5Q16 3 12 6v14"/></symbol>
     <symbol id="i-external" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12"/></symbol>
-    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4" ry="9.5"/><path d="M3 12h18"/></symbol>
     <symbol id="i-left" viewBox="0 0 24 24"><path d="m14.5 5-7 7 7 7"/></symbol>
     <symbol id="i-right" viewBox="0 0 24 24"><path d="m9.5 5 7 7-7 7"/></symbol>
     <symbol id="i-down" viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></symbol>
@@ -36,21 +35,20 @@
     <div class="wrap nav">
       <h1><img src="mark.svg" width="38" height="38" alt=""><span>QuantumSMT <em>solver</em></span></h1>
       <nav aria-label="Tools">
-        <button class="navlink" id="syntax"><svg><use href="#i-book"/></svg><span data-en="Syntax" data-zh="語法">Syntax</span></button>
-        <button class="navlink" id="about"><svg><use href="#i-file"/></svg><span data-en="Method &amp; credits" data-zh="方法與出處">Method &amp; credits</span></button>
-        <button class="navlink" id="language" lang="zh-Hant"><svg><use href="#i-globe"/></svg><span>繁中</span></button>
+        <button class="navlink" id="syntax"><svg><use href="#i-book"/></svg><span>Syntax</span></button>
+        <button class="navlink" id="about"><svg><use href="#i-file"/></svg><span>Method &amp; credits</span></button>
       </nav>
     </div>
   </header>
   <main class="wrap">
     <section class="credit">
-      <div><span data-en="Theory and algorithm by " data-zh="理論與演算法出自 ">Theory and algorithm by </span><a class="author" href="https://profiles.uts.edu.au/Mingsheng.Ying" target="_blank" rel="noopener" data-en="Prof. Mingsheng Ying" data-zh="應明生教授（Mingsheng Ying）">Prof. Mingsheng Ying</a></div>
+      <div><span>Theory and algorithm by </span><a class="author" href="https://profiles.uts.edu.au/Mingsheng.Ying" target="_blank" rel="noopener">Prof. Mingsheng Ying</a></div>
       <a class="paper" target="_blank" rel="noopener" href="https://arxiv.org/html/2612.00595v1">Quantum Program Verification Needs a New <span>SAT/SMT Solver <svg><use href="#i-external"/></svg></span></a>
     </section>
     <section class="example">
       <div class="picker">
         <label class="select" for="examples">
-          <span id="ex-label" data-en="Example" data-zh="範例">Example</span>
+          <span id="ex-label">Example</span>
           <select id="examples" aria-labelledby="ex-label"></select>
           <svg><use href="#i-down"/></svg>
         </label>
@@ -64,7 +62,7 @@
     <div class="workbench">
       <section class="editor" aria-labelledby="editor-label">
         <div class="editor-head">
-          <div class="edtitle"><svg><use href="#i-code"/></svg><h2 id="editor-label" data-en="QPF editor" data-zh="QPF 編輯器">QPF editor</h2><span id="dirty" hidden></span></div>
+          <div class="edtitle"><svg><use href="#i-code"/></svg><h2 id="editor-label">QPF editor</h2><span id="dirty" hidden></span></div>
           <div class="tools">
             <button id="restore" aria-label="Reset example"><svg><use href="#i-reset"/></svg></button>
             <button id="copy" aria-label="Copy formula"><svg><use href="#i-copy"/></svg></button>
@@ -86,9 +84,9 @@
       </section>
       <section class="output" aria-label="Solver">
         <div class="tabs" role="tablist" aria-label="Solver output">
-          <button id="tab-result" role="tab" aria-controls="panel" aria-selected="true" data-tab="result" data-en="Result" data-zh="結果">Result</button>
-          <button id="tab-trace" role="tab" aria-controls="panel" aria-selected="false" data-tab="trace" data-en="Solver trace" data-zh="求解步驟" tabindex="-1">Solver trace</button>
-          <button id="tab-matrices" role="tab" aria-controls="panel" aria-selected="false" data-tab="matrices" data-en="Matrices" data-zh="矩陣" tabindex="-1">Matrices</button>
+          <button id="tab-result" role="tab" aria-controls="panel" aria-selected="true" data-tab="result">Result</button>
+          <button id="tab-trace" role="tab" aria-controls="panel" aria-selected="false" data-tab="trace" tabindex="-1">Solver trace</button>
+          <button id="tab-matrices" role="tab" aria-controls="panel" aria-selected="false" data-tab="matrices" tabindex="-1">Matrices</button>
           <span id="runtime"></span>
         </div>
         <div id="panel" role="tabpanel" aria-labelledby="tab-result" tabindex="0"></div>
@@ -97,8 +95,8 @@
     </div>
     <aside class="hint" id="edit-help"><svg><use href="#i-light"/></svg><div id="tip"></div></aside>
     <footer>
-      <div><span data-en="Independent WebAssembly demo" data-zh="獨立實作的 WebAssembly 示範">Independent WebAssembly demo</span><span class="separator">·</span><a href="https://arxiv.org/abs/2612.00595" target="_blank" rel="noopener">arXiv:2612.00595</a></div>
-      <div><span data-en="Runs locally in your browser" data-zh="所有公式皆在此瀏覽器求解">Runs locally in your browser</span><span class="separator">·</span><a href="./notices.txt" target="_blank" rel="noopener" data-en="Licenses" data-zh="授權">Licenses</a></div>
+      <div><span>Independent WebAssembly demo</span><span class="separator">·</span><a href="https://arxiv.org/abs/2612.00595" target="_blank" rel="noopener">arXiv:2612.00595</a></div>
+      <div><span>Runs locally in your browser</span><span class="separator">·</span><a href="./notices.txt" target="_blank" rel="noopener">Licenses</a></div>
     </footer>
   </main>
   <dialog id="dialog" aria-labelledby="dialog-title">

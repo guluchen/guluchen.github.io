@@ -1,16 +1,12 @@
-import {samples,variation} from './cases.js';
-import {L,setLanguage,esc,icon,overview,trace,matrices,syntax,credits} from './render.js';
+import {samples,variation} from './cases.js?v=rectangle1';
+import {esc,icon,overview,trace,matrices,syntax,credits} from './render.js?v=rectangle1';
 
 const $=id=>document.getElementById(id);
 const source=$('source'), select=$('examples'), panel=$('panel'), dialog=$('dialog');
-const browserZh=navigator.language?.toLowerCase().startsWith('zh');
-let pref;
-try { pref=localStorage.getItem('quantumsmt.lang'); } catch {}
-let zh=(new URLSearchParams(location.search).get('lang')||pref||(browserZh?'zh':'en'))==='zh';
 let selected=0, tab='result', key='T', stage='idle', elapsed=null;
 let last=null, tested='', worker=null, engineReady=false, seq=0, timer, toastTimer;
+let retrying=false;
 const drafts=new Map();
-const t=pair=>pair[zh?1:0];
 const tabs=Array.from(document.querySelectorAll('[data-tab]'));
 const file=()=>samples[selected];
 const title=(element,text)=>{element.title=text;element.setAttribute('aria-label',text);};
@@ -24,22 +20,17 @@ function toast(message) {
   toastTimer=setTimeout(()=>$('toast').hidden=true,2600);
 }
 function labels() {
-  setLanguage(zh);
-  document.documentElement.lang=zh?'zh-Hant':'en';
-  document.querySelectorAll('[data-en]').forEach(e=>e.textContent=zh?e.dataset.zh:e.dataset.en);
-  $('language').querySelector('span').textContent=L('繁中','EN');
-  $('language').lang=L('zh-Hant','en');
-  const labels={prev:L('Previous example','上一個範例'),next:L('Next example','下一個範例'),restore:L('Restore this example','還原這個範例'),copy:L('Copy formula','複製公式'),save:L('Download .qpf','下載 .qpf'),share:L('Copy link including the formula','複製包含公式的分享連結'),close:L('Close','關閉')};
+  const labels={prev:'Previous example',next:'Next example',restore:'Restore this example',copy:'Copy formula',save:'Download .qpf',share:'Copy link including the formula',close:'Close'};
   for(const [id,text] of Object.entries(labels)) title($(id),text);
   select.replaceChildren();
   let group;
   samples.forEach((s,i)=>{
     if(!i||!!samples[i-1].ref!==!!s.ref){
       group=document.createElement('optgroup');
-      group.label=s.ref?L('From Mingsheng Ying’s paper','應明生教授的論文範例'):L('Additional exercises','延伸練習');
+      group.label=s.ref?'From Mingsheng Ying’s paper':'Additional exercises';
       select.append(group);
     }
-    group.append(new Option((s.ref?s.ref+' · ':'')+t(s.name),s.id));
+    group.append(new Option((s.ref?s.ref+' · ':'')+s.name,s.id));
   });
   describe();
   render();
@@ -48,13 +39,13 @@ function describe() {
   const s=file(), edited=source.value!==s.code;
   select.value=s.id;
   $('dirty').hidden=!edited;
-  $('dirty').textContent=L('Modified','已修改');
-  $('question').textContent=edited?L('Custom formula based on the selected example.','已修改範例，將求解編輯器內的公式。'):t(s.question);
+  $('dirty').textContent='Modified';
+  $('question').textContent=edited?'Solving uses the formula in the editor.':s.question;
   $('tip').innerHTML=edited?
-    esc(L('Edits stay in this tab when you switch examples.','在此分頁切換範例會保留你的修改。'))+
-      ' <button class="textbtn" data-action="reset">'+L('Restore original','還原原式')+icon('reset')+'</button>':
-    '<strong>'+L('Try it','試一試')+'</strong> '+esc(t(s.try))+' <code>'+esc(s.edit)+'</code> '+esc(t(s.effect))+
-      ' <button class="textbtn" data-action="apply">'+L('Apply &amp; run','套用並求解')+icon('right')+'</button>';
+    esc('Edits stay in this tab when you switch examples.')+
+      ' <button class="textbtn" data-action="reset">'+'Restore original'+icon('reset')+'</button>':
+    '<strong>Try it</strong> '+esc(s.try)+' <code>'+esc(s.edit)+'</code> '+esc(s.effect)+
+      ' <button class="textbtn" data-action="apply">'+'Apply &amp; run'+icon('right')+'</button>';
 }
 function highlight(errorLine) {
   const lines=source.value.split('\n');
@@ -125,13 +116,13 @@ function readURL(){
   change(Math.max(0,samples.findIndex(s=>s.id===hash)),false);
 }
 function engineState(){
-  const mode=busy()?stage==='loading'?L('Loading WebAssembly…','載入 WebAssembly…'):L('Solving locally…','本機求解中…'):engineReady?L('WebAssembly ready','WebAssembly 就緒'):L('Local WebAssembly','本機 WebAssembly');
+  const mode=busy()?stage==='loading'?'Loading WebAssembly…':'Solving locally…':engineReady?'WebAssembly ready':'Local WebAssembly';
   $('engine').className=engineReady?'ready':'';
   $('engine').querySelector('span').textContent=mode;
-  $('run').innerHTML=busy()?icon('stop')+L('Stop','停止'):icon('play')+L('Run solver','執行求解');
+  $('run').innerHTML=busy()?icon('stop')+'Stop':icon('play')+'Run solver';
   $('run').classList.toggle('stop',busy());
   $('shortcut').hidden=busy();
-  title($('run'),busy()?L('Stop computation','取消求解'):L('Run solver','執行求解'));
+  title($('run'),busy()?'Stop computation':'Run solver');
 }
 function dispose(){
   if(worker)worker.terminate();
@@ -140,13 +131,23 @@ function dispose(){
 function fail(msg) {
   dispose();
   stage='done';tested=source.value;
-  last={status:'UNKNOWN',message:msg};
+  last={status:'UNKNOWN',message:msg,interrupted:true};
   render();
 }
+function recover(reason){
+  if(!busy() || source.value!==tested)return;
+  if(retrying){
+    fail('The calculation stopped again in a fresh worker. '+reason);
+    return;
+  }
+  dispose();
+  stage='idle';
+  run(true);
+}
 function initWorker(){
-  const instance=new Worker('./worker.js');
+  const instance=new Worker('./worker.js?v=rectangle1');
   worker=instance;
-  const connectionError=()=>fail(L('WebAssembly could not load. Check the connection or browser support, then run again.','WebAssembly 無法載入。請檢查連線與瀏覽器支援，再重新求解。'));
+  const connectionError=()=>recover(engineReady?'The browser stopped the worker.':'WebAssembly could not load. Check your connection or browser support.');
   instance.onerror=()=>{ if(instance===worker) connectionError(); };
   instance.onmessage=({data:d})=>{
     if(instance!==worker)return;
@@ -154,13 +155,17 @@ function initWorker(){
     if(d.type==='load-error'){connectionError();return;}
     if(d.id!==seq)return;
     if(d.type==='worker-error'){
-      fail(L('The WebAssembly calculation stopped before returning a verdict. Try a smaller formula.','WebAssembly 未完成求解，請嘗試較小的公式。'));
+      recover(d.detail||'The WebAssembly runtime stopped.');
     }else if(d.type==='started'){
       clearTimeout(timer);
-      timer=setTimeout(()=>fail(L('Demo limit: 20 seconds per solve. Try fewer terms.','已達示範版的 20 秒上限，請減少項數。')),20000);
+      timer=setTimeout(()=>fail('Demo limit: 20 seconds per solve. Try fewer terms.'),20000);
       stage='solving';render();
     }else if(d.type==='done'){
       clearTimeout(timer);
+      if(!retrying && d.result.status==='UNKNOWN' && /^Z3 could not (evaluate|decide)/.test(d.result.message||'')){
+        recover(d.result.message);
+        return;
+      }
       stage='done';last=d.result;elapsed=d.ms;
       const match=last.message?.match(/^(\d+):(\d+):/);
       highlight(match?Number(match[1]):undefined);
@@ -171,16 +176,17 @@ function initWorker(){
 function stop(){
   dispose();last=null;elapsed=null;stage='stopped';render();
 }
-function run(){
+function run(retry=false){
   if (busy())return;
+  retrying=retry;
   tested=source.value;tab='result';key='T';last=null;elapsed=null;
   stage=engineReady?'solving':'loading';highlight();render();
   panel.scrollTop=0;
   try{
     if(!worker)initWorker();
-    timer=setTimeout(()=>fail(L('The engine took too long to load. Try again.','載入時間過長，請重新執行。')),90000);
+    timer=setTimeout(()=>fail('The engine took too long to load. Try again.'),90000);
     worker.postMessage({id:++seq,source:tested});
-  }catch{fail(L('This browser could not start the WebAssembly worker.','此瀏覽器無法啟動 WebAssembly 背景執行緒。'));}
+  }catch{fail('This browser could not start the WebAssembly worker.');}
 }
 function explicitRun(){
   run();
@@ -201,13 +207,13 @@ function render(){
   panel.setAttribute('aria-busy',String(busy()));
   $('runtime').textContent=elapsed==null||tested!==source.value?'':elapsed>=1000?(elapsed/1000).toFixed(2)+' s':Math.max(1,Math.round(elapsed))+' ms';
   if(busy()){
-    const msg=stage==='loading'?L('Loading solver','正在載入求解器'):L('Solving the formula','正在求解公式');
+    const msg=retrying?'Retrying in a fresh worker':stage==='loading'?'Loading solver':'Solving the formula';
     $('summary').textContent=msg;
-    panel.innerHTML='<div class="waiting"><i class="spinner"></i><h3>'+msg+'</h3><p>'+L('Rust and Z3 run locally in WebAssembly.','Rust 和 Z3 都在本機 WebAssembly 執行。')+'</p></div>';
+    panel.innerHTML='<div class="waiting"><i class="spinner"></i><h3>'+msg+'</h3><p>'+'Rust and Z3 run locally in WebAssembly.'+'</p></div>';
   }else if(stage!=='done'||tested!==source.value){
-    const title=stage==='stopped'?L('Computation stopped','求解已停止'):L('Ready to solve','準備求解');
+    const title=stage==='stopped'?'Computation stopped':'Ready to solve';
     $('summary').textContent=title;
-    panel.innerHTML='<div class="waiting">'+icon('code')+'<h3>'+title+'</h3><p>'+L('Run the solver to check your current formula.','按「執行求解」檢查編輯器內的公式。')+'</p></div>';
+    panel.innerHTML='<div class="waiting">'+icon('code')+'<h3>'+title+'</h3><p>'+'Run the solver to check your current formula.'+'</p></div>';
   }else{
     panel.innerHTML=tab==='result'?overview(last):tab==='trace'?trace(last):matrices(last,key);
     $('summary').textContent=last.status+' '+(panel.querySelector('h3')?.textContent||'');
@@ -218,7 +224,7 @@ function view(name){
   $('tab-'+name).focus({preventScroll:true});
 }
 function show(which) {
-  $('dialog-title').textContent=which==='syntax'?L('QPF syntax','QPF 語法'):which==='about'?L('Method & credits','方法與出處'):L('Matrix inspector','矩陣檢視');
+  $('dialog-title').textContent=which==='syntax'?'QPF syntax':which==='about'?'Method & credits':'Matrix inspector';
   dialog.classList.toggle('wide',which==='matrix');
   $('dialog-body').innerHTML=which==='syntax'?syntax():which==='about'?credits():matrices(last,key,true);
   if(!dialog.open)dialog.showModal();
@@ -229,7 +235,7 @@ async function copy(text){
     const box=document.createElement('textarea');
     box.value=text;box.className='sr';document.body.append(box);box.select();
     let ok=false;try{ok=document.execCommand('copy');}catch{}box.remove();
-    if(!ok)toast(L('Clipboard unavailable. Select and copy the text manually.','無法存取剪貼簿，請手動選取並複製。'));
+    if(!ok)toast('Clipboard unavailable. Select and copy the text manually.');
     return ok;
   }
 }
@@ -261,6 +267,7 @@ document.addEventListener('click',e=>{
     source.scrollTop=Math.max(0,($('highlight').children[line-1]?.offsetTop||0)-2*parseFloat(getComputedStyle(source).lineHeight));
   }
   if(b.dataset.action==='syntax')show('syntax');
+  if(b.dataset.action==='retry'){dispose();explicitRun();}
   if(b.dataset.action==='apply'&&source.value===file().code){
     source.value=variation(file());
     source.dispatchEvent(new Event('input'));
@@ -278,24 +285,17 @@ $('syntax').onclick=()=>show('syntax');
 $('about').onclick=()=>show('about');
 $('close').onclick=()=>dialog.close();
 dialog.onclick=e=>{if(e.target===dialog){const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close();}};
-$('language').onclick=()=>{
-  zh=!zh;
-  try{localStorage.setItem('quantumsmt.lang',zh?'zh':'en');}catch{}
-  const url=new URL(location.href);
-  url.searchParams.set('lang',zh?'zh':'en');history.replaceState(null,'',url);
-  labels();
-};
 select.onchange=()=>change(select.selectedIndex);
 $('prev').onclick=()=>change(selected-1);
 $('next').onclick=()=>change(selected+1);
 $('run').onclick=()=>busy()?stop():explicitRun();
 $('restore').onclick=()=>{drafts.delete(file().id);change(selected);};
-$('copy').onclick=async()=>{if(await copy(source.value))toast(L('Formula copied','已複製公式'));};
+$('copy').onclick=async()=>{if(await copy(source.value))toast('Formula copied');};
 $('share').onclick=async()=>{
   const url=new URL(location.href);
   url.hash=source.value===file().code?file().id:new URLSearchParams({q:source.value,e:file().id}).toString();
-  if (source.value.length>16384){toast(L('Too long for sharing. Download the QPF file instead.','內容超出分享上限，請下載 QPF 檔。'));return;}
-  if(await copy(url.href))toast(L('Link copied with the current formula','已複製包含目前公式的連結'));
+  if (source.value.length>16384){toast('Too long for sharing. Download the QPF file instead.');return;}
+  if(await copy(url.href))toast('Link copied with the current formula');
 };
 $('save').onclick=()=>{
   const link=document.createElement('a');
