@@ -1,4 +1,4 @@
-import {esc,icon,statusBadge,infoLink,canonical,vector,radical,fraction,assignments,num,matrices,overview,trialsHTML,machineTable} from './render.js?v=scale2';
+import {esc,icon,statusBadge,infoLink,canonical,vector,radical,fraction,assignments,num,matrices,overview,trialsHTML,machineTable} from './render.js?v=scale3';
 
 const fmt=x=>Number(x).toLocaleString('en-US');
 const power=(b,n)=>b+'<sup>'+fmt(n)+'</sup>';
@@ -9,42 +9,76 @@ const DIRECTION='A positive direction in one block refutes the bound.';
 const header=/^((?:\s|#[^\n]*\n)*qubits(?:\s|#[^\n]*\n)+)(\d+)(?=\s*;)/;
 export const lengthOf=src=>Number(src.match(header)?.[2])||0;
 export const resize=(src,n)=>src.replace(header,(_,a)=>a+n);
-export function sizes(n,circuit,unique){
-  const defaults=unique?[6,8,10,12,16]:circuit?[8,12,16,1000000,1000001]:[3,4,100,1000000,1000001];
-  if(!defaults.includes(n))defaults[unique?0:2]=n;
-  return defaults.sort((a,b)=>a-b);
+// Match the Rust allocation guard. The actual per-solve clock is
+// independent of this preflight and runs on the page, outside the worker.
+export function matrixLimit(source){
+  const s=source.replace(/#.*/g,'');
+  const unique=s.match(/\bGrover\s*\(\s*Unique\s*,\s*(\d+)\s*\)/);
+  if(unique){
+    for(let n=20;n>=2;n--){
+      if(2**n*(64+8*Math.ceil(((n-1)*Number(unique[1])+n+1)/64))<=128*2**20)return n;
+    }
+  }
+  if(/\b(?:HHL|VQE)\s*\(/.test(s))return 27;
+  if(/\bQFT\s*\(/.test(s))return 24;
+  if(/\bIsing\s*\(/.test(s))return 23;
+  return /\b(?:Grover|DeutschJozsa|BernsteinVazirani)\s*\(/.test(s)?25:10;
 }
-const entries=n=>n<=6?fmt(9*4**(n-1)):'9 · '+power(4,n-1);
-
-export function sweepHTML(n,scores,running,canMeasure,counts,circuit){
+export function sizes(n,circuit,unique,limit,source){
+  const qft=source.replace(/#.*/g,'').match(/\bQFT\s*\(\s*(\d+)\s*,\s*(\d+)/);
+  const min=qft?Math.max(2,+qft[1],+qft[2]):2;
+  const defaults=unique?[6,10,14,limit,20]:circuit?[12,18,limit,1000000,1000001]:[4,7,limit,1000000,1000001];
+  const entries=new Set([n,...defaults.filter(x=>x>=min && x<=1e9)]);
+  if(entries.size>5)entries.delete(n===defaults[0]?defaults[1]:defaults[0]);
+  for(const x of [8,16,20,100,128,1000,10000,100000]){
+    if(entries.size>=5)break;
+    if(x>=min&&(!unique||x<=20))entries.add(x);
+  }
+  return [...entries].sort((a,b)=>a-b);
+}
+const entries=n=>n<=10?fmt(9*4**(n-1)):'9 · '+power(4,n-1);
+export function sweepHTML(n,scores,running,canMeasure,counts,circuit,max){
   if(!n)return '';
   const rows=counts.map(x=>{
     const left=scores.get('matrix'+x),right=scores.get('swta'+x);
-    const metric=(engine,data)=>running===engine+x?'…':!data?'–':data.status==='UNKNOWN'?'?':time(data.ms);
-    const verdict=left&&right&&left.status!==right.status?'Check':(right||left)?.status||'–';
-    const limit=x>(circuit?16:4);
-    const amount=circuit?(x<=16?fmt(2**x):two(x)):entries(x);
+    const done=a=>a&&['SAT','UNSAT'].includes(a.status);
+    const metric=(engine,data)=>running===engine+x?'…':!data?'Run':data.status==='TIMEOUT'?'Timeout':data.status==='LIMIT'?'Memory':done(data)?time(data.ms):'?';
+    const verdict=done(left)&&done(right)&&left.status!==right.status?'Check':done(right)?right.status:done(left)?left.status:'–';
+    const limit=x>max;
+    const amount=circuit?(x<=27?fmt(2**x):two(x)):entries(x);
     return '<div class="sweep-row'+(x===n?' selected':'')+'">'+
       '<button data-size="'+x+'" aria-pressed="'+(x===n)+'" aria-label="Solve for '+fmt(x)+' qubits">'+fmt(x)+'</button>'+
       '<span>'+amount+'</span>'+
-      (limit?'<span class="over-limit" title="The input exceeds the Matrix demo budget">Limit</span>':
+      (limit?'<span class="over-limit" title="Exceeds the explicit storage budget. No timed run.">Memory</span>':
        '<button data-size="'+x+'" data-method="matrix" aria-label="Solve with Matrix at '+fmt(x)+' qubits">'+metric('matrix',left)+'</button>')+
       '<button data-size="'+x+'" data-method="swta" aria-label="Solve with SWTA at '+fmt(x)+' qubits">'+metric('swta',right)+'</button>'+
       '<span class="sw-'+verdict+'">'+verdict+'</span></div>';
   }).join('');
-  return '<div class="sweep-head"><strong>Compare sizes</strong><button data-action="measure"'+(canMeasure?'':' disabled')+'>'+(running?'Stop comparison':'Run all')+icon(running?'stop':'play')+'</button></div>'+
+  return '<div class="sweep-head"><strong>Compare sizes <small>Matrix · 10 s max</small></strong><button data-action="measure"'+(canMeasure?'':' disabled')+'>'+(running?'Stop comparison':'Run all')+icon(running?'stop':'play')+'</button></div>'+
     '<div class="sweep-cols"><span>Qubits</span><span>'+(circuit?'Amplitudes':'Dense T entries')+'</span><span>Matrix</span><span>SWTA</span><span>Result</span></div>'+rows;
 }
-export function capacity(n,circuit){
-  if(circuit)return '<div class="verdict">'+statusBadge('LIMIT','neutral')+'<h3>State vector limit</h3></div>'+
-    '<p class="note">At '+fmt(n)+' qubits the matrix version would store '+two(n)+' amplitudes. The circuit demo limits explicit vectors to 65,536 entries (16 qubits).</p>'+
-    '<div class="mathbox"><div class="equation">|ψ⟩ ∈ ℂ<sup>'+two(n)+'</sup></div><div class="caption">Stopped before allocating the vector.</div></div>'+
-    '<div class="choice"><button class="secondary" data-action="switch-swta">Use SWTA · '+fmt(n)+'</button><button class="secondary" data-size="16">Matrix · 16 qubits</button></div>';
-  return '<div class="verdict">'+statusBadge('LIMIT','neutral')+'<h3>Dense matrix limit</h3></div>'+
-    '<p class="note">For '+fmt(n)+' qubits, J would have '+k(n)+' columns. Both G and T would contain ('+k(n)+')² entries.</p>'+
-    '<div class="mathbox"><div class="equation">J ∈ ℂ<sup>'+two(n)+' × '+k(n)+'</sup></div><div class="caption">The matrix solver stopped before allocating J.</div></div>'+
-    '<p class="note">The matrix budget is 32 columns. This family fits at 2, 3 and 4 qubits. SWTA can check your original length.</p>'+
-    '<div class="choice"><button class="secondary" data-action="switch-swta">Use SWTA · '+fmt(n)+'</button><button class="secondary" data-size="4">Matrix · 4 qubits</button></div>';
+export function capacity(n,circuit,max,source){
+  const code=source.replace(/#.*/g,'');
+  const min=code.match(/\bQFT\s*\(\s*(\d+)\s*,\s*(\d+)/);
+  const fits=!min||Math.max(+min[1],+min[2])<=max;
+  const unique=/\bUnique\b/.test(code)&&n>20;
+  const statement=circuit?'At '+fmt(n)+' qubits the state vector needs '+two(n)+' entries. Explicit storage for this circuit is limited to 128 MiB, allowing up to '+max+' qubits.':
+    'For '+fmt(n)+' qubits, J has '+k(n)+' columns. Both G and T need ('+k(n)+')² entries. The explicit matrices fit the storage budget through '+max+' qubits.';
+  return '<div class="verdict">'+statusBadge('LIMIT','neutral')+'<h3>Matrix memory limit</h3></div>'+
+    '<p class="note">'+statement+'</p>'+
+    '<div class="mathbox"><div class="equation">'+(circuit?'|ψ⟩ ∈ ℂ<sup>'+two(n)+'</sup>':'J ∈ ℂ<sup>'+two(n)+' × '+k(n)+'</sup>')+'</div><div class="caption">Stopped before allocation. No timing was recorded.</div></div>'+
+    '<p class="note">Each Matrix solve has up to 10 seconds after loading. The largest size may time out on this device.</p>'+
+    (unique?'<p class="note">Unique accepts up to 20 qubits. SplitParity supports large registers.</p>':'')+
+    (!fits?'<p class="note">The requested QFT widths exceed this memory budget even at the smallest compatible register length.</p>':'')+
+    '<div class="choice">'+(!unique?'<button class="secondary" data-action="switch-swta">Use SWTA · '+fmt(n)+'</button>':'')+
+    (fits?'<button class="secondary" data-size="'+max+'">Matrix · '+max+' qubits</button>':'')+'</div>';
+}
+export function timeoutView(matrix,n){
+  const label=matrix?'Matrix':'SWTA', seconds=matrix?10:20;
+  return '<div class="verdict">'+statusBadge('TIMEOUT','neutral')+'<h3>'+label+' reached '+seconds+' seconds</h3></div>'+
+    '<p class="note">The worker stopped without a verdict. Try fewer qubits or a simpler formula. Module loading time is excluded.</p>'+
+    '<div class="choice">'+(matrix?'<button class="secondary" data-action="switch-swta">Use SWTA</button>':'')+
+    (n>2?'<button class="secondary" data-size="'+(n-1)+'">Try '+fmt(n-1)+' qubits</button>':'')+'</div>';
 }
 function word([head,pattern,count,tail]){
   let bits;

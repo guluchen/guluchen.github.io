@@ -1,8 +1,9 @@
-import {samples,variation} from './cases.js?v=scale2';
-import {esc,icon,overview,trace,matrices,syntax,credits} from './render.js?v=scale2';
+import {definition,bodyHTML,showSource} from './definitions.js?v=scale3';
+import {samples,variation} from './cases.js?v=scale3';
+import {esc,icon,overview,trace,matrices,syntax,credits} from './render.js?v=scale3';
 
-import {programOverview,programTrace,programMatrices} from "./program.js?v=scale2";
-import {lengthOf,resize,sizes,sweepHTML,capacity,scaleOverview,scaleTrace,scaleMatrices} from './scale.js?v=scale2';
+import {programOverview,programTrace,programMatrices} from "./program.js?v=scale3";
+import {lengthOf,resize,sizes,matrixLimit as storageLimit,timeoutView,sweepHTML,capacity,scaleOverview,scaleTrace,scaleMatrices} from './scale.js?v=scale3';
 
 const $=id=>document.getElementById(id);
 const source=$('source'), select=$('examples'), panel=$('panel'), dialog=$('dialog');
@@ -21,10 +22,10 @@ let blockIndex=0,lastMethod='',memoryKey='',scores=new Map(),benchmark=null;
 let paperIndex=0;
 const methodButtons=document.querySelectorAll('[data-engine]');
 const currentLength=()=>lengthOf(source.value);
-const circuit=()=>/\b(Grover|DeutschJozsa|BernsteinVazirani)\s*\(/.test(source.value.replace(/#.*/g,''));
+const circuit=()=>/\b(Grover|DeutschJozsa|BernsteinVazirani|QFT|VQE|HHL|Ising)\s*\(/.test(source.value.replace(/#.*/g,''));
 const unique=()=>circuit()&&/\bUnique\b/.test(source.value.replace(/#.*/g,''));
-const matrixLimit=()=>circuit()?16:4;
-const sweepSizes=()=>sizes(currentLength(),circuit(),unique());
+const matrixLimit=()=>storageLimit(source.value);
+const sweepSizes=()=>sizes(currentLength(),circuit(),unique(),matrixLimit(),source.value);
 const core=src=>resize(src,'N');
 function resetTimes(){
   // Only vary n inside a sweep. Never carry timings to a different formula.
@@ -39,20 +40,33 @@ function backendUI(){
     const chosen=backend===m;
     const result=scores.get(m+n);
     btn.setAttribute('aria-pressed',String(chosen));
-    btn.title=m==='swta'?'Synchronized weighted tree automata and a weight automaton':'Explicit J, G, D and T with dense column vectors';
+    btn.title=m==='swta'?'Synchronized weighted tree automata and a weight automaton':'Explicit matrices or circuit state vector. Each solve has a 10 second limit.';
     btn.querySelector('span').textContent=result?result.status+(result.ms!=null?' · '+Math.max(1,Math.round(result.ms))+' ms':''):
-      (n>matrixLimit()&&m==='matrix'?(circuit()?'16-qubit limit':'32-column limit'):chosen?'Selected':'Click to run');
+      (n>matrixLimit()&&m==='matrix'?(matrixLimit()+'q memory cap'):m==='matrix'?'10 s max':chosen?'Selected':'Click to run');
   }
   const show=!!n && n<=1e9&&n>=2;
   $('sweep').hidden=!show;
   document.querySelector('.workbench').classList.toggle('collective',show);
-  if(show)$('sweep').innerHTML=sweepHTML(n,scores,benchmark?.job,!busy()&&stage==='done'&&last?.status!=='ERROR',sweepSizes(),circuit());
+  if(show)$('sweep').innerHTML=sweepHTML(n,scores,benchmark?.job,!busy()&&stage==='done'&&last?.status!=='ERROR',sweepSizes(),circuit(),matrixLimit());
   $('scale-link').querySelector('span').textContent=file().scale?'QPF examples':'1M qubits';
 }
+const deadline=m=>m==='matrix'?10000:20000;
+let usedMs=0, startedAt=null;
 function cancelBench(){
   if(!benchmark)return;
   clearTimeout(benchmark.watch);
   benchmark=null;
+}
+function skipBench(status){
+  if(!benchmark)return;
+  const {queue,job}=benchmark;
+  scores.set(job,{status,ms:null});
+  dispose();
+  engineState();
+  if(queue.length){
+    benchmark={queue};
+    nextBench();
+  }else backendUI();
 }
 function nextBench(){
   if(!benchmark)return;
@@ -61,33 +75,49 @@ function nextBench(){
   if(!job){cancelBench();backendUI();return;}
   const [m,n]=job;
   benchmark.job=m+n;
+  benchmark.method=m;
   benchmark.id='sweep-'+(++seq);
-  benchmark.watch=setTimeout(()=>{dispose();backendUI();engineState();toast('Comparison stopped at the 20 second limit.');},20000);
+  if(!worker)initWorker();
+  benchmark.watch=setTimeout(()=>skipBench('UNKNOWN'),90000);
   worker.postMessage({id:benchmark.id,backend:m,source:resize(source.value,n)});
   backendUI();
 }
 function measureAll(manual=false){
-  if(!currentLength()||busy()||benchmark||!engineReady)return;
+  if(!currentLength()||busy()||benchmark)return;
   const queue=[];
   const prepare=(m,n)=>{
     if(manual||!scores.has(m+n))queue.push([m,n]);
   };
   for(const n of sweepSizes())prepare('swta',n);
-  for(const n of sweepSizes())if(n<=matrixLimit())prepare('matrix',n);
+  // Background work avoids peak allocations on mobile. The largest
+  // matrix rows remain one click away, including via Run all.
+  for(const n of sweepSizes()){
+    if(n<=matrixLimit()&&(manual||n<=(circuit()?(unique()?14:20):7)))prepare('matrix',n);
+  }
   benchmark={queue};
   nextBench();
 }
 function handleBench(d){
   if(!benchmark||d.id!==benchmark.id)return false;
-  if(d.type==='done'){
-    const {status}=d.result;
-    scores.set(benchmark.job,{status,ms:d.ms});
+  if(d.type==='started'){
+    clearTimeout(benchmark.watch);
+    benchmark.watch=setTimeout(()=>skipBench('TIMEOUT'),deadline(benchmark.method));
+  }else if(d.type==='done'){
+    const status=d.ms>deadline(benchmark.method)?'TIMEOUT':d.result.status;
+    scores.set(benchmark.job,{status,ms:['SAT','UNSAT'].includes(status)?d.ms:null});
     nextBench();
   }else if(d.type==='worker-error'){
-    dispose();backendUI();engineState();
-    toast('Comparison stopped. Run a single size to inspect it.');
+    skipBench('UNKNOWN');
+    toast('A comparison could not finish. Select its cell to retry.');
   }
   return true;
+}
+function timedOut(){
+  dispose();
+  stage='done';lastMethod=backend;elapsed=null;
+  last={status:'TIMEOUT'};
+  scores.set(backend+currentLength(),{status:'TIMEOUT',ms:null});
+  render();
 }
 function setMethod(method){
   backend=method;
@@ -111,7 +141,8 @@ function matrixView(big=false){
   return last.collective?scaleMatrices(last,blockIndex,key,big):matrices(last,key,big);
 }
 function outputView(){
-  if(last.status==='LIMIT')return capacity(last.n,last.programLimit);
+  if(last.status==='TIMEOUT')return timeoutView(backend==='matrix',currentLength());
+  if(last.status==='LIMIT')return capacity(last.n,last.programLimit,last.maxN,source.value);
   if(tab==='matrices')return matrixView();
   if(last.program)return tab==='trace'?programTrace(last):programOverview(last);
   if(last.collective)return tab==='trace'?scaleTrace(last,blockIndex):scaleOverview(last);
@@ -130,9 +161,9 @@ function labels() {
   select.replaceChildren();
   let group;
   samples.forEach((s,i)=>{
-    if(!i||!!samples[i-1].ref!==!!s.ref||!!samples[i-1].scale!==!!s.scale||!!samples[i-1].circuit!==!!s.circuit){
+    if(!i||!!samples[i-1].parent!==!!s.parent||!!samples[i-1].ref!==!!s.ref||!!samples[i-1].scale!==!!s.scale||!!samples[i-1].circuit!==!!s.circuit){
       group=document.createElement('optgroup');
-      group.label=s.circuit?'Quantum algorithms':s.scale?'Automata at scale':s.ref?'From Mingsheng Ying’s paper':'Additional exercises';
+      group.label=s.parent?'Editable gate circuits':s.circuit?'Quantum algorithms':s.scale?'Automata at scale':s.ref?'From Mingsheng Ying’s paper':'Additional exercises';
       select.append(group);
     }
     group.append(new Option((s.ref?s.ref+' · ':'')+s.name,s.id));
@@ -140,7 +171,19 @@ function labels() {
   describe();
   render();
 }
+const gateOrigin=new Map();
+function currentDef(){
+  const def=definition(source.value,file(),samples);
+  if(def?.small && gateOrigin.has(def.gate.id))def.parent=gateOrigin.get(def.gate.id);
+  return def;
+}
 function describe() {
+  const def=currentDef();
+  $('definitions').hidden=!def;
+  if(def){
+    $('show-body').querySelector('span').textContent=def.small?'Gate definitions & Rust':'View circuit & Rust';
+    $('open-gates').querySelector('span').textContent=def.small?'Scalable version':'Edit gates · '+def.gate.n+'q';
+  }
   const s=file(), edited=source.value!==s.code;
   select.value=s.id;
   $('dirty').hidden=!edited;
@@ -160,7 +203,7 @@ function highlight(errorLine) {
       let cls='';
       if(tok.startsWith('#'))cls='comment';
       else if(/^(assume|let|check|qubits)$/.test(tok))cls='kw';
-      else if(/^(H|CNOT|CZ|SWAP|X|Y|Z|S|T|M0|M1|I|EvenZ|EvenX|ModZ|RingZ|Grover|DeutschJozsa|BernsteinVazirani|Input|SplitParity|Unique|Parity|Constant)$/.test(tok))cls='op';
+      else if(/^(H|CNOT|CZ|SWAP|X|Y|Z|S|T|M0|M1|I|EvenZ|EvenX|ModZ|RingZ|Grover|DeutschJozsa|BernsteinVazirani|QFT|VQE|HHL|Ising|Fidelity|Success|All|OddSites|Input|SplitParity|Unique|Parity|Constant)$/.test(tok))cls='op';
       else if(/^[0-9]/.test(tok))cls='num';
       else if(/^[=<>*&|@+!^(){};,\u2212⊗⪯≤≥-]/.test(tok))cls='sym';
       return cls?'<span class="'+cls+'">'+esc(tok)+'</span>':esc(tok);
@@ -191,7 +234,15 @@ function scrollEditor(){
   $('gutter').scrollTop=source.scrollTop;
 }
 source.addEventListener('scroll',scrollEditor);
-new ResizeObserver(measureLines).observe(source);
+// A width change affects line wrapping. Updating height from within
+// the observer itself would feed the same resize cycle on WebKit.
+let measuredWidth=-1,measureFrame=0;
+new ResizeObserver(()=>{
+  if(source.clientWidth===measuredWidth)return;
+  measuredWidth=source.clientWidth;
+  cancelAnimationFrame(measureFrame);
+  measureFrame=requestAnimationFrame(measureLines);
+}).observe(source);
 document.fonts.ready.then(measureLines);
 function populate(noRun=false){
   source.value=drafts.get(file().id)??file().code;
@@ -203,7 +254,7 @@ function populate(noRun=false){
 function change(i,writeURL=true,noRun=false){
   if(busy()) stop();
   if(benchmark)dispose();
-  if(!file().scale)paperIndex=selected;
+  if(!file().scale&&!file().parent)paperIndex=selected;
   selected=(i+samples.length)%samples.length;
   if(writeURL) history.replaceState(null,'','#'+file().id);
   populate(noRun);
@@ -243,6 +294,9 @@ function fail(msg) {
   render();
 }
 function recover(reason){
+  if(benchmark){skipBench('UNKNOWN');return;}
+  if(startedAt!==null)usedMs+=performance.now()-startedAt;
+  if(usedMs>=deadline(backend))return timedOut();
   if(!busy() || source.value!==tested)return;
   if(retrying){
     fail('The calculation stopped again in a fresh worker. '+reason);
@@ -253,7 +307,7 @@ function recover(reason){
   run(true);
 }
 function initWorker(){
-  const instance=new Worker('./worker.js?v=scale2');
+  const instance=new Worker('./worker.js?v=scale3');
   worker=instance;
   const connectionError=()=>recover(engineReady?'The browser stopped the worker.':'WebAssembly could not load. Check your connection or browser support.');
   instance.onerror=()=>{ if(instance===worker) connectionError(); };
@@ -267,15 +321,17 @@ function initWorker(){
       recover(d.detail||'The WebAssembly runtime stopped.');
     }else if(d.type==='started'){
       clearTimeout(timer);
-      timer=setTimeout(()=>fail('Demo limit: 20 seconds per solve. Try fewer terms.'),20000);
+      startedAt=performance.now();
+      timer=setTimeout(timedOut,Math.max(0,deadline(backend)-usedMs));
       stage='solving';render();
     }else if(d.type==='done'){
       clearTimeout(timer);
+      if(d.ms+usedMs>deadline(backend))return timedOut();
       if(!retrying && d.result.status==='UNKNOWN' && /^Z3 could not (evaluate|decide)/.test(d.result.message||'')){
         recover(d.result.message);
         return;
       }
-      stage='done';last=d.result;elapsed=d.ms;lastMethod=backend;
+      stage='done';last=d.result;elapsed=d.ms+usedMs;lastMethod=backend;
       blockIndex=last.selected??0;
       if(['SAT','UNSAT'].includes(last.status))scores.set(backend+currentLength(),{status:last.status,ms:elapsed});
       if(last.status==='LIMIT')elapsed=null;
@@ -294,7 +350,7 @@ function stop(){
 function run(retry=false){
   if (busy())return;
   if(benchmark)dispose();
-  retrying=retry;
+  retrying=retry;startedAt=null;if(!retry)usedMs=0;
   tested=source.value;tab='result';key='T';last=null;elapsed=null;
   stage=engineReady?'solving':'loading';highlight();render();
   panel.scrollTop=0;
@@ -326,7 +382,7 @@ function render(){
   if(busy()){
     const msg=retrying?'Retrying in a fresh worker':stage==='loading'?'Loading solver':'Solving the formula';
     $('summary').textContent=msg;
-    panel.innerHTML='<div class="waiting"><i class="spinner"></i><h3>'+msg+'</h3><p>'+'Rust and Z3 run locally in WebAssembly.'+'</p></div>';
+    panel.innerHTML='<div class="waiting"><i class="spinner"></i><h3>'+msg+'</h3><p>'+(stage==='solving'&&backend==='matrix'?'Matrix runs locally for up to 10 seconds.':'Rust and Z3 run locally in WebAssembly.')+'</p></div>';
   }else if(stage!=='done'||tested!==source.value){
     const title=stage==='stopped'?'Computation stopped':'Ready to solve';
     $('summary').textContent=title;
@@ -340,6 +396,24 @@ function view(name){
   tab=name;render();panel.scrollTop=0;
   $('tab-'+name).focus({preventScroll:true});
 }
+function goToExample(id){
+  const i=samples.findIndex(s=>s.id===id);
+  if(i>=0){
+    if(file().circuit&&samples[i].parent)gateOrigin.set(id,file().id);
+    if(dialog.open)dialog.close();
+    change(i);
+  }
+}
+$('open-gates').onclick=()=>{const d=currentDef();if(d)goToExample(d.small?d.parent:d.gate.id);};
+$('show-body').onclick=()=>{
+  const def=currentDef();if(!def)return;
+  $('dialog-title').textContent=def.name+' · circuit & source';
+  dialog.classList.add('wide');
+  $('dialog-body').innerHTML=bodyHTML(def,backend);
+  dialog.showModal();
+  $('dialog-body').scrollTop=0;
+  showSource(def,backend,$('rust-body'));
+};
 function show(which) {
   $('dialog-title').textContent=which==='syntax'?'QPF syntax':which==='about'?'Method & credits':'Matrix inspector';
   dialog.classList.toggle('wide',which==='matrix');
@@ -370,12 +444,12 @@ document.addEventListener('keydown',e=>{
 });
 document.addEventListener('click',e=>{
   const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.switch){goToExample(b.dataset.switch);return;}
   if(b.dataset.engine){choose(b.dataset.engine);return;}
   if(b.dataset.size){choose(b.dataset.method||backend,Number(b.dataset.size));return;}
   if(b.dataset.action==='switch-swta'){choose('swta');return;}
   if(b.dataset.action==='measure'){
     if(benchmark){dispose();render();}
-    else if(!engineReady){run();}
     else measureAll(true);
     return;
   }

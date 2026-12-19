@@ -171,6 +171,205 @@ check A <= B;`
 check T[q](T[q](P)) <= S[q](P);`
   },
   {
+    id:"gate-grover",
+    parent:"grover",
+    n:2,
+    name:"Grover · CZ oracle",
+    question:"Do the oracle and one diffusion step send |00⟩ to |11⟩ with certainty?",
+    try:"Bypass the oracle by replacing its call with",
+    edit:"diffusion",
+    effect:"and check the new probability.",
+    target:"CZ[a,b](diffusion)",
+    code:`# Work backward from the marked outcome.
+let init = 0[a] @ 0[b];
+let marked = 1[a] @ 1[b];
+
+# Diffusion, up to a global sign.
+let end = X[a](X[b](H[a](H[b](marked))));
+let phase = CZ[a,b](end);
+let diffusion = H[a](H[b](X[a](X[b](phase))));
+
+# Phase oracle, then preparation in reverse order.
+let oracle = CZ[a,b](diffusion);
+let before = H[a](H[b](oracle));
+let hit = M0[a](M0[b](before));
+
+check init <= hit;`
+  },
+  {
+    id:"gate-dj",
+    parent:"dj",
+    n:3,
+    name:"Deutsch–Jozsa · parity oracle",
+    question:"Does the three-bit parity oracle rule out the all-zero readout?",
+    try:"Remove the three Z gates by using",
+    edit:"readout",
+    effect:"as the oracle output.",
+    target:"Z[a](Z[b](Z[c](readout)))",
+    code:`let init = 0[a] @ 0[b] @ 0[c];
+let nonzero = I[a,b,c] - init;
+
+let readout = H[a](H[b](H[c](nonzero)));
+let oracle = Z[a](Z[b](Z[c](readout)));
+let before = H[a](H[b](H[c](oracle)));
+let hit = M0[a](M0[b](M0[c](before)));
+
+check init <= hit;`
+  },
+  {
+    id:"gate-bv",
+    parent:"bv",
+    n:3,
+    name:"Bernstein–Vazirani · three bits",
+    question:"Do the Z gates on the first and third qubits encode the output 101?",
+    try:"Omit the last Z gate by using",
+    edit:"Z[a](readout)",
+    effect:"to change the hidden string.",
+    target:"Z[a](Z[c](readout))",
+    code:`let init = 0[a] @ 0[b] @ 0[c];
+let target = 1[a] @ 0[b] @ 1[c];
+
+let readout = H[a](H[b](H[c](target)));
+let oracle = Z[a](Z[c](readout));
+let before = H[a](H[b](H[c](oracle)));
+let hit = M0[a](M0[b](M0[c](before)));
+
+check init <= hit;`
+  },
+  {
+    id:"gate-qft",
+    parent:"qft",
+    n:2,
+    name:"QFT · controlled phase",
+    question:"Does the two-qubit QFT map the uniform sum of inputs 0 and 2 to frequencies 0 and 2?",
+    try:"Omit the final swap by using",
+    edit:"peaks",
+    effect:"and check the low bit again.",
+    target:"SWAP[a,b](peaks)",
+    code:`# n = 2, period = 2, final order includes SWAP.
+let init = 0[a] @ 0[b];
+let peaks = I[a] @ 0[b];
+let rev = SWAP[a,b](peaks);
+let low = H[b](rev);
+
+# Controlled-S via T, T inverse and CNOT.
+let xor = CNOT[b,a](low);
+let inv = Z[a](S[a](T[a](xor)));
+let cs = T[a](T[b](CNOT[b,a](inv)));
+
+let fourier = H[a](cs);
+let prepare = H[a](fourier);
+let hit = M0[a](M0[b](prepare));
+check init <= hit;`
+  },
+  {
+    id:"gate-vqe",
+    parent:"vqe",
+    n:2,
+    name:"VQE · explicit energy observable",
+    question:"Is the energy per site of |++⟩ at least −1 for the two-site periodic chain?",
+    try:"Change the bound to",
+    edit:"-3/4",
+    effect:"and inspect the energy gap.",
+    target:"-1 * init",
+    replacement:"-3/4 * init",
+    code:`# A fixed ansatz point a = b = 1/sqrt(2).
+let init = 0[a] @ 0[b];
+let even = init + (1[a] @ 1[b]);
+let ZZ = 2 * even - I[a,b];
+let X1 = 2 * H[a](0[a]) - I[a];
+let X2 = 2 * H[b](0[b]) - I[b];
+
+let Ham = -1 * ZZ - 1/2 * (X1 + X2);
+let prepare = H[a](H[b](Ham));
+let energy = M0[a](M0[b](prepare));
+
+check -1 * init <= energy;`
+  },
+  {
+    id:"gate-hhl",
+    parent:"hhl",
+    n:3,
+    name:"HHL · solution direction",
+    question:"In the reduced parity register, is every successful output in the direction 2|0⟩ + |1⟩?",
+    try:"Change the target by replacing the projector with",
+    edit:"0[q]",
+    effect:"and search for leakage.",
+    target:"8/5 * raw",
+    code:`# q labels even (0) and odd (1) data parity.
+# a,b are success ancillas, projected onto 00.
+let init = 0[q] @ 0[a] @ 0[b];
+# raw is the unnormalized solution projector.
+let raw = 1/2 * H[q](0[q]) + 1/4 * 0[q] - 1/8 * 1[q];
+let target = 8/5 * raw;
+let event = (I[q] - target) @ 0[a] @ 0[b];
+let read = H[a](H[b](event));
+
+# CCZ via the phase polynomial for 4qab.
+# T inverse is Z S T on the same qubit.
+let abc = CNOT[q,b](CNOT[a,b](T[b](
+          CNOT[a,b](CNOT[q,b](read)))));
+let ab = CNOT[a,b](Z[b](S[b](T[b](CNOT[a,b](abc)))));
+let qb = CNOT[q,b](Z[b](S[b](T[b](CNOT[q,b](ab)))));
+let qa = CNOT[q,a](Z[a](S[a](T[a](CNOT[q,a](qb)))));
+let ccz = T[q](T[a](T[b](qa)));
+
+let prepare = H[q](H[a](H[b](ccz)));
+let value = M0[q](M0[a](M0[b](prepare)));
+check value <= 0 * init;`
+  },
+  {
+    id:"gate-postselect",
+    parent:"postselect",
+    n:3,
+    name:"HHL · success branch",
+    question:"Does the three-qubit success filter on the parity register succeed with probability at least 5/8?",
+    try:"Ask for a higher probability with",
+    edit:"3/4",
+    effect:"as the lower bound.",
+    target:"5/8",
+    code:`# q labels even (0) and odd (1) data parity.
+# a,b are success ancillas, projected onto 00.
+let init = 0[q] @ 0[a] @ 0[b];
+let event = I[q] @ 0[a] @ 0[b];
+let read = H[a](H[b](event));
+
+# CCZ via the phase polynomial for 4qab.
+# T inverse is Z S T on the same qubit.
+let abc = CNOT[q,b](CNOT[a,b](T[b](
+          CNOT[a,b](CNOT[q,b](read)))));
+let ab = CNOT[a,b](Z[b](S[b](T[b](CNOT[a,b](abc)))));
+let qb = CNOT[q,b](Z[b](S[b](T[b](CNOT[q,b](ab)))));
+let qa = CNOT[q,a](Z[a](S[a](T[a](CNOT[q,a](qb)))));
+let ccz = T[q](T[a](T[b](qa)));
+
+let prepare = H[q](H[a](H[b](ccz)));
+let value = M0[q](M0[a](M0[b](prepare)));
+check 5/8 * init <= value;`
+  },
+  {
+    id:"gate-ising",
+    parent:"ising",
+    n:2,
+    name:"XX evolution · one bond",
+    question:"For time π/4, does the two-qubit XX evolution preserve even parity?",
+    try:"Test only the first qubit with",
+    edit:"0[a] @ I[b]",
+    effect:"to lose the parity guarantee.",
+    target:"init + (1[a] @ 1[b])",
+    code:`let init = 0[a] @ 0[b];
+let even = init + (1[a] @ 1[b]);
+
+# H maps X to Z. S on the XOR implements
+# the ZZ phase at pi/4 up to a global phase.
+let basis = H[a](H[b](even));
+let phase = CNOT[a,b](S[b](CNOT[a,b](basis)));
+let evolve = H[a](H[b](phase));
+let hit = M0[a](M0[b](evolve));
+
+check init <= hit;`
+  },
+  {
     id:'grover', scale:true, circuit:true, name:'Grover · a million qubits',
     question:'Can a single Grover iteration find a marked string with probability at least 3/4?',
     try:'Run one more round with',edit:'Grover(SplitParity, 2)',effect:'to see the success probability drop.',
@@ -179,6 +378,86 @@ check T[q](T[q](P)) <= S[q](P);`
 let hit = Grover(SplitParity, 1);
 
 check 3/4 * Input <= hit;`
+  },
+  {
+    id:"qft",
+    name:"QFT · frequency peaks",
+    question:"After the QFT of a uniform sum of multiples of 8, are all nonzero amplitudes confined to eight frequencies?",
+    try:"Allow four frequencies with",
+    edit:"QFT(3, 2)",
+    effect:"to miss half the probability.",
+    target:"QFT(3, 3)",
+    scale:true,
+    circuit:true,
+    code:`qubits 1000000;
+
+let peaks = QFT(3, 3);
+
+check Input <= peaks;`
+  },
+  {
+    id:"vqe",
+    name:"VQE · energy bound",
+    question:"Can any normalized real product state in this ansatz have energy per site below −5/4?",
+    try:"Raise the lower bound to",
+    edit:"-6/5",
+    effect:"to find a state below it.",
+    target:"-5/4",
+    scale:true,
+    circuit:true,
+    code:`qubits 1000000;
+assume a^2 + b^2 == 1;
+
+let E = VQE(a, b);
+check -5/4 * Input <= E;`
+  },
+  {
+    id:"hhl",
+    name:"HHL · conditional fidelity",
+    question:"After postselection, does the output match the normalized solution of the two-eigenvalue linear system?",
+    try:"Change the reciprocal rotation with",
+    edit:"HHL(1, 3, Fidelity)",
+    effect:"to test a miscalibrated circuit.",
+    target:"HHL(1, 2, Fidelity)",
+    scale:true,
+    circuit:true,
+    code:`qubits 1000000;
+
+let solution = HHL(1, 2, Fidelity);
+
+check Input <= solution;`
+  },
+  {
+    id:"postselect",
+    name:"HHL · success probability",
+    question:"Does the HHL flag indicate success in at least five out of eight runs on average?",
+    try:"Increase the success target to",
+    edit:"3/4",
+    effect:"and compare it with the conditional fidelity.",
+    target:"5/8",
+    scale:true,
+    circuit:true,
+    code:`qubits 1000000;
+
+let success = HHL(1, 2, Success);
+
+check 5/8 * Input <= success;`
+  },
+  {
+    id:"ising",
+    name:"Hamiltonian simulation · XX chain",
+    question:"Does the open XX chain conserve even parity under evolution for time π/4?",
+    try:"Measure only odd-numbered sites with",
+    edit:"Ising(1, OddSites)",
+    effect:"to see the even probability fall to 1/2.",
+    target:"Ising(1, All)",
+    scale:true,
+    circuit:true,
+    code:`qubits 1000000;
+
+let even = Ising(1, All);
+
+check Input <= even;`
   },
   {
     id:'search', scale:true, circuit:true, name:'Grover · one marked string',
@@ -249,6 +528,7 @@ check 3/4 * Input <= {1-p} * hit;`
 // These edits change the source, never the answer. The WASM engine is
 // called on the new text in exactly the same way as a manual edit.
 export function variation(s) {
+  if(s.target)return s.code.replace(s.target,s.replacement||s.edit);
   if (s.id === 'square') return s.code.replace(';',';\n'+s.edit);
   const target={
     grover:'Grover(SplitParity, 1)', search:'Grover(Unique, 25)', dj:'DeutschJozsa(Parity)',

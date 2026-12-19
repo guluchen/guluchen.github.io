@@ -1,0 +1,469 @@
+//! Specialized, exactly solvable circuit families. Every family also has
+//! a small register implementation that enumerates computational basis
+//! states independently of the automaton construction.
+use super::{BigInt, Experiment, Oracle, Rat, Tree, decimal};
+use crate::integer;
+use num::{One, Zero};
+use serde_json::{Value, json};
+use z3::ast::{Ast, Bool, Real};
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::qpf) enum Study {
+    Qft(usize, usize),
+    Vqe(String, String),
+    Hhl(usize, usize, bool),
+    Ising(usize, bool),
+}
+
+fn ratio(a: i64, b: i64) -> Rat {
+    Rat::new(a.into(), b.into())
+}
+
+fn hadamard(state: &mut [i64], bit: usize) {
+    let stride = 1 << bit;
+    for pair in state.chunks_exact_mut(2 * stride) {
+        let (a, b) = pair.split_at_mut(stride);
+        for (x, y) in a.iter_mut().zip(b) {
+            (*x, *y) = (*x + *y, *x - *y);
+        }
+    }
+}
+// Input is the uniform sum of all multiples of 2^s. Natural output order
+// includes the QFT bit reversal. Test whether the low n-t bits are zero.
+fn qft(n: usize, s: usize, t: usize, dense: bool) -> Result<(Rat, Value), String> {
+    if s > n || t > n {
+        return Err("QFT(s,t) requires both widths to be at most the register length.".into());
+    }
+    let mut d =
+        json!({"width":s,"allowed":t,"zero_bits":n-t,"peaks":(BigInt::one()<<s).to_string()});
+    let score = if dense {
+        let size = 1usize << n;
+        let mut state: Vec<i64> = (0..size).map(|i| i64::from(i % (1 << s) == 0)).collect();
+        for q in (0..n).rev() {
+            hadamard(&mut state, q);
+            // Each pending controlled phase has a zero control or zero
+            // target on the entire support. Assert this on the full vector.
+            if state
+                .iter()
+                .enumerate()
+                .any(|(i, &x)| x != 0 && i & (1 << q) != 0 && i % (1 << q) != 0)
+            {
+                return Err("A QFT phase had nonzero support in this input family.".into());
+            }
+        }
+        let mut hit = 0;
+        for (i, &x) in state.iter().enumerate() {
+            let y = i.reverse_bits() >> (usize::BITS - n as u32);
+            if y % (1 << (n - t)) == 0 {
+                hit += x * x;
+            }
+        }
+        d["size"] = json!(size);
+        ratio(hit, 1i64 << (2 * n - s))
+    } else {
+        // The two stationary binary rules are |+> and |0>. Apply H
+        // run by run. On a + prefix, the target becomes 0. On the zero
+        // suffix, all lower controls are still zero. Thus every discarded
+        // controlled rotation is the identity on this support.
+        let input = [(n - s, true), (s, false)];
+        let mut output = vec![];
+        for (i, (len, plus)) in input.iter().copied().enumerate() {
+            if len == 0 {
+                continue;
+            }
+            let target_plus = !plus;
+            if target_plus && input[i..].iter().any(|&(k, p)| k != 0 && p) {
+                return Err("Could not certify a controlled phase.".into());
+            }
+            output.push((len, target_plus));
+        }
+        output.reverse();
+        let mut remaining = n - t;
+        let mut p = Rat::one();
+        for &(len, plus) in output.iter().rev() {
+            let measured = len.min(remaining);
+            if plus {
+                p /= BigInt::one() << measured;
+            }
+            remaining -= measured;
+        }
+        d["states"] = json!(output.len());
+        d["rules"] = json!(output.len());
+        d["edges"] = json!(output.len() * 2);
+        d["runs"] = json!(output);
+        p
+    };
+    Ok((score, d))
+}
+
+// A one-parameter product ansatz with real amplitudes a,b on each site.
+// H = -sum_i (Z_i Z_{i+1} + X_i) / n, periodic boundary. We optimize
+// over this family only, imposing a²+b²=1 in the real solver.
+fn vqe(n: usize, a: &Real, b: &Real, dense: bool) -> Result<(Real, Value), String> {
+    if dense {
+        let size = 1 << n;
+        // In explicit coordinate x, the column is the homogeneous
+        // monomial a^(n-k)b^k. Store its b exponent (all coefficients 1).
+        let ket: Vec<_> = (0usize..size).map(|i| i.count_ones() as u8).collect();
+        let mut poly = vec![0i64; 2 * n + 1];
+        for (i, &k) in ket.iter().enumerate() {
+            let k = usize::from(k);
+            // A cyclic XOR compares all n neighboring pairs at once.
+            // The number of disagreements determines the sum of ZZ.
+            let rotated = (i >> 1) | ((i & 1) << (n - 1));
+            let different = (i ^ rotated).count_ones() as i64;
+            poly[2 * k] += 2 * different - n as i64;
+            // Each of the k possible one-to-zero flips decreases the
+            // b exponent by one. Each other flip increases it by one.
+            if k > 0 {
+                poly[2 * k - 1] -= k as i64;
+            }
+            if k < n {
+                poly[2 * k + 1] -= (n - k) as i64;
+            }
+        }
+        // Divide only after checking each factor is exactly a²+b².
+        // This avoids high symbolic powers on normalized inputs.
+        for _ in 2..n {
+            let mut quotient = vec![0; poly.len() - 2];
+            for (i, q) in quotient.iter_mut().enumerate() {
+                *q = poly[i];
+                poly[i + 2] -= *q;
+            }
+            if poly[poly.len() - 2..] != [0, 0] {
+                return Err("Failed to factor the ansatz norm.".into());
+            }
+            poly = quotient;
+        }
+        // A missing factor is 1 even on a basis state. Z3 leaves 0^0
+        // unspecified, so use products including the empty product.
+        let power = |x: &Real, k: usize| (0..k).fold(integer(1), |p, _| p * x);
+        let e = poly.iter().enumerate().fold(integer(0), |sum, (i, &coef)| {
+            sum + integer(coef) * power(a, 4 - i) * power(b, i)
+        }) / integer(n as i64);
+        Ok((e.simplify(), json!({"size":size,"quartic":poly})))
+    } else {
+        // One SWTA rule with weights [a,b] has both successors return to
+        // the same state. Contract its two branches against I, X and Z.
+        let amplitudes = [a, b];
+        let contract = |op: [[i64; 2]; 2]| {
+            let mut result = integer(0);
+            for (i, row) in op.iter().enumerate() {
+                for (j, &v) in row.iter().enumerate() {
+                    result += amplitudes[i] * amplitudes[j] * integer(v);
+                }
+            }
+            result.simplify()
+        };
+        let norm = contract([[1, 0], [0, 1]]);
+        let x = contract([[0, 1], [1, 0]]);
+        let z = contract([[1, 0], [0, -1]]);
+        // Every translated term has this same contraction; all remaining
+        // identity factors are one on the asserted normalization surface.
+        let e = -(&z * &z + &x * &norm);
+        Ok((
+            e.simplify(),
+            json!({"states":1,"rules":1,"edges":2,"observables":3}),
+        ))
+    }
+}
+
+// Exact two-bit phase estimation. For lambda in {1,2}, controlled
+// powers of exp(2π i A/4), followed by inverse QFT_4, have one label.
+fn phase_label(lambda: usize) -> Result<usize, String> {
+    let mut label = None;
+    for k in 0..4 {
+        let mut z = (0, 0);
+        for j in 0..4 {
+            let (a, b) = [(1, 0), (0, 1), (-1, 0), (0, -1)][(j * (lambda + 4 - k)) % 4];
+            z.0 += a;
+            z.1 += b;
+        }
+        match z {
+            (4, 0) if label.is_none() => label = Some(k),
+            (0, 0) => (),
+            _ => return Err("Phase estimation did not produce an exact label.".into()),
+        }
+    }
+    label.ok_or_else(|| "Missing phase label.".into())
+}
+
+// A has eigenvalue 1 on even Z strings and 2 on odd strings. b=|+>^n.
+// u,v specify the denominators of the controlled success amplitudes.
+// Success is the ancilla probability; fidelity is conditional on success.
+fn hhl(n: usize, u: usize, v: usize, fidelity: bool, dense: bool) -> Result<(Rat, Value), String> {
+    let labels = [phase_label(1)?, phase_label(2)?];
+    let mut d =
+        json!({"labels":labels,"u":u,"v":v,"metric":if fidelity{"Fidelity"}else{"Success"}});
+    let mut norm = 0i64;
+    let mut target = 0i64;
+    let mut inner = 0i64;
+    let mut total = 0i64;
+    let mut add = |label: usize, multiplicity: i64| {
+        // Clearing the common denominator u*v keeps both success
+        // amplitudes integral. The ideal vector has ratio 2:1.
+        let x = if label == 1 { v as i64 } else { u as i64 };
+        let y = if label == 1 { 2 } else { 1 };
+        norm += multiplicity * x * x;
+        target += multiplicity * y * y;
+        inner += multiplicity * x * y;
+        total += multiplicity;
+    };
+    if dense {
+        let size = 1usize << n;
+        let phase_register: Vec<_> = (0..size)
+            .map(|i| labels[(i.count_ones() % 2) as usize] as u8)
+            .collect();
+        for &label in &phase_register {
+            add(usize::from(label), 1);
+        }
+        d["size"] = json!(size);
+    } else {
+        let tree = Tree::new(&Experiment::Dj(Oracle::Parity));
+        let (mass, steps, period) = tree.masses(n);
+        for (q, &negative) in tree.marked.iter().enumerate() {
+            let count = (&mass[q] * BigInt::from(2)).to_integer();
+            if &mass[q] * BigInt::from(2) != Rat::from_integer(count.clone()) {
+                return Err("Unexpected parity mass.".into());
+            }
+            add(
+                labels[usize::from(negative)],
+                i64::try_from(count).map_err(|_| "Invalid multiplicity")?,
+            );
+        }
+        d["states"] = json!(tree.children.len());
+        d["rules"] = json!(tree.children.len());
+        d["edges"] = json!(2 * tree.children.len());
+        d["steps"] = json!(steps);
+        d["period"] = json!(period);
+    }
+    // Uncomputing the phase label returns its clean ancilla. The system
+    // amplitudes on the success branch remain proportional to (1/u,1/v).
+    let success = ratio(norm, total * (u * v) as i64 * (u * v) as i64);
+    let alignment = Rat::new(BigInt::from(inner) * inner, BigInt::from(norm) * target);
+    d["success"] = json!(success.to_string());
+    d["fidelity"] = json!(alignment.to_string());
+    d["proportional"] = json!(v == 2 * u);
+    Ok((if fidelity { alignment } else { success }, d))
+}
+
+// Open XX chain H=sum X_j X_(j+1). All terms commute. Apply evolution
+// for ticks times π/4 to |0^n> and measure even Z parity of chosen sites.
+fn ising(n: usize, ticks: usize, odd: bool, dense: bool) -> (Rat, Value) {
+    let mut d = json!({"ticks":ticks,"sites":if odd{"OddSites"}else{"All"}});
+    // Modulo a global sign, a bond is c I - i s XX. The denominator
+    // sqrt(c²+s²) is tracked separately and cancels in the probability.
+    let (c, s): (i64, i64) = [(1, 0), (1, 1), (0, 1), (-1, 1)][ticks % 4];
+    d["cs"] = json!([c, s]);
+    let p = if dense {
+        let size = 1usize << n;
+        let mut psi = vec![(0i64, 0i64); size];
+        psi[0] = (1, 0);
+        for j in 0..n - 1 {
+            let mask = 3usize << j;
+            for x in 0..size {
+                let y = x ^ mask;
+                if x > y {
+                    continue;
+                }
+                let ((u, v), (a, b)) = (psi[x], psi[y]);
+                psi[x] = (c * u + s * b, c * v - s * a);
+                psi[y] = (c * a + s * v, c * b - s * u);
+            }
+        }
+        let sites: usize = (0..n)
+            .filter(|j| !odd || j % 2 == 0)
+            .map(|j| 1 << (n - 1 - j))
+            .sum();
+        let mut hit = 0;
+        let mut norm = 0;
+        for (i, (a, b)) in psi.iter().enumerate() {
+            let value = a * a + b * b;
+            norm += value;
+            if (i & sites).count_ones() % 2 == 0 {
+                hit += value;
+            }
+        }
+        d["size"] = json!(size);
+        ratio(hit, norm)
+    } else {
+        // The virtual bit e_j says whether bond j flips its pair. The
+        // measured bit x_j=e_(j-1) XOR e_j. With both boundaries fixed
+        // to zero every physical word has at most one bond path. Thus
+        // the bra and ket synchronize on the same e_j in the norm.
+        let mut children = vec![];
+        let mut marked = vec![];
+        for id in 0..8 {
+            let prev = id >> 2;
+            let parity = (id >> 1) & 1;
+            let position = id & 1;
+            let selected = usize::from(!odd || position == 0);
+            // At the last qubit there is no outgoing bond.
+            marked.push((parity ^ (prev & selected)) == 0);
+            children.push(std::array::from_fn(|branch| {
+                // Equal squared weights for ticks 1 and 3. With one
+                // zero coefficient both branches lead to the sole choice.
+                let e = if s == 0 {
+                    0
+                } else if c == 0 {
+                    1
+                } else {
+                    branch
+                };
+                let new_parity = parity ^ ((prev ^ e) & selected);
+                4 * e + 2 * new_parity + (position ^ 1)
+            }));
+        }
+        let machine = Tree { children, marked };
+        let (mass, steps, period) = machine.masses(n - 1);
+        d["states"] = json!(2);
+        d["rules"] = json!(2);
+        d["edges"] = json!(4);
+        d["product"] = json!(machine.children.len());
+        d["steps"] = json!(steps);
+        d["period"] = json!(period);
+        mass.into_iter()
+            .zip(&machine.marked)
+            .filter_map(|(x, &hit)| hit.then_some(x))
+            .sum()
+    };
+    (p, d)
+}
+
+pub(super) fn run(
+    study: &Study,
+    n: usize,
+    dense: bool,
+    parameters: &mut Vec<(String, Real)>,
+    assumptions: &mut Vec<Bool>,
+) -> Result<(Real, Value), String> {
+    let (name, (p, details)) = match study {
+        Study::Qft(s, t) => ("QFT", qft(n, *s, *t, dense)?),
+        Study::Hhl(u, v, f) => ("HHL", hhl(n, *u, *v, *f, dense)?),
+        Study::Ising(t, odd) => ("Ising", ising(n, *t, *odd, dense)),
+        Study::Vqe(a, b) => {
+            let x = Real::new_const(a.as_str());
+            let y = Real::new_const(b.as_str());
+            assumptions.push((&x * &x + &y * &y).eq(integer(1)));
+            let (energy, mut details) = vqe(n, &x, &y, dense)?;
+            details["a"] = json!(a);
+            details["b"] = json!(b);
+            // This named expression is evaluated in the chosen model.
+            // It adds neither a parameter nor an optimization assumption.
+            parameters.push(("E(ψ)".into(), energy.clone()));
+            return Ok((energy, json!({"name":"VQE","study":true,"details":details})));
+        }
+    };
+    if p < Rat::zero() || p > Rat::one() {
+        return Err("Circuit probability outside [0,1].".into());
+    }
+    let number = Real::from_rational_str(&p.numer().to_string(), &p.denom().to_string())
+        .ok_or("Invalid probability")?;
+    Ok((
+        number,
+        json!({"name":name,"study":true,"details":details,"prob":p.to_string(),"decimal":decimal(&p)}),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::qpf::browser::{solve_json, solve_json_matrix};
+    use z3::{SatResult, Solver};
+    #[test]
+    fn compare_fourier_measurements() {
+        for n in 2..=9 {
+            for s in 0..=n {
+                for t in 0..=n {
+                    let a = qft(n, s, t, false).unwrap().0;
+                    let b = qft(n, s, t, true).unwrap().0;
+                    assert_eq!(a, b, "n={n},s={s},t={t}");
+                    assert_eq!(a, ratio(1, 1 << s.saturating_sub(t)));
+                }
+            }
+        }
+    }
+    #[test]
+    fn compare_ising_with_complex_state_evolution() {
+        for n in 2..=11 {
+            for ticks in 0..=8 {
+                for odd in [false, true] {
+                    let a = ising(n, ticks, odd, false).0;
+                    let b = ising(n, ticks, odd, true).0;
+                    assert_eq!(a, b, "n={n}, ticks={ticks}, odd={odd}");
+                    if !odd {
+                        assert_eq!(a, Rat::one());
+                    }
+                    if odd && ticks % 2 == 1 {
+                        assert_eq!(a, ratio(1, 2));
+                    }
+                }
+            }
+        }
+    }
+    #[test]
+    fn qpe_and_conditional_solution() {
+        for n in [2, 3, 7, 12, 16] {
+            for (a, b) in [(1, 2), (1, 3), (2, 4), (1, 1), (64, 63)] {
+                for metric in [false, true] {
+                    let (x, d) = hhl(n, a, b, metric, false).unwrap();
+                    let (y, _) = hhl(n, a, b, metric, true).unwrap();
+                    assert_eq!(x, y);
+                    assert_eq!(d["labels"], json!([1, 2]));
+                    assert_eq!(d["proportional"], b == 2 * a);
+                    if metric {
+                        assert_eq!(x == Rat::one(), b == 2 * a);
+                    }
+                }
+            }
+        }
+    }
+    #[test]
+    fn verify_energy_polynomial_on_normalized_amplitudes() {
+        let a = Real::new_const("alpha");
+        let b = Real::new_const("beta");
+        let x = &a * &b * integer(2);
+        let norm = &a * &a + &b * &b;
+        let energy = &x * &x - &x - integer(1);
+        for n in [2, 3, 5, 8, 12, 16] {
+            let tree = vqe(n, &a, &b, false).unwrap().0;
+            let matrix = vqe(n, &a, &b, true).unwrap().0;
+            let s = Solver::new_for_logic("QF_NRA").unwrap();
+            s.assert(norm.eq(integer(1)));
+            s.assert(Bool::or(&[
+                tree.eq(&matrix).not(),
+                matrix.eq(&energy).not(),
+            ]));
+            assert_eq!(s.check(), SatResult::Unsat);
+        }
+    }
+    #[test]
+    fn check_advanced_qpf_in_both_backends() {
+        for (input, verdict) in [
+            ("check Input <= QFT(3,3);", "UNSAT"),
+            ("check Input <= QFT(3,2);", "SAT"),
+            ("check Input <= Ising(1, All);", "UNSAT"),
+            ("check Input <= Ising(1, OddSites);", "SAT"),
+            ("check Input <= HHL(1,2,Fidelity);", "UNSAT"),
+            ("check Input <= HHL(1,3,Fidelity);", "SAT"),
+            ("check 5/8 * Input <= HHL(1,2,Success);", "UNSAT"),
+            ("check 3/4 * Input <= HHL(1,2,Success);", "SAT"),
+            (
+                "assume a^2+b^2==1; check -5/4 * Input <= VQE(a,b);",
+                "UNSAT",
+            ),
+            ("assume a^2+b^2==1; check -6/5 * Input <= VQE(a,b);", "SAT"),
+            ("check Input <= HHL(0,2,Success);", "ERROR"),
+            ("check Input <= VQE(a,a);", "ERROR"),
+        ] {
+            for n in [6, 1000000] {
+                let query = format!("qubits {n}; {input}");
+                let swta = solve_json(&query);
+                assert_eq!(swta["status"], verdict, "{query} {}", swta["message"]);
+                if n == 6 {
+                    assert_eq!(solve_json_matrix(&query)["status"], verdict, "{query}");
+                }
+            }
+        }
+    }
+}

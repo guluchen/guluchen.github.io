@@ -8,8 +8,8 @@
   <meta name="referrer" content="no-referrer">
   <title>QuantumSMT solver · Mingsheng Ying’s algorithm in WebAssembly</title>
   <link rel="icon" href="./mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=scale2">
-  <script type="module" src="./app.js?v=scale2"></script>
+  <link rel="stylesheet" href="./style.css?v=scale3">
+  <script type="module" src="./app.js?v=scale3"></script>
 </head>
 <body>
   <svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -84,6 +84,10 @@
             <pre id="highlight" aria-hidden="true"></pre>
             <textarea id="source" aria-labelledby="editor-label" aria-describedby="edit-help" wrap="soft" autocapitalize="off" autocomplete="off" spellcheck="false" autocorrect="off" placeholder="check 0[q] <= I[q];"></textarea>
           </div>
+        </div>
+        <div id="definitions" hidden>
+          <button id="show-body" type="button"><svg aria-hidden="true"><use href="#i-code"/></svg><span>View circuit &amp; Rust</span></button>
+          <button id="open-gates" type="button"><span>Edit gates</span><svg aria-hidden="true"><use href="#i-right"/></svg></button>
         </div>
         <section id="sweep" aria-label="Compare register sizes" hidden></section>
         <div class="editor-foot">

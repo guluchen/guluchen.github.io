@@ -1,0 +1,398 @@
+use std::collections::BTreeSet;
+
+use z3::ast::{Ast, Real};
+
+use super::{Formula, NormalForm, Operation, Query, Term};
+use crate::{Complex, Nomial, Report, integer};
+
+type Register = Vec<String>;
+
+struct PartialForm {
+    qubits: Register,
+    terms: Vec<Term>,
+}
+
+pub(super) fn normal_form(query: &Query) -> Result<NormalForm, String> {
+    let mut phase = None;
+    let PartialForm { qubits, terms } = normalize(&query.formula, &mut phase)?;
+    let mut assumptions = query.assumptions.clone();
+    if let Some(phase) = phase {
+        // T uses the unique positive solution of t² = 1/2.
+        assumptions.push(phase.gt(integer(0)));
+        assumptions.push((&phase * &phase).eq(Real::from_rational(1, 2)));
+    }
+    Ok(NormalForm {
+        qubits,
+        terms,
+        parameters: query.parameters.clone(),
+        assumptions,
+    })
+}
+
+fn normalize(formula: &Formula, phase: &mut Option<Real>) -> Result<PartialForm, String> {
+    match formula {
+        Formula::Collective(_) | Formula::Experiment(_) => {
+            return Err("Expected a gate-level formula.".into());
+        }
+        Formula::Atom(bit, qubit) => {
+            let qubits = vec![qubit.clone()];
+            let terms = vec![Term {
+                weight: integer(1),
+                qubits: qubits.clone(),
+                amplitudes: crate::basis(2, *bit),
+            }];
+            Ok(PartialForm { qubits, terms })
+        }
+        Formula::Identity(qubits) => {
+            let qubits = distinct_sorted(qubits)?;
+            let terms = identity(&qubits)?;
+            Ok(PartialForm { qubits, terms })
+        }
+        Formula::Scale(weight, operand) => {
+            let mut form = normalize(operand, phase)?;
+            for term in &mut form.terms {
+                term.weight = (&term.weight * weight).simplify();
+            }
+            Ok(form)
+        }
+        Formula::Add(left, right) => {
+            let mut left = normalize(left, phase)?;
+            let right = normalize(right, phase)?;
+            left.qubits = union(&left.qubits, &right.qubits);
+            left.terms.extend(right.terms);
+            Ok(left)
+        }
+        Formula::Tensor(left, right) => {
+            let left = normalize(left, phase)?;
+            let right = normalize(right, phase)?;
+            if let Some(qubit) = left
+                .qubits
+                .iter()
+                .find(|q| right.qubits.binary_search(q).is_ok())
+            {
+                return Err(format!("tensor operands share qubit '{qubit}'"));
+            }
+            let qubits = union(&left.qubits, &right.qubits);
+            let mut terms = Vec::new();
+            for left in &left.terms {
+                for right in &right.terms {
+                    terms.push(tensor(left, right)?);
+                }
+            }
+            Ok(PartialForm { qubits, terms })
+        }
+        Formula::Complement(operand) => {
+            let PartialForm { qubits, mut terms } = normalize(operand, phase)?;
+            let mut result = identity(&qubits)?;
+            for term in &mut terms {
+                term.weight = (-&term.weight).simplify();
+            }
+            result.extend(terms);
+            Ok(PartialForm {
+                qubits,
+                terms: result,
+            })
+        }
+        Formula::Apply(operation, qubits, operand) => {
+            if operation.arity() != qubits.len() {
+                return Err(format!(
+                    "operation needs {} qubit(s), got {}",
+                    operation.arity(),
+                    qubits.len()
+                ));
+            }
+            distinct_sorted(qubits)?;
+            let form = normalize(operand, phase)?;
+            if let Some(qubit) = qubits
+                .iter()
+                .find(|q| form.qubits.binary_search(q).is_err())
+            {
+                return Err(format!(
+                    "operation acts on qubit '{qubit}', absent from its operand"
+                ));
+            }
+            let matrix = local_action(*operation, phase);
+            let mut terms = Vec::new();
+            for term in form.terms {
+                // Appendix B extends only the acted-on qubits missing from this term.
+                for term in extend(term, qubits)? {
+                    terms.push(apply(term, qubits, &matrix)?);
+                }
+            }
+            Ok(PartialForm {
+                qubits: form.qubits,
+                terms,
+            })
+        }
+    }
+}
+
+pub(super) fn full_terms(form: &NormalForm) -> Result<Vec<Nomial>, String> {
+    // The original solver consumes full-register vectors. Keep identity factors
+    // implicit in the normal form until this adapter materializes them.
+    let mut terms = Vec::new();
+    for term in &form.terms {
+        for term in extend(term.clone(), &form.qubits)? {
+            terms.push(Nomial {
+                weight: term.weight,
+                amplitudes: term.amplitudes,
+            });
+        }
+    }
+    Ok(terms)
+}
+
+pub(super) fn solve(form: &NormalForm) -> Result<Report, String> {
+    let terms = full_terms(form)?;
+    let parameters: Vec<_> = form
+        .parameters
+        .iter()
+        .map(|(_, value)| value.clone())
+        .collect();
+    crate::solve(&parameters, &form.assumptions, &terms)
+}
+
+fn distinct_sorted(qubits: &[String]) -> Result<Register, String> {
+    let mut register = qubits.to_vec();
+    register.sort();
+    if let Some(pair) = register.windows(2).find(|pair| pair[0] == pair[1]) {
+        return Err(format!("qubit '{}' is listed more than once", pair[0]));
+    }
+    Ok(register)
+}
+
+fn union(left: &[String], right: &[String]) -> Register {
+    left.iter()
+        .chain(right)
+        .cloned()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+fn dimension(qubits: &[String]) -> Result<usize, String> {
+    1_usize.checked_shl(qubits.len() as u32).ok_or_else(|| {
+        format!(
+            "the {}-qubit register cannot be indexed on this platform",
+            qubits.len()
+        )
+    })
+}
+
+fn zero_vector(size: usize) -> Result<Vec<Complex>, String> {
+    let mut result = Vec::new();
+    result
+        .try_reserve_exact(size)
+        .map_err(|e| format!("cannot allocate {size} amplitudes: {e}"))?;
+    result.resize(size, Complex::zero());
+    Ok(result)
+}
+
+fn identity(qubits: &[String]) -> Result<Vec<Term>, String> {
+    let size = dimension(qubits)?;
+    (0..size)
+        .map(|basis| {
+            let mut amplitudes = zero_vector(size)?;
+            amplitudes[basis] = Complex::real(integer(1));
+            Ok(Term {
+                weight: integer(1),
+                qubits: qubits.to_vec(),
+                amplitudes,
+            })
+        })
+        .collect()
+}
+
+/// Bit masks for a subregister in its own order, first qubit most significant.
+struct Layout(Vec<usize>);
+
+impl Layout {
+    fn in_register(subset: &[String], register: &[String]) -> Self {
+        Self(
+            subset
+                .iter()
+                .map(|qubit| {
+                    let index = register
+                        .binary_search(qubit)
+                        .expect("subregister qubit is present");
+                    1 << (register.len() - 1 - index)
+                })
+                .collect(),
+        )
+    }
+
+    fn embed(&self, index: usize) -> usize {
+        self.0
+            .iter()
+            .rev()
+            .enumerate()
+            .fold(0, |result, (bit, &mask)| {
+                if index & (1 << bit) == 0 {
+                    result
+                } else {
+                    result | mask
+                }
+            })
+    }
+
+    fn extract(&self, index: usize) -> usize {
+        self.0.iter().fold(0, |result, &mask| {
+            (result << 1) | usize::from(index & mask != 0)
+        })
+    }
+}
+
+fn tensor(left: &Term, right: &Term) -> Result<Term, String> {
+    let qubits = union(&left.qubits, &right.qubits);
+    let mut amplitudes = zero_vector(dimension(&qubits)?)?;
+    let left_layout = Layout::in_register(&left.qubits, &qubits);
+    let right_layout = Layout::in_register(&right.qubits, &qubits);
+    for (i, left) in left.amplitudes.iter().enumerate() {
+        let left_index = left_layout.embed(i);
+        for (j, right) in right.amplitudes.iter().enumerate() {
+            amplitudes[left_index | right_layout.embed(j)] = simplify(left.mul(right));
+        }
+    }
+    Ok(Term {
+        weight: (&left.weight * &right.weight).simplify(),
+        qubits,
+        amplitudes,
+    })
+}
+
+fn extend(term: Term, requested: &[String]) -> Result<Vec<Term>, String> {
+    let qubits = union(&term.qubits, requested);
+    let missing: Vec<_> = qubits
+        .iter()
+        .filter(|q| term.qubits.binary_search(q).is_err())
+        .cloned()
+        .collect();
+    if missing.is_empty() {
+        return Ok(vec![term]);
+    }
+    let size = dimension(&qubits)?;
+    let kept = Layout::in_register(&term.qubits, &qubits);
+    let added = Layout::in_register(&missing, &qubits);
+    (0..dimension(&missing)?)
+        .map(|basis| {
+            let basis = added.embed(basis);
+            let mut amplitudes = zero_vector(size)?;
+            for (i, entry) in term.amplitudes.iter().enumerate() {
+                amplitudes[kept.embed(i) | basis] = entry.clone();
+            }
+            Ok(Term {
+                weight: term.weight.clone(),
+                qubits: qubits.clone(),
+                amplitudes,
+            })
+        })
+        .collect()
+}
+
+fn simplify(value: Complex) -> Complex {
+    Complex {
+        re: value.re.simplify(),
+        im: value.im.simplify(),
+    }
+}
+
+struct LocalAction {
+    weight: Real,
+    /// Matrix entries (destination, source, coefficient) of the adjoint action.
+    entries: Vec<(usize, usize, Complex)>,
+}
+
+// One source of truth for both the reference vector normalizer and SWTA.
+pub(super) enum Coefficient {
+    Real(i64),
+    Imaginary(i64),
+    PhaseT,
+}
+pub(super) fn adjoint_entries(operation: Operation) -> (i64, Vec<(usize, usize, Coefficient)>) {
+    use Coefficient::{Imaginary as imag, PhaseT, Real as real};
+    let permutation = |order: &[usize]| {
+        order
+            .iter()
+            .enumerate()
+            .map(|(from, &to)| (to, from, real(1)))
+            .collect()
+    };
+    let mut divisor = 1;
+    let entries = match operation {
+        Operation::H => {
+            // Store the squared normalization factor in D.
+            divisor = 2;
+            vec![
+                (0, 0, real(1)),
+                (0, 1, real(1)),
+                (1, 0, real(1)),
+                (1, 1, real(-1)),
+            ]
+        }
+        Operation::X => permutation(&[1, 0]),
+        Operation::Y => vec![(0, 1, imag(-1)), (1, 0, imag(1))],
+        Operation::Z => vec![(0, 0, real(1)), (1, 1, real(-1))],
+        Operation::S => vec![(0, 0, real(1)), (1, 1, imag(-1))],
+        Operation::T => vec![(0, 0, real(1)), (1, 1, PhaseT)],
+        Operation::Cnot => permutation(&[0, 1, 3, 2]),
+        Operation::Cz => vec![
+            (0, 0, real(1)),
+            (1, 1, real(1)),
+            (2, 2, real(1)),
+            (3, 3, real(-1)),
+        ],
+        Operation::Swap => permutation(&[0, 2, 1, 3]),
+        Operation::Transfer { to, from } => vec![(to, from, real(1))],
+    };
+    (divisor, entries)
+}
+
+fn local_action(operation: Operation, phase: &mut Option<Real>) -> LocalAction {
+    let (divisor, entries) = adjoint_entries(operation);
+    let entries = entries
+        .into_iter()
+        .map(|(to, from, value)| {
+            let z = match value {
+                Coefficient::Real(v) => Complex::real(integer(v)),
+                Coefficient::Imaginary(v) => Complex {
+                    re: integer(0),
+                    im: integer(v),
+                },
+                Coefficient::PhaseT => {
+                    let t = phase.get_or_insert_with(|| Real::fresh_const("qpf_sqrt_half"));
+                    Complex {
+                        re: t.clone(),
+                        im: -&*t,
+                    }
+                }
+            };
+            (to, from, z)
+        })
+        .collect();
+    LocalAction {
+        weight: Real::from_rational(1, divisor),
+        entries,
+    }
+}
+
+fn apply(term: Term, qubits: &[String], action: &LocalAction) -> Result<Term, String> {
+    let layout = Layout::in_register(qubits, &term.qubits);
+    let active = layout.0.iter().fold(0, |mask, bit| mask | bit);
+    let mut amplitudes = zero_vector(term.amplitudes.len())?;
+    for (index, entry) in term.amplitudes.iter().enumerate() {
+        let from = layout.extract(index);
+        for (output, _, coefficient) in action
+            .entries
+            .iter()
+            .filter(|(_, source, _)| *source == from)
+        {
+            let to = (index & !active) | layout.embed(*output);
+            amplitudes[to] = simplify(amplitudes[to].add(&coefficient.mul(entry)));
+        }
+    }
+    Ok(Term {
+        weight: (&term.weight * &action.weight).simplify(),
+        qubits: term.qubits,
+        amplitudes,
+    })
+}

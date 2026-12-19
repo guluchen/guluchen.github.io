@@ -532,3 +532,34 @@ dialog::backdrop{background:#0c232a77}
   .prob-heading strong{font-size:23px}
   .program-result .scale-math>span{font-size:26px}
 }
+
+#definitions{display:flex;flex:none;align-items:center;justify-content:space-between;gap:5px 12px;margin:0 18px 6px;padding:0 5px}
+#definitions[hidden]{display:none}
+#definitions button{display:inline-flex;align-items:center;gap:6px;color:#a4edd0;min-height:32px;font-size:12.75px;line-height:1.3;font-weight:540}
+#definitions button:hover{text-decoration:underline}
+#definitions svg,.definition svg{width:15px;height:15px;flex:none}
+#definitions+#sweep{margin-top:0}
+.sweep-head small{font-size:11px;color:#a2bdb9;margin-left:7px;font-weight:440}
+.program-result .math-line,.study-pair{background:#f1f6f4;color:#174b43;border-radius:8px;font:18px/1.6 var(--math);margin:14px 0 8px;padding:10px;text-align:center;overflow-wrap:anywhere}
+.study-pair{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-around;font:13px/1.5 Inter,system-ui,sans-serif}
+.study-pair b{font:19px/1.5 var(--math);margin-left:6px}
+.definition h3,.definition h4{margin:20px 0 7px;line-height:1.4;overflow-wrap:anywhere}
+.definition h3:first-child{margin-top:0}
+.definition h4{font-size:16px}
+.definition pre{margin:10px 0 15px;padding:14px 18px;border-radius:10px;overflow:auto;background:#10292a;color:#e1f2ef;font:13px/1.7 var(--mono);max-height:50vh;white-space:pre;tab-size:4}
+.definition details{border-top:1px solid var(--line);padding:7px 0}
+.definition summary{font-weight:530;color:#156c58;cursor:pointer}
+.definition a svg{display:inline-block;vertical-align:middle;margin-left:5px}
+.definition .secondary{gap:6px}
+.program-result .assignment,.program-result .program-gap,.param-list,.scale-trace .math-line{overflow-wrap:anywhere;min-width:0}
+@media(max-width:610px){
+ #definitions{margin-inline:10px;gap:4px}
+ #definitions button{font-size:12px;gap:4px;min-height:38px}
+ .definition pre{font-size:11.5px;padding:11px}
+ .sweep-head small{display:block;margin:0;font-size:10px}
+ .program-result .math-line{font-size:16px}
+}
+@media(max-width:350px){
+ #definitions button{font-size:11px}
+ #definitions svg{display:none}
+}

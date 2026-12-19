@@ -1,4 +1,4 @@
-// One cancellable worker runs the SWTA compiler, Z3 and the quantum check.
+// One cancellable worker runs the selected Rust backend and Z3.
 // Each Rust invocation uses a fresh Z3 context.
 "use strict";
 const asset=file=>new URL(file+self.location.search,self.location.href).href;

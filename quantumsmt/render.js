@@ -84,7 +84,7 @@ function vector(amps,n,labels=null) {
 // This operation never changes phases or the actual basis probabilities.
 function canonical(w) {
   const input=w.amplitudes;
-  if(!input.every(a=>a[1].every(rational))) return [input,w.norm2];
+  if(w.support>input.length||!input.every(a=>a[1].every(rational))) return [input,w.norm2];
   const raw=input.map(([i,z])=>[i,z.map(v=>{
     const [a,b='1']=v.split('/'); return [BigInt(a),BigInt(b)];
   })]);
@@ -113,7 +113,7 @@ function distribution(w,n) {
     }
     return '<div class="prob" aria-label="'+esc(ket(k,n)+' '+p)+'"><span>'+ket(k,n)+'</span><span class="track"><span style="width:'+Math.max(0,Math.min(100,(value||0)*100))+'%"></span></span><span>'+label+'</span></div>';
   });
-  const extra=probs.length>5?'<details><summary>Show all nonzero probabilities</summary>'+probs.slice(5).join('')+'</details>':'';
+  const extra=probs.length>5?'<details><summary>'+(w.support>probs.length?'Preview the first '+probs.length+' nonzero probabilities':'Show all nonzero probabilities')+'</summary>'+probs.slice(5).join('')+'</details>':'';
   return '<div class="distribution"><div class="label">Basis probabilities</div>'+probs.slice(0,5).join('')+extra+'</div>';
 }
 export function overview(r) {
@@ -142,15 +142,16 @@ export function overview(r) {
   const w=r.witness,[amps,norm]=canonical(w);
   const state=vector(amps,n);
   const formula=norm==='1'?state:fraction(state,radical(norm));
+  const cropped=w.support>amps.length;
   const short=amps.length>6 || state.length>220;
   const gap=order?'A − B':'C';
   return head(order?'warn':'good',order?'Counterexample found':'Satisfying state found')+
     '<p class="note">'+(order?'The left-hand expectation exceeds the right-hand one.':'This state has strictly positive expectation for the input predicate.')+'</p>'+
     (w.values.length?'<div class="assignment"><span class="label">Parameters</span>'+assignments(w.values)+'</div>':'')+
-    '<div class="mathbox"><div class="mathscroll"><div class="equation" id="ket" aria-label="'+esc('Normalized witness')+'">|ψ⟩ = '+(short?'<span class="large-state">'+amps.length+' '+'nonzero amplitudes'+'</span>':formula)+'</div></div>'+
+    '<div class="mathbox"><div class="mathscroll"><div class="equation" id="ket" aria-label="'+esc('Normalized witness')+'">|ψ⟩ = '+(short?'<span class="large-state">'+(w.support||amps.length)+' '+'nonzero amplitudes'+'</span>':formula)+'</div></div>'+
     '<div class="caption">'+'Qubit order'+' &nbsp;'+esc(r.qubits.join(', '))+'</div></div>'+
     '<div class="fact"><span class="label">'+(order?'Expectation gap':'Expectation')+'</span><span class="math" id="gap">⟨ψ|'+gap+'|ψ⟩ = '+num(w.gap)+' &gt; 0</span></div>'+
-    (short?'<details><summary>Exact state</summary><div class="longvec">'+state+'</div><p>÷ '+radical(norm)+'</p></details>':'')+
+    (short?'<details><summary>'+(cropped?'First '+amps.length+' nonzero amplitudes':'Exact state')+'</summary><div class="longvec">'+state+(cropped?' + …':'')+'</div><p>÷ '+radical(norm)+'</p></details>':'')+
     distribution(w,n)+trail(r);
 }
 function stepText([type,i,a,b]) {
@@ -217,10 +218,10 @@ export function matrices(r,key='T',big=false) {
   const top='<div class="matrix-title"><span class="math">'+title+'</span><span>'+rows+' × '+cols+'</span></div>';
   const values=m.values.length?'<div class="sample">'+(r.status==='UNSAT'?'Last excluded assignment':'Witness assignment')+' '+assignments(m.values)+'</div>':'';
   const limit=key!=='C' && k>m.G.length;
-  const caption=limit?'<p class="caption">Preview of the first 12 columns and at most 12 rows.</p>':'';
+  const caption=key==='J'&&d>8?'<p class="caption">Up to 12 columns and the first 256 nonzero entries of each are displayed.</p>':limit?'<p class="caption">Preview of the first 12 columns and at most 12 rows.</p>':'';
   let content;
   if(key==='J' && d>8){
-    content='<div class="cols">'+m.J.map((v,i)=>'<div><i>v</i><sub>'+(i+1)+'</sub> = '+vector(v,n)+'</div>').join('')+'</div>';
+    content='<div class="cols">'+m.J.map((v,i)=>'<div><i>v</i><sub>'+(i+1)+'</sub> = '+vector(v,n)+(v.length===256&&d>256?' …':'')+'</div>').join('')+'</div>';
   } else {
     let grid;
     if(key==='J'){
@@ -249,14 +250,21 @@ export function syntax(){
   ];
   return '<div class="docs"><p>This text notation implements a subset of the quantum predicate formulas in <a href="https://arxiv.org/html/2612.00595v1#S3.SS1" target="_blank" rel="noopener">Ying’s Definition 3.1</a>. Enter assumptions and definitions followed by one check.</p>'+
   items.map(([code,detail])=>'<section>'+mono(code)+'<p>'+detail+'</p></section>').join('')+
-  '<h3>Automata and explicit matrices</h3><p>Choose SWTA or Matrix to run the same input. SWTA uses shared binary rules for amplitudes and a separate automaton for column weights. Matrix constructs explicit column vectors, G and T for predicate inequalities. For named circuits it applies the circuit to a full state vector.</p>'+
-  '<p>Compare sizes reruns the formula with only the register length changed. Select a timing to open that run. Each time is a single WebAssembly computation on this device, including the solver and result conversion. Loading the module is excluded. Cold runs can take longer. Limit means no timed run was attempted at that size. Use Run all for a warm comparison.</p>'+
-  '<h3>Named circuit examples</h3><p>The following shortcuts extend the input language for this demo. Declare the register length first. Input is P₀, the all-zero projector. The circuit expression is the effect P₀U†PU P₀ for the indicated event P. It equals the event probability times Input. This checks the specified preparation.</p>'+
+  '<h3>Automata and explicit matrices</h3><p>Choose SWTA or Matrix to run the same input. SWTA uses shared binary rules for amplitudes and a separate automaton for column weights. Matrix constructs explicit column vectors, G and T for predicate inequalities. For named circuits it explicitly evaluates each computational basis coordinate using an amplitude, monomial or phase label.</p>'+
+  '<p>Compare sizes reruns the formula with only the register length changed. Select a timing to open that run. Each time is a single WebAssembly computation on this device, including the solver and result conversion. Loading the module is excluded. Cold runs can take longer. Memory indicates that a row was skipped before allocation. The largest rows remain available through their Run buttons. Run all measures each supported size again.</p>'+
+  '<h3>Named circuit examples</h3><p>The following shortcuts extend the input language for this demo. Declare the register length first. Input is P₀, the all-zero projector. For an event P the expression P₀U†PU P₀ equals its probability times Input. Conditional fidelity and variational energy instead multiply Input by the named score. Each query can use one circuit and checks the specified preparation.</p>'+
   '<section>'+mono('qubits 1000000;\ncheck 3/4 * Input <= Grover(SplitParity, 1);')+'<p>Apply H to all qubits. Repeat the phase oracle and the reflection about the uniform state 0 to 128 times. The event is finding a marked string. SplitParity marks a string when both odd and even positions have odd parity. Unique marks only the all-ones string, up to 20 qubits.</p></section>'+
   '<section>'+mono('check Input <= DeutschJozsa(Parity);')+'<p>The event is a nonzero readout, interpreted as balanced under the promise. Parity and Constant are promised cases. Other choices still give a probability, with no promise guarantee.</p></section>'+
   '<section>'+mono('check Input <= BernsteinVazirani(101, 101);')+'<p>The first bit pattern is the secret and the second is the requested output. Repeat each to length n and truncate the final copy if necessary. Use equal pattern lengths of 1 to 16 bits.</p></section>'+
+  '<section>'+mono('check Input <= QFT(3, 3);')+'<p>QFT(s, t) starts with a uniform sum of multiples of 2<sup>s</sup>. After the natural-order Fourier transform the lowest n − t bits must be zero. Both widths lie between 0 and min(n, 64). Controlled phases are skipped only after verifying that they have no effect on this input.</p></section>'+
+  '<section>'+mono('assume a^2 + b^2 == 1;\ncheck -5/4 * Input <= VQE(a, b);')+'<p>VQE(a, b) evaluates the energy per site of an identical real product state in the periodic Hamiltonian −∑(ZⱼZⱼ₊₁ + Xⱼ). Normalization is implicit. This verifies a bound for the ansatz. There is no optimizer loop.</p></section>'+
+  '<section>'+mono('check Input <= HHL(1, 2, Fidelity);')+'<p>HHL(u, v, metric) uses a uniform right-hand side and a diagonal matrix with eigenvalues 1 and 2 for even and odd parity. The success amplitudes are 1/u and 1/v, with both denominators from 1 through 64. Choose Success for the probability or Fidelity for the normalized overlap squared after success.</p></section>'+
+  '<section>'+mono('check Input <= Ising(1, All);')+'<p>Ising(k, sites) evolves the all-zero state under the open XX chain for kπ/4, with 0 ≤ k ≤ 10⁹. Test even Z parity on All or OddSites. Site numbers begin at one.</p></section>'+
+  '<p>View circuit &amp; Rust opens the forward gates and the implementation compiled into this version. Edit gates opens a separate, small, editable QPF. The gate example describes its own preparation and bound. The two HHL examples use the parity register and a circuit for the successful reciprocal filter.</p>'+
   '<h3>Collective predicates</h3><section>'+mono('qubits 1000001;\nassume p >= 1/3 && p <= 2/3;\ncheck p * EvenZ + {1-p} * EvenX <= 7/8 * I;')+'<p>EvenZ and EvenX project onto the +1 eigenspaces of the products of all Z and all X operators. RingZ forbids adjacent ones, including the last and first bits. ModZ(m,r) tests the number of ones modulo m, with 2 ≤ m ≤ 8 and 0 ≤ r &lt; m. Use at most one kind of Z test per formula. I denotes the full identity.</p></section>'+
-  '<h3>Demo limits</h3><p>Gate-level formulas allow 10 qubits and 32 columns before merging. Collective formulas have 3 · 2<sup>n−1</sup> columns and fit the Matrix budget through 4 qubits. Matrix circuit simulation supports up to 16 qubits. The structured SWTA shortcuts accept n from 2 through 1,000,000,000 except where specified. These limits do not apply to arbitrary circuits in the same way. The worker allows 48 candidate valuations per block and 20 seconds per run. UNKNOWN is inconclusive.</p></div>';
+  '<h3>Resources and timings</h3><p>Matrix has 10 seconds of computation per query and SWTA has 20 seconds. Memory is checked separately. Named circuits have a 128 MiB explicit array budget. Grover with a unique marked string needs growing integer numerators, so its limit depends on the number of iterations.</p>'+
+  '<p>Explicit collective matrices fit through 10 qubits. Gate-level formulas have up to 19 qubits, 1,024 expanded columns and 524,288 amplitude slots, subject to all three bounds. The specialized SWTA families accept 2 through 1,000,000,000 qubits except where specified.</p>'+
+  '<p>The text limit is 16 KiB, with 48 candidate valuations per block. LIMIT signals that an allocation would exceed the budget. TIMEOUT means the worker reached the time limit. UNKNOWN indicates an inconclusive run. None of these outcomes establishes a property.</p></div>';
 
 }
 
@@ -270,8 +278,8 @@ export function credits(){
     '<h3>'+'About this implementation'+'</h3>'+
     '<p>'+'This independent demonstration uses Rust and Z3 4.16.0 compiled to WebAssembly. It implements the §6.2 approach for a bounded set of gates, polynomial weights and real constraints. The editor notation, additional exercises and interface are specific to this demo.'+'</p>'+
     '<h3>SWTA-based algorithms</h3><p><strong><a href="https://guluchen.github.io/" target="_blank" rel="noopener">Prof. Yu-Fang Chen</a></strong><br>Institute of Information Science, Academia Sinica</p><p>Synchronized weighted tree automata (SWTA) were introduced by Parosh Aziz Abdulla, Yu-Fang Chen, Michal Hečko, Lukáš Holík, Ondřej Lengál, Jyun-Ao Lin and Ramanathan S. Thinniyam in <a href="https://arxiv.org/abs/2511.19897" target="_blank" rel="noopener">Parameterized Verification of Quantum Circuits</a>. This demo combines a restricted SWTA representation with the Gram reduction from Prof. Ying’s QSMT algorithm. The combination is an independent experiment.</p>'+
-    '<p>For collective predicates the automata check whether complementary bit strings form independent blocks. For the named algorithms, a circuit-specific contraction computes the event probability before the prepared-input inequality is passed to the solver. These shortcuts and examples belong to this demo.</p>'+
-    '<h3>Algorithm references</h3><p><a href="https://arxiv.org/abs/quant-ph/9605043" target="_blank" rel="noopener">Grover’s search</a> · <a href="https://arxiv.org/abs/quant-ph/9708016" target="_blank" rel="noopener">Deutsch–Jozsa and Bernstein–Vazirani</a></p>'+
+    '<p>For collective predicates the automata check whether complementary bit strings form independent blocks. For the named algorithms, a circuit-specific contraction computes the requested score before the prepared-input inequality is passed to the solver. These shortcuts and examples belong to this demo.</p>'+
+    '<h3>Algorithm references</h3><p><a href="https://arxiv.org/abs/quant-ph/9605043" target="_blank" rel="noopener">Grover’s search</a> · <a href="https://arxiv.org/abs/quant-ph/9708016" target="_blank" rel="noopener">Deutsch–Jozsa and Bernstein–Vazirani</a> · <a href="https://quantum.cloud.ibm.com/docs/en/api/qiskit/qiskit.circuit.library.QFTGate" target="_blank" rel="noopener">QFT</a> · <a href="https://arxiv.org/abs/1304.3061" target="_blank" rel="noopener">VQE</a> · <a href="https://arxiv.org/abs/0811.3171" target="_blank" rel="noopener">HHL</a> · <a href="https://arxiv.org/abs/quant-ph/0508139" target="_blank" rel="noopener">Hamiltonian simulation</a></p><p>The four structured studies use restricted inputs or Hamiltonians for which exact evaluation is possible. The circuit specifications and experiments are original to this demo.</p><h3>Rust source for the circuit examples</h3><p><a href="./program.rs.txt?v=scale3" target="_blank" rel="noopener">Oracle circuits</a> · <a href="./studies.rs.txt?v=scale3" target="_blank" rel="noopener">QFT, VQE, HHL and Ising</a> · <a href="./gates.rs.txt?v=scale3" target="_blank" rel="noopener">Gate definitions</a></p>'+
     '<p>All computation runs in a local worker. Share links contain your formula after the # sign. Anyone who receives the link can read it.</p>'+
     '<p><a href="./notices.txt" target="_blank" rel="noopener">'+'Runtime licenses'+'</a> · <a href="./rust-notices.html" target="_blank" rel="noopener">'+'Rust notices'+'</a></p></div>';
 }
