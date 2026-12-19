@@ -1,9 +1,9 @@
-import {definition,bodyHTML,showSource} from './definitions.js?v=scale3';
+import {definition,bodyHTML,showSource} from './definitions.js?v=scale4';
 import {samples,variation} from './cases.js?v=scale3';
-import {esc,icon,overview,trace,matrices,syntax,credits} from './render.js?v=scale3';
+import {esc,icon,overview,trace,matrices,syntax,credits} from './render.js?v=scale4';
 
-import {programOverview,programTrace,programMatrices} from "./program.js?v=scale3";
-import {lengthOf,resize,sizes,matrixLimit as storageLimit,timeoutView,sweepHTML,capacity,scaleOverview,scaleTrace,scaleMatrices} from './scale.js?v=scale3';
+import {programOverview,programTrace,programMatrices} from "./program.js?v=scale4";
+import {lengthOf,resize,sizes,matrixLimit as storageLimit,timeoutView,sweepHTML,capacity,scaleOverview,scaleTrace,scaleMatrices} from './scale.js?v=scale4';
 
 const $=id=>document.getElementById(id);
 const source=$('source'), select=$('examples'), panel=$('panel'), dialog=$('dialog');
@@ -47,7 +47,7 @@ function backendUI(){
   const show=!!n && n<=1e9&&n>=2;
   $('sweep').hidden=!show;
   document.querySelector('.workbench').classList.toggle('collective',show);
-  if(show)$('sweep').innerHTML=sweepHTML(n,scores,benchmark?.job,!busy()&&stage==='done'&&last?.status!=='ERROR',sweepSizes(),circuit(),matrixLimit());
+  if(show)$('sweep').innerHTML=sweepHTML(n,scores,benchmark,!busy()&&stage==='done'&&last?.status!=='ERROR',sweepSizes(),circuit(),matrixLimit(),busy()?backend+n:null);
   $('scale-link').querySelector('span').textContent=file().scale?'QPF examples':'1M qubits';
 }
 const deadline=m=>m==='matrix'?10000:20000;
@@ -72,10 +72,17 @@ function nextBench(){
   if(!benchmark)return;
   clearTimeout(benchmark.watch);
   const job=benchmark.queue.shift();
-  if(!job){cancelBench();backendUI();return;}
+  if(!job){
+    // WebAssembly memory does not shrink after a large allocation.
+    // Release a peak-size comparison worker while keeping its results.
+    if(benchmark.atCapacity){dispose();engineState();}
+    else cancelBench();
+    backendUI();return;
+  }
   const [m,n]=job;
   benchmark.job=m+n;
   benchmark.method=m;
+  if(m==='matrix'&&n===matrixLimit())benchmark.atCapacity=true;
   benchmark.id='sweep-'+(++seq);
   if(!worker)initWorker();
   benchmark.watch=setTimeout(()=>skipBench('UNKNOWN'),90000);
@@ -88,12 +95,11 @@ function measureAll(manual=false){
   const prepare=(m,n)=>{
     if(manual||!scores.has(m+n))queue.push([m,n]);
   };
-  for(const n of sweepSizes())prepare('swta',n);
-  // Background work avoids peak allocations on mobile. The largest
-  // matrix rows remain one click away, including via Run all.
-  for(const n of sweepSizes()){
-    if(n<=matrixLimit()&&(manual||n<=(circuit()?(unique()?14:20):7)))prepare('matrix',n);
-  }
+  const counts=sweepSizes(), max=matrixLimit();
+  for(const n of counts)prepare('swta',n);
+  // The table and the queue share the same memory bound. Run one
+  // matrix job at a time, with the largest eligible vector last.
+  for(const n of counts)if(n<=max)prepare('matrix',n);
   benchmark={queue};
   nextBench();
 }
@@ -338,7 +344,8 @@ function initWorker(){
       const match=last.message?.match(/^(\d+):(\d+):/);
       highlight(match?Number(match[1]):undefined);
       render();
-      if(file().scale && core(tested)===core(file().code) && (last.status==='SAT'||last.status==='UNSAT')){
+      if(file().scale && ['SAT','UNSAT'].includes(last.status) &&
+          (core(tested)===core(file().code)||core(tested)===core(variation(file())))){
         measureAll();
       }
     }

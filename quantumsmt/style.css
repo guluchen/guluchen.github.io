@@ -408,6 +408,9 @@ dialog::backdrop{background:#0c232a77}
 .sweep-row.selected button:first-child{color:#9af9cf;font-weight:680}
 .sweep-row sup{font-size:.79em}
 .sweep-row .over-limit{color:#a6baba;font-style:italic}
+.sweep-row [data-state="Queued"],.sweep-row [data-state="idle"]{color:#abc2be}
+.sweep-row [data-state="Timing"]{color:var(--mint);font-weight:600}
+.sweep-row [data-state="TIMEOUT"],.sweep-row [data-state="UNKNOWN"],.sweep-row [data-state="ERROR"]{color:#ffd398}
 .sweep-row span:last-child{font-weight:580;font-size:11px}
 .sw-SAT{color:#ffd398}
 .sw-UNSAT{color:#9cebc7}

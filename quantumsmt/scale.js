@@ -1,4 +1,4 @@
-import {esc,icon,statusBadge,infoLink,canonical,vector,radical,fraction,assignments,num,matrices,overview,trialsHTML,machineTable} from './render.js?v=scale3';
+import {esc,icon,statusBadge,infoLink,canonical,vector,radical,fraction,assignments,num,matrices,overview,trialsHTML,machineTable} from './render.js?v=scale4';
 
 const fmt=x=>Number(x).toLocaleString('en-US');
 const power=(b,n)=>b+'<sup>'+fmt(n)+'</sup>';
@@ -37,24 +37,37 @@ export function sizes(n,circuit,unique,limit,source){
   return [...entries].sort((a,b)=>a-b);
 }
 const entries=n=>n<=10?fmt(9*4**(n-1)):'9 · '+power(4,n-1);
-export function sweepHTML(n,scores,running,canMeasure,counts,circuit,max){
+export function sweepHTML(n,scores,benchmark,canMeasure,counts,circuit,max,current){
   if(!n)return '';
   const rows=counts.map(x=>{
     const left=scores.get('matrix'+x),right=scores.get('swta'+x);
     const done=a=>a&&['SAT','UNSAT'].includes(a.status);
-    const metric=(engine,data)=>running===engine+x?'…':!data?'Run':data.status==='TIMEOUT'?'Timeout':data.status==='LIMIT'?'Memory':done(data)?time(data.ms):'?';
+    // A timing is shown only after this backend has returned a verdict.
+    const cell=(method,data)=>{
+      const key=method+x, name=method==='matrix'?'Matrix':'SWTA';
+      const queued=benchmark?.queue.some(([m,size])=>m===method&&size===x);
+      const active=key===benchmark?.job||key===current;
+      const state=active?'Timing':queued?'Queued':data?.status;
+      const label=active||queued?state:done(data)?time(data.ms):
+        ({TIMEOUT:'Timeout',LIMIT:'Memory',UNKNOWN:'Unknown',ERROR:'Error'}[state]||'–');
+      const detail=!state?'Not measured':done(data)&&!active&&!queued?
+        data.status+' in '+label:label;
+      const hint=name+' at '+fmt(x)+' qubits · '+detail+'. Select to solve at this size.';
+      return '<button data-size="'+x+'" data-method="'+method+'" data-state="'+(state||'idle')+
+        '" title="'+hint+'" aria-label="'+hint+'">'+label+'</button>';
+    };
     const verdict=done(left)&&done(right)&&left.status!==right.status?'Check':done(right)?right.status:done(left)?left.status:'–';
+    const origin=done(left)&&done(right)?'Matrix and SWTA':done(right)?'SWTA only':done(left)?'Matrix only':'No verdict yet';
     const limit=x>max;
     const amount=circuit?(x<=27?fmt(2**x):two(x)):entries(x);
     return '<div class="sweep-row'+(x===n?' selected':'')+'">'+
       '<button data-size="'+x+'" aria-pressed="'+(x===n)+'" aria-label="Solve for '+fmt(x)+' qubits">'+fmt(x)+'</button>'+
       '<span>'+amount+'</span>'+
-      (limit?'<span class="over-limit" title="Exceeds the explicit storage budget. No timed run.">Memory</span>':
-       '<button data-size="'+x+'" data-method="matrix" aria-label="Solve with Matrix at '+fmt(x)+' qubits">'+metric('matrix',left)+'</button>')+
-      '<button data-size="'+x+'" data-method="swta" aria-label="Solve with SWTA at '+fmt(x)+' qubits">'+metric('swta',right)+'</button>'+
-      '<span class="sw-'+verdict+'">'+verdict+'</span></div>';
+      (limit?'<span class="over-limit" title="Exceeds the explicit storage budget. No timed run.">Memory</span>':cell('matrix',left))+
+      cell('swta',right)+
+      '<span class="sw-'+verdict+'" title="'+origin+'" aria-label="'+verdict+' · '+origin+'">'+verdict+'</span></div>';
   }).join('');
-  return '<div class="sweep-head"><strong>Compare sizes <small>Matrix · 10 s max</small></strong><button data-action="measure"'+(canMeasure?'':' disabled')+'>'+(running?'Stop comparison':'Run all')+icon(running?'stop':'play')+'</button></div>'+
+  return '<div class="sweep-head"><strong>Compare sizes <small>Matrix · 10 s max</small></strong><button data-action="measure"'+(canMeasure?'':' disabled')+'>'+(benchmark?'Stop comparison':'Run all')+icon(benchmark?'stop':'play')+'</button></div>'+
     '<div class="sweep-cols"><span>Qubits</span><span>'+(circuit?'Amplitudes':'Dense T entries')+'</span><span>Matrix</span><span>SWTA</span><span>Result</span></div>'+rows;
 }
 export function capacity(n,circuit,max,source){

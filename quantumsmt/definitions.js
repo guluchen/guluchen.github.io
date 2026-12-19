@@ -1,4 +1,4 @@
-import {esc,icon} from './render.js?v=scale3';
+import {esc,icon} from './render.js?v=scale4';
 
 // These are readable circuit specifications. The Rust excerpts below
 // are taken from the files compiled into this version of the module.
