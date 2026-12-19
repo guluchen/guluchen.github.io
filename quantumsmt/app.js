@@ -42,7 +42,7 @@ function backendUI(){
     btn.setAttribute('aria-pressed',String(chosen));
     btn.title=m==='swta'?'Synchronized weighted tree automata and a weight automaton':'Explicit matrices or circuit state vector. Each solve has a 10 second limit.';
     btn.querySelector('span').textContent=result?result.status+(result.ms!=null?' · '+Math.max(1,Math.round(result.ms))+' ms':''):
-      (n>matrixLimit()&&m==='matrix'?(matrixLimit()+'q memory cap'):m==='matrix'?'10 s max':chosen?'Selected':'Click to run');
+      (n>matrixLimit()&&m==='matrix'?(matrixLimit()+'q memory cap'):chosen?'Selected':'Click to run');
   }
   const show=!!n && n<=1e9&&n>=2;
   $('sweep').hidden=!show;
