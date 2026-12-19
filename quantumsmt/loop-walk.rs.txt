@@ -1,0 +1,191 @@
+//! A nearest-neighbor sweep emits site i while passing one qubit to i+1.
+//! The two columns U|0,0> and U|1,0> give the transition weights.
+//! A synchronized product of the ket, its conjugate and the readout DFA
+//! keeps interference between the two possible incoming carry values.
+use super::*;
+use crate::{qpf::tree::forward::Action, swta::numbers::Number};
+use std::collections::HashMap;
+
+type PairState = [Number; 4];
+type Row = Vec<PairState>;
+fn zero() -> PairState {
+    std::array::from_fn(|_| Number::zero())
+}
+fn apply(ops: &[Action], input: usize) -> PairState {
+    let mut a = zero();
+    a[input] = Number::one();
+    for op in ops {
+        let Action::Local(at, entries) = op else {
+            unreachable!()
+        };
+        let mut b = zero();
+        for (i, x) in a.iter().enumerate() {
+            if x.is_zero() {
+                continue;
+            }
+            let take = at.iter().fold(0, |k, j| k * 2 + ((i >> (2 - j)) & 1));
+            for (to, from, z) in entries {
+                if *from != take {
+                    continue;
+                }
+                let mut target = i;
+                for (offset, j) in at.iter().rev().enumerate() {
+                    let m = 1usize << (2 - j);
+                    target = (target & !m) | (((to >> offset) & 1) << (2 - j));
+                }
+                b[target] = &b[target] + &(x * z);
+            }
+        }
+        a = b
+    }
+    a
+}
+struct Edge {
+    from: usize,
+    to: usize,
+    bit: usize,
+    weight: Number,
+}
+fn advance(row: &Row, i: usize, event: &Event, rules: &[Edge]) -> Row {
+    let mut next = vec![zero(); row.len()];
+    for (q, rho) in row.iter().enumerate() {
+        for edge in rules {
+            let x = &rho[edge.from];
+            if x.is_zero() {
+                continue;
+            }
+            let state = event.step(q as u8, i, edge.bit) as usize;
+            let dst = &mut next[state][edge.to];
+            *dst = &*dst + &(x * &edge.weight);
+        }
+    }
+    next
+}
+fn actions(body: &[Stmt], pair: bool) -> Option<Vec<Action>> {
+    body.iter()
+        .map(|stmt| {
+            let Stmt::Gate(g) = stmt else { return None };
+            if matches!(g.op, Mcz | Ry(..) | Filter(..))
+                || matches!(&g.op,Cp(_,e) if !matches!(e,C(_)))
+            {
+                return None;
+            }
+            for a in &g.at {
+                if pair {
+                    if a != &V(0) && a != &V(0).plus(C(1)) {
+                        return None;
+                    }
+                } else if a != &C(1) {
+                    return None;
+                }
+            }
+            g.action(2, &[1]).ok()
+        })
+        .collect()
+}
+pub(super) fn run(n: usize, c: &Circuit, meta: &mut Value) -> Option<(Number, Value)> {
+    let [
+        start @ ..,
+        Stmt::For(
+            Range {
+                indexed: true,
+                first: C(1),
+                last,
+                step: 1,
+            },
+            body,
+        ),
+    ] = &c.body[..]
+    else {
+        return None;
+    };
+    if !last.fixed() || last.eval(n, &[]).ok()? != n as i64 - 1 {
+        return None;
+    }
+    let init = apply(&actions(start, false)?, 0);
+    let ops = actions(body, true)?;
+    let columns = [apply(&ops, 0), apply(&ops, 2)];
+    let mut rules = vec![];
+    let mut transitions = vec![];
+    for (x, col) in columns.iter().enumerate() {
+        for (out, a) in col.iter().enumerate() {
+            if a.is_zero() {
+                continue;
+            }
+            transitions.push(json!([x, out / 2, out % 2, a.to_string()]));
+            for (y, conj) in columns.iter().enumerate() {
+                for z in 0..2 {
+                    let b = &conj[2 * (out / 2) + z];
+                    if b.is_zero() {
+                        continue;
+                    }
+                    rules.push(Edge {
+                        from: 2 * x + y,
+                        to: 2 * (out % 2) + z,
+                        bit: out / 2,
+                        weight: a * &b.conj(),
+                    });
+                }
+            }
+        }
+    }
+    let mut row = vec![zero(); if c.event == Event::SplitParity { 4 } else { 2 }];
+    for x in 0..2 {
+        for y in 0..2 {
+            row[0][x * 2 + y] = &init[2 * x] * &init[2 * y].conj()
+        }
+    }
+    let period = match &c.event {
+        Event::Even(true) | Event::SplitParity => 2,
+        Event::Word(w) => w.len(),
+        _ => 1,
+    };
+    // A bit query or suffix test changes its transition at a fixed site.
+    // Never accelerate across that boundary or the terminal carry.
+    let mut boundaries = match c.event {
+        Event::Bit(k, _) => vec![k, k + 1],
+        Event::LowZero(k) => vec![k + 1],
+        _ => vec![],
+    };
+    boundaries.retain(|&i| i < n);
+    boundaries.push(n);
+    let (mut i, mut steps, mut cycle) = (1usize, 0usize, 0usize);
+    for end in boundaries {
+        let mut seen = HashMap::new();
+        while i < end {
+            let key = (i % period, row.clone());
+            if let Some(prev) = seen.insert(key, i) {
+                let d = i - prev;
+                let skip = (end - i) / d * d;
+                if skip > 0 {
+                    cycle = d;
+                    i += skip;
+                    continue;
+                }
+            }
+            if steps >= 256 {
+                return None;
+            }
+            row = advance(&row, i, &c.event, &rules);
+            i += 1;
+            steps += 1;
+        }
+    }
+    let mut p = Number::zero();
+    for (q, rho) in row.iter().enumerate() {
+        for b in 0..2 {
+            if c.event.accept(c.event.step(q as u8, n, b)) {
+                p = &p + &rho[3 * b]
+            }
+        }
+    }
+    meta["count"] = json!((start.len() as u64 + (n as u64 - 1) * ops.len() as u64).to_string());
+    meta["rule"] = json!("One-qubit carry SWTA");
+    meta["reason"] = json!(
+        "At each pair, emit the first output bit and carry the second to the next gate block. Multiply each transition by its complex conjugate partner for the same output bit. Skip levels only when the entire row and readout phase repeat exactly."
+    );
+    let d = json!({"states":2,"rules":transitions.iter().map(|t|t[0].as_u64().unwrap()).collect::<std::collections::BTreeSet<_>>().len(),"edges":transitions.len(),
+        "next":transitions,"steps":steps,"period":cycle,"skipped":n-1-steps,"pairEdges":rules.len(),
+        "initial":[init[0].to_string(),init[2].to_string()],"slots":4*row.len()});
+    Some((p, d))
+}

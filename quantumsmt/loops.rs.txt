@@ -1,0 +1,272 @@
+//! Forward circuits with finite, inclusive loops.
+//!
+//! Parse once into scoped operands. A variable refers to a loop slot, never
+//! to a textual substitution. Every accelerated path checks the complete
+//! instruction tree and the readout. A different tree goes to a general
+//! executor or an explicit limit, never back to the original named circuit.
+use super::{Experiment as E, Oracle, Study};
+use serde_json::{Value, json};
+mod expand;
+mod families;
+mod power;
+mod product;
+mod syntax;
+#[cfg(test)]
+mod tests;
+mod walk;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::qpf) struct Circuit {
+    body: Vec<Stmt>,
+    event: Event,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Index {
+    Const(i64),
+    N,
+    Slot(usize),
+    Add(Box<Index>, Box<Index>),
+    Sub(Box<Index>, Box<Index>),
+    Div(Box<Index>, i64),
+    Mod(Box<Index>, i64),
+    Aux(String),
+    Symbol(String),
+}
+use Index::{Const as C, N, Slot as V};
+impl Index {
+    fn eval(&self, n: usize, vars: &[i64]) -> Result<i64, String> {
+        Ok(match self {
+            C(t) => *t,
+            N => n as i64,
+            V(k) => *vars.get(*k).ok_or("A loop index is out of scope.")?,
+            Self::Add(a, b) => a
+                .eval(n, vars)?
+                .checked_add(b.eval(n, vars)?)
+                .ok_or("Index overflow.")?,
+            Self::Sub(a, b) => a
+                .eval(n, vars)?
+                .checked_sub(b.eval(n, vars)?)
+                .ok_or("Index overflow.")?,
+            Self::Div(a, d) => a.eval(n, vars)?.div_euclid(*d),
+            Self::Mod(a, d) => a.eval(n, vars)?.rem_euclid(*d),
+            Self::Aux(_) => {
+                return Err(
+                    "Work bits r, h, l and flag currently require an HHL phase-estimation circuit."
+                        .into(),
+                );
+            }
+            Self::Symbol(v) => {
+                return Err(format!(
+                    "A variable number of rounds ({v}) requires the complete Unique Grover loop. Use a numeric count for an edited body."
+                ));
+            }
+        })
+    }
+    fn qubit(&self, n: usize, vars: &[i64]) -> Result<usize, String> {
+        let q = self.eval(n, vars)?;
+        if q < 1 || q > n as i64 {
+            return Err(format!(
+                "Qubit {q} is outside 1 to {n}. Indices start at 1."
+            ));
+        }
+        Ok(q as usize)
+    }
+    fn plus(self, b: Index) -> Index {
+        Self::Add(Box::new(self), Box::new(b))
+    }
+    fn minus(self, b: Index) -> Index {
+        Self::Sub(Box::new(self), Box::new(b))
+    }
+    fn fixed(&self) -> bool {
+        match self {
+            C(_) | N => true,
+            Index::Add(a, b) | Index::Sub(a, b) => a.fixed() && b.fixed(),
+            Index::Div(a, _) | Index::Mod(a, _) => a.fixed(),
+            _ => false,
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Range {
+    indexed: bool,
+    first: Index,
+    last: Index,
+    step: i64,
+}
+impl Range {
+    fn bounds(&self, n: usize, vars: &[i64]) -> Result<(i64, u64), String> {
+        let first = self.first.eval(n, vars)?;
+        let last = self.last.eval(n, vars)?;
+        if first.unsigned_abs() > 1_000_000_000 || last.unsigned_abs() > 1_000_000_000 {
+            return Err("Demo limit: each loop endpoint must be between −10⁹ and 10⁹.".into());
+        }
+        let delta = if self.step > 0 {
+            last - first
+        } else {
+            first - last
+        };
+        let count = if delta < 0 {
+            0
+        } else {
+            1 + delta as u64 / self.step.unsigned_abs()
+        };
+        Ok((first, count))
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Op {
+    H,
+    X,
+    Y,
+    Z,
+    S,
+    T,
+    Cnot,
+    Cz,
+    Swap,
+    Mcz,
+    Rz(i64),               // integer multiples of π/2
+    Cp(bool, Index),       // sign, exponent e in π/(2^e)
+    Ry(String, String),    // amplitudes in a|0> + b|1>
+    Filter(String, usize), // phase label, reciprocal denominator
+}
+use Op::*;
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Gate {
+    op: Op,
+    at: Vec<Index>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Stmt {
+    Gate(Gate),
+    For(Range, Vec<Stmt>),
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Event {
+    Zero,
+    Nonzero,
+    AllOnes,
+    Word(String),
+    Bit(usize, bool),
+    Even(bool),
+    LowZero(usize),
+    SplitParity,
+    Energy,
+    Fidelity,
+    Success,
+}
+pub(in crate::qpf) fn parse(tokens: &[&str]) -> Result<Circuit, String> {
+    syntax::read(tokens)
+}
+fn stats(body: &[Stmt]) -> (usize, usize) {
+    let mut counts = (0, 0);
+    for stmt in body {
+        match stmt {
+            Stmt::Gate(_) => counts.1 += 1,
+            Stmt::For(_, inner) => {
+                let (a, b) = stats(inner);
+                counts.0 += a + 1;
+                counts.1 += b;
+            }
+        }
+    }
+    counts
+}
+
+pub(super) fn solve(
+    n: usize,
+    query: &super::Query,
+    dense: bool,
+    expr: super::Expression,
+    c: &Circuit,
+) -> Result<Value, String> {
+    use Event::*;
+    if let Bit(i, _) = c.event
+        && !(1..=n).contains(&i)
+    {
+        return Err(format!("The measured bit must be in 1 to {n}."));
+    }
+    if let LowZero(t) = c.event
+        && t > n
+    {
+        return Err("LowZero(t) requires 0 ≤ t ≤ n.".into());
+    }
+    product::check_sites(n, &c.body)?;
+    let (loops, gates) = stats(&c.body);
+    let label = match &c.event {
+        Word(w) => format!("Word({w})"),
+        Bit(i, v) => format!("Bit({i}, {})", usize::from(*v)),
+        Even(true) => "Even(OddSites)".to_string(),
+        Even(false) => "Even(All)".to_string(),
+        other => format!("{other:?}"),
+    };
+    let mut meta = json!({"loops":loops,"gates":gates,"event":label,"maxN":expand::MAX_MATRIX});
+    let mut out = if n >= 2
+        && let Some(p) = families::compile(n, c)
+    {
+        meta["maxN"] = json!(super::matrix_limit(&p.task));
+        meta["rule"] = json!(p.rule);
+        meta["count"] = json!(p.count);
+        meta["reason"] = json!(p.reason);
+        if !matches!(&p.task, E::SymbolicGrover(_))
+            && query.parameters.iter().any(|(v, _)| v == "sqrtN")
+        {
+            return Err("sqrtN is defined only for a symbolic Unique Grover loop. Remove its round bounds when switching to a fixed loop count.".into());
+        }
+        super::run(n, query, dense, expr, p.task)?
+    } else {
+        if query.parameters.iter().any(|(v, _)| v == "sqrtN") {
+            return Err("The edited loop no longer describes Unique Grover search. Use a numeric count and remove the sqrtN bounds to run the individual gates.".into());
+        }
+        if matches!(c.event, Fidelity | Success | Energy) {
+            return Err("Demo limit: Energy requires the repeated Ry ansatz. Fidelity and Success require the HHL phase gates and their inverse. Check your edits or choose a computational readout.".into());
+        }
+        generic(n, query, dense, expr, c, &mut meta)?
+    };
+    if let Some(data) = out.get_mut("program") {
+        data["loop"] = meta;
+    }
+    Ok(out)
+}
+
+fn generic(
+    n: usize,
+    query: &super::Query,
+    dense: bool,
+    expr: super::Expression,
+    c: &Circuit,
+    meta: &mut Value,
+) -> Result<Value, String> {
+    use super::{BigInt, One, Rat, Real, Zero};
+    if !dense && let Some(p) = product::run(n, c, meta) {
+        let mut data = json!({"generic":true,"name":"Gate loop","details":p.details});
+        let q = match p.score {
+            product::Score::Zero => Rat::zero(),
+            product::Score::Power(k, negative) => {
+                data["power"] = json!(k);
+                data["complement"] = json!(negative);
+                if k > 512 {
+                    return super::unique::tiny_product(query, expr, n, negative, data);
+                }
+                let value = Rat::new(BigInt::one(), BigInt::one() << k);
+                if negative { Rat::one() - value } else { value }
+            }
+        };
+        data["prob"] = json!(q.to_string());
+        data["decimal"] = json!(super::decimal(&q));
+        return super::finish(
+            n,
+            query,
+            expr,
+            &query.parameters,
+            &query.assumptions,
+            Real::from_big_rational(&q),
+            data,
+        );
+    }
+    if !dense && let Some((p, details)) = walk::run(n, c, meta) {
+        return expand::finish(n, query, expr, p, details);
+    }
+    expand::execute(n, query, dense, expr, c, meta)
+}

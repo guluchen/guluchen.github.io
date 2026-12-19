@@ -342,6 +342,11 @@ pub(super) fn run(
         Study::Hhl(u, v, f) => ("HHL", hhl(n, *u, *v, *f, dense)?),
         Study::Ising(t, odd) => ("Ising", ising(n, *t, *odd, dense)),
         Study::Vqe(a, b) => {
+            for var in [a, b] {
+                if !parameters.iter().any(|(k, _)| k == var) {
+                    parameters.push((var.clone(), Real::new_const(var.as_str())));
+                }
+            }
             let x = Real::new_const(a.as_str());
             let y = Real::new_const(b.as_str());
             assumptions.push((&x * &x + &y * &y).eq(integer(1)));

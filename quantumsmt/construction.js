@@ -1,6 +1,6 @@
 // All coefficients, branch weights, color assignments and Gram entries
 // come from Rust. These functions only select paths and typeset the data.
-import {esc, icon, num, compact, complex, fraction, vector, assignments, machineTable} from './render.js?v=steps1';
+import {esc, icon, num, compact, complex, fraction, vector, assignments, machineTable} from './render.js?v=loops1';
 
 const word=(x,n)=>x.toString(2).padStart(n,'0');
 const ket=(x,n)=>'|'+word(x,n)+'⟩';
@@ -25,7 +25,7 @@ const val=(z,paren=false)=>{
   return paren?wrap(t):t;
 };
 
-function poly(a,context=0){
+export function poly(a,context=0){
   if(!Array.isArray(a)){
     if(/^[a-zA-Z_]/.test(a))return '<i>'+esc(a)+'</i>';
     return /^-?\d+(?:\/\d+)?$/.test(a)?num(a):compact(a);

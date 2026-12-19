@@ -1,4 +1,5 @@
-import {esc,icon} from './render.js?v=steps1';
+import {expandLoops} from './loop-cases.js?v=loops1';
+import {esc,icon} from './render.js?v=loops1';
 
 // These are readable circuit specifications. The Rust excerpts below
 // are taken from the files compiled into this version of the module.
@@ -14,9 +15,9 @@ export function definition(source,file,samples){
   if(!key&&!file.parent)return null;
   const gate=samples.find(x=>x.parent===(key||file.parent));
   if(!gate)return null;
-  const parent=(file.id==='search'||file.id==='loss')&&key==='grover'?file.id:key||file.parent;
+  const parent=['search','loss','unique','unique-find'].includes(file.id)&&key==='grover'?file.id:key||file.parent;
   const n=text.match(/\bqubits\s+(\d+)/)?.[1];
-  return {name:name||pattern.exec(samples.find(x=>x.id===parent).code)[1],args,n,gate,parent,small:!key};
+  return {expanded:expandLoops(source),name:name||pattern.exec(samples.find(x=>x.id===parent).code)[1],args,n,gate,parent,small:!key};
 }
 const snippets={
   grover:'Two qubits, one iteration and a CZ marking 11. Both SplitParity and Unique mark just 11 at this size. The test asks for probability one.',
@@ -76,36 +77,44 @@ function specification(key,args){
       functions=['hhl','phase_label','run'];
     }
   }
+  if(key==='grover'&&a==='Unique'){
+    algorithm='The SWTA has two states. For a symbolic round count or a large register, Rust counts accepting words by powering the transition matrix, then bounds the two-dimensional Grover rotation over integer intervals. Z3 checks the residual gap and real assumptions. For small fixed counts SWTA can also iterate the two rational amplitudes. Matrix explicitly reflects the state vector at every round through the upper bound.';
+  }
   return {circuit,explain,algorithm,functions,study};
 }
 const fileFor=study=>study?'studies.rs.txt':'program.rs.txt';
-const sourceLinks=study=>'<a href="./'+fileFor(study)+'?v=steps1" target="_blank" rel="noopener">'+(study?'src/qpf/program/studies.rs':'src/qpf/program.rs')+icon('external')+'</a>';
+const sourceLinks=study=>'<a href="./'+fileFor(study)+'?v=loops1" target="_blank" rel="noopener">'+(study?'src/qpf/program/studies.rs':'src/qpf/program.rs')+icon('external')+'</a>';
 export function bodyHTML(def,backend){
   const {name,n,gate,small}=def;
   const key=gate.parent;
   const args=def.args;
   const spec=specification(key,args);
+  const unique=key==='grover'&&args[0]==='Unique';
   const smallText='<p>'+snippets[key]+'</p><button class="secondary" data-switch="'+(small?def.parent:gate.id)+'">'+(small?'Open the scalable example':'Edit the '+gate.n+'-qubit QPF')+icon('right')+'</button>';
   const caption='This demo uses a specialized Rust implementation for each named circuit. The forward gate sequence below specifies its behavior. The QPF editor reads predicates backward through these gates.';
   return '<div class="docs definition">'+(small?
     '<h3>'+esc(gate.name)+'</h3>'+smallText+'<h3>How the gate editor runs</h3><p>A call U[q](P) represents U†PU. To check a circuit, start at its output predicate and apply gates in reverse order. M0 on each input restricts the check to the all-zero preparation.</p><p>The following Rust table is used by both SWTA and Matrix for the elementary gates.</p>':
     '<h3>'+esc(name+'('+args.join(', ')+')')+'</h3><p>'+caption+'</p>'+
-    '<h4>Forward circuit · '+(n?Number(n).toLocaleString('en-US'):'n')+' qubits</h4><p>This is gate pseudocode. Qubits start at zero. Ranges include both ends.</p><pre>'+esc(spec.circuit)+'</pre>'+
+    (def.expanded?'<button class="secondary" data-action="edit-loops">Edit loops in the QPF editor'+icon('right')+'</button>':'')+
+    '<h4>Forward circuit · '+(n?Number(n).toLocaleString('en-US'):'n')+' qubits</h4><p>This is gate pseudocode. All qubits start in |0⟩. Indices start at 1. Ranges include both ends.</p><pre>'+esc(spec.circuit)+'</pre>'+
     '<p>'+esc(spec.explain)+'</p><h4>Editable gate example</h4>'+smallText+
     '<h4>What the solver executes</h4><p>'+esc(spec.algorithm)+'</p>')+
-    '<h4>Compiled Rust source</h4><p>'+(small?'<a href="./gates.rs.txt?v=steps1" target="_blank" rel="noopener">src/qpf/normalize.rs'+icon('external')+'</a>':sourceLinks(spec.study))+
+    '<h4>Compiled Rust source</h4><p>'+(small?'<a href="./gates.rs.txt?v=loops1" target="_blank" rel="noopener">src/qpf/normalize.rs'+icon('external')+'</a>':sourceLinks(spec.study))+
+    (unique&&!small?' · <a href="./unique.rs.txt?v=loops1" target="_blank" rel="noopener">src/qpf/program/unique.rs'+icon('external')+'</a>':'')+
     (spec.study&&!small?' · '+sourceLinks(false):'')+'</p><div id="rust-body" aria-live="polite">Loading source…</div></div>';
 }
 export async function showSource(def,backend,target){
   const spec=specification(def.gate.parent,def.args);
-  const files=def.small?['gates.rs.txt']:[fileFor(spec.study)];
-  const list=def.small?['adjoint_entries','local_action']:spec.functions.slice();
+  const symbolic=def.name==='Grover'&&def.args[0]==='Unique'&&!def.small&&backend!=='matrix'&&
+    (!/^\d+$/.test(def.args[1])||+def.n>20||+def.args[1]>128);
+  const files=symbolic?['unique.rs.txt']:def.small?['gates.rs.txt']:[fileFor(spec.study)];
+  const list=symbolic?['unique_transfer','verify','probability','sine','test','split','bound','solve']:def.small?['adjoint_entries','local_action']:spec.functions.slice();
   if(!spec.study&&!def.small&&backend==='matrix'){
     const first=def.name==='Grover'&&def.args[0]==='Unique'?'big_matrix':'matrix';
     list.unshift(...list.splice(list.indexOf(first),1));
   }
   try{
-    const res=await fetch('./'+files[0]+'?v=steps1');
+    const res=await fetch('./'+files[0]+'?v=loops1');
     if(!res.ok)throw new Error();
     const lines=(await res.text()).split('\n');
     const entries=[];

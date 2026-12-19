@@ -1,0 +1,243 @@
+//! General gate execution when an edit breaks a large-circuit reduction.
+//! The bound is on executed gates and loop visits, not on source length.
+use super::*;
+use crate::{
+    integer,
+    qpf::{
+        Operation as U,
+        tree::{
+            self,
+            forward::{self, Action},
+        },
+    },
+    swta::numbers::{Number, h, integer as exact},
+};
+use num::{ToPrimitive, Zero};
+use z3::ast::Real;
+
+impl Event {
+    // Position i is one-based, MSB first. State zero initially records
+    // either no mismatch, even parity, or two even parity bits.
+    pub(super) fn step(&self, state: u8, i: usize, bit: usize) -> u8 {
+        use Event::*;
+        let mismatch = match self {
+            Zero | Nonzero => bit == 1,
+            AllOnes => bit == 0,
+            Word(w) => w.as_bytes()[(i - 1) % w.len()] - b'0' != bit as u8,
+            LowZero(t) => i > *t && bit == 1,
+            Bit(j, v) => i == *j && *v != (bit == 1),
+            Even(odd) => return state ^ u8::from(bit == 1 && (!odd || i % 2 == 1)),
+            SplitParity => return state ^ ((bit as u8) << ((i - 1) % 2)),
+            _ => unreachable!(),
+        };
+        state | u8::from(mismatch)
+    }
+    pub(super) fn accept(&self, s: u8) -> bool {
+        match self {
+            Event::SplitParity => s == 3,
+            Event::Nonzero => s != 0,
+            _ => s == 0,
+        }
+    }
+}
+impl Gate {
+    pub(super) fn action(&self, n: usize, vars: &[i64]) -> Result<Action, String> {
+        let at = self
+            .at
+            .iter()
+            .map(|a| a.qubit(n, vars))
+            .collect::<Result<Vec<_>, _>>()?;
+        for (i, a) in at.iter().enumerate() {
+            if at[..i].contains(a) {
+                return Err(format!("Qubit {a} occurs twice in the same gate."));
+            }
+        }
+        let op=match &self.op{
+            H=>U::H, X=>U::X, Y=>U::Y, Z=>U::Z, T=>U::T,S=>U::S,
+            Swap=>U::Swap,Cnot=>U::Cnot,Cz=>U::Cz,
+            Mcz=>return Ok(Action::Mcz),
+            Rz(k)=>match k.rem_euclid(4){
+                1=>U::S,2=>U::Z,
+                t=>return Ok(Action::Local(at,vec![(0,0,Number::one()),(1,1,if t==0{Number::one()}else{Number::i().conj()})])),
+            }
+            Cp(neg,power)=>{
+                let phase=match power.eval(n,vars)?{
+                    0=>exact(-1),
+                    1=>Number::i(),
+                    2=>&h()*&(&Number::one()+&Number::i()),
+                    _=>return Err("Demo limit: outside the QFT support proof, CP accepts angles ±π, ±π/2 and ±π/4.".into())
+                };
+                let mut table=forward::entries(U::Cz);
+                table[3].2=if *neg{phase.conj()}else{phase};
+                return Ok(Action::Local(at,table))
+            }
+            Ry(..)|Filter(..)=>return Err("Demo limit: parameterized rotations currently require the complete VQE or HHL family.".into())
+        };
+        Ok(Action::Local(at, forward::entries(op)))
+    }
+    fn order(&self, vars: &[i64], n: usize) -> Option<u64> {
+        Some(match &self.op {
+            X | Y | Z | H | Cnot | Cz | Mcz | Swap => 2,
+            S | Rz(_) => 4,
+            T => 8,
+            Cp(_, p) => match p.eval(n, vars).ok()? {
+                0 => 2,
+                1 => 4,
+                2 => 8,
+                _ => return None,
+            },
+            Ry(..) | Filter(..) => return None,
+        })
+    }
+}
+const MAX_GATES: usize = 2048;
+const MAX_N: usize = 64;
+pub(super) const MAX_MATRIX: usize = 16;
+struct Tape {
+    ops: Vec<Action>,
+    count: u64,
+    powers: usize,
+    visits: usize,
+    names: Vec<String>,
+}
+impl Tape {
+    fn build(&mut self, n: usize, body: &[Stmt], vars: &mut Vec<i64>) -> Result<(), String> {
+        for stmt in body {
+            self.visits += 1;
+            if self.visits > 16384 || self.ops.len() > MAX_GATES {
+                return Err("Demo limit: the edited loop needs more than 2,048 individual gates or 16,384 visits. Reduce the loop bounds or use a repeated family.".into());
+            }
+            match stmt {
+                Stmt::Gate(g) => {
+                    let action = g.action(n, vars)?;
+                    if self.names.len() < 12 {
+                        self.names.push(match &action {
+                            Action::Local(at, _) => format!("{:?}{:?}", g.op, at),
+                            Action::Mcz => "MCZ[1..n]".into(),
+                        });
+                    }
+                    self.ops.push(action);
+                    self.count += 1;
+                }
+                Stmt::For(range, block) => {
+                    let (start, mut k) = range.bounds(n, vars)?;
+                    // A single gate has exact finite order up to global
+                    // phase. Even if the remainder is zero, validate it.
+                    if k > 0
+                        && !range.indexed
+                        && let [Stmt::Gate(g)] = &block[..]
+                        && let Some(order) = g.order(vars, n)
+                    {
+                        g.action(n, vars)?;
+                        self.count += k - k % order;
+                        k %= order;
+                    }
+                    if !range.indexed
+                        && k >= 16
+                        && let Some(op) = super::power::block(n, vars, block, k)?
+                    {
+                        self.count += k * block.len() as u64;
+                        if self.names.len() < 12 {
+                            self.names.push(format!("Block × {k}"));
+                        }
+                        self.powers += 1;
+                        self.ops.push(op);
+                        continue;
+                    }
+                    for offset in 0..k {
+                        if range.indexed {
+                            vars.push(start + offset as i64 * range.step)
+                        }
+                        self.build(n, block, vars)?;
+                        if range.indexed {
+                            vars.pop();
+                        }
+                    }
+                }
+            }
+        }
+        if self.ops.len() > MAX_GATES {
+            return Err("Demo limit: use up to 2,048 individual gates.".into());
+        }
+        Ok(())
+    }
+}
+pub(super) fn execute(
+    n: usize,
+    query: &super::super::Query,
+    dense: bool,
+    expr: super::super::Expression,
+    c: &Circuit,
+    meta: &mut Value,
+) -> Result<Value, String> {
+    if dense && n > MAX_MATRIX {
+        return Ok(
+            json!({"status":"LIMIT","n":n,"programLimit":true,"maxN":MAX_MATRIX,"message":"The general gate executor uses exact complex amplitudes."}),
+        );
+    }
+    if n > MAX_N {
+        return Err(format!(
+            "Demo limit: the edited gates do not match a scalable reduction. Keep the structure of a supported family, use single-site Clifford loops, or try at most {MAX_N} qubits for individual gates."
+        ));
+    }
+    let mut tape = Tape {
+        ops: vec![],
+        count: 0,
+        powers: 0,
+        visits: 0,
+        names: vec![],
+    };
+    tape.build(n, &c.body, &mut vec![])?;
+    let step = |s, i, b| c.event.step(s, i, b);
+    let accept = |s| c.event.accept(s);
+    let (p, details) = if dense {
+        forward::dense(n, &tape.ops, step, accept)
+    } else {
+        forward::run(n, &tape.ops, step, accept)?
+    };
+    meta["count"] = json!(tape.count.to_string());
+    meta["poweredBlocks"] = json!(tape.powers);
+    meta["applied"] = json!(tape.ops.len());
+    meta["names"] = json!(tape.names);
+    meta["rule"] = json!(if dense {
+        "Explicit matrix actions"
+    } else {
+        "Shared weighted subtrees"
+    });
+    meta["reason"] = json!(if dense {
+        "Apply the local gate matrices to an explicit complex state vector, then sum squared amplitudes of accepted words."
+    } else {
+        "Apply each forward gate by redirecting the affected branches, then merge equal weighted subtrees. Contract the final tree with the readout automaton."
+    });
+    finish(n, query, expr, p, details)
+}
+pub(super) fn finish(
+    n: usize,
+    query: &super::super::Query,
+    expr: super::super::Expression,
+    p: Number,
+    details: Value,
+) -> Result<Value, String> {
+    let (a, b) = p.parts();
+    if !a.im.is_zero()
+        || !b.im.is_zero()
+        || (&p + &exact(-1)).positive_real()
+        || (&p * &exact(-1)).positive_real()
+    {
+        return Err("The gate probability failed normalization.".into());
+    }
+    let decimal =
+        a.re.to_f64()
+            .zip(b.re.to_f64())
+            .map(|(x, y)| x + y * std::f64::consts::SQRT_2);
+    let mut phase = None;
+    let score = tree::real_number(&p, &mut phase).re;
+    let mut assumptions = query.assumptions.clone();
+    if let Some(t) = phase {
+        assumptions.push(t.gt(integer(0)));
+        assumptions.push((&t * &t).eq(Real::from_rational(1, 2)));
+    }
+    let data = json!({"generic":true,"name":"Gate loop","details":details,"prob":if b.re.is_zero(){a.re.to_string()}else{p.to_string()},
+        "parts":[a.re.to_string(),b.re.to_string()],"decimal":decimal});
+    super::super::finish(n, query, expr, &query.parameters, &assumptions, score, data)
+}

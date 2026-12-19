@@ -1,0 +1,845 @@
+//! Single marked word, symbolic nonnegative integer round count.
+//! No basis array or expansion of 2^n is needed by the large-register path.
+//! Bounds on k are eliminated over the integers. Success is enclosed by
+//! directed rounding. Z3 handles the residual real assumptions and gap.
+use super::{Experiment, Expression, Oracle, Query, Rat, Tree, big_matrix, browser};
+use crate::{evaluate, integer};
+use num::{BigInt as Int, Integer, One, Signed, ToPrimitive, Zero};
+use serde_json::{Value, json};
+use std::cmp::{max, min};
+use z3::{
+    Model, SatResult, Solver,
+    ast::{Ast, Bool, Dynamic, Real},
+};
+
+const BITS: usize = 192;
+const BOXES: usize = 80;
+const COMPACT: usize = 4096;
+const GUARD: &str = "Use a conjunction of linear bounds on the integer round count, for example 3/4 * sqrtN <= k && k <= 4/5 * sqrtN. Other parameters may occur in separate assumptions and weights.";
+fn rat(i: impl Into<Int>) -> Rat {
+    Rat::from_integer(i.into())
+}
+fn unit() -> Int {
+    Int::one() << BITS
+}
+
+// K = floor(a sqrt(N)) + b, in a compact notation even when K has
+// 150,515 decimal digits. For n <= COMPACT materialize the integer b.
+// For larger n, input fractions have at most 320 bits per component;
+// after j bisections denominators divide lcm(d1,d2) 2^j. Hence distinct
+// a's differ by at least 2^(-2*(640+BOXES)), much more than the offsets
+// (at most 322 bits) divided by sqrt(N) >= 2^2048. Lexicographic order
+// is therefore the exact order on integers used by this search.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct K {
+    a: Rat,
+    b: Int,
+}
+impl K {
+    fn exact(i: impl Into<Int>) -> Self {
+        Self {
+            a: Rat::zero(),
+            b: i.into(),
+        }
+    }
+    fn offset(&self, i: i32) -> Self {
+        Self {
+            a: self.a.clone(),
+            b: &self.b + i,
+        }
+    }
+    fn midpoint(&self, hi: &Self) -> Self {
+        Self {
+            a: (&self.a + &hi.a) / Int::from(2),
+            b: (&self.b + &hi.b).div_floor(&Int::from(2)),
+        }
+    }
+    fn integer_multiplier(&self, n: usize) -> bool {
+        self.a.is_zero()
+            || (n % 2 == 0
+                && self.a.denom().magnitude().count_ones() == 1
+                && self.a.denom().bits() <= n as u64 / 2 + 1)
+    }
+    // Return the exact floor of a sqrt(N)+c and whether it was integral.
+    fn bound(n: usize, a: Rat, c: Rat) -> Result<(Self, bool), String> {
+        if [&a, &c]
+            .iter()
+            .any(|v| v.numer().bits() > 320 || v.denom().bits() > 320)
+        {
+            return Err("Demo limit: the coefficients of a round bound are too large.".into());
+        }
+        if a.is_zero() {
+            return Ok((Self::exact(c.floor().to_integer()), c.is_integer()));
+        }
+        if n <= COMPACT {
+            let d = a.denom() * c.denom();
+            let m = a.numer() * c.denom();
+            let rad = (&m * &m) << n;
+            let root = rad.sqrt();
+            let square = &root * &root == rad;
+            let base = if m.is_negative() {
+                -root - Int::from(!square as u8)
+            } else {
+                root
+            };
+            let (b, r) = (base + c.numer() * a.denom()).div_mod_floor(&d);
+            Ok((Self::exact(b), square && r.is_zero()))
+        } else {
+            let k = Self {
+                a,
+                b: c.floor().to_integer(),
+            };
+            let integral = k.integer_multiplier(n);
+            if !integral && !c.is_integer() {
+                return Err("Use an integer offset when combining a nonintegral multiple of sqrtN with an offset on a large register.".into());
+            }
+            Ok((k, integral && c.is_integer()))
+        }
+    }
+    // An enclosure of (2k+1)/sqrt(N) in units of 2^-BITS. For compact
+    // indices, all effects of integer rounding and the offset are < 1 ulp.
+    fn phase_input(&self, n: usize) -> (Int, Int) {
+        if n > COMPACT {
+            let r = &self.a * (unit() << 1usize);
+            return (
+                max(Int::zero(), r.floor().to_integer() - 1),
+                r.ceil().to_integer() + 1,
+            );
+        }
+        let v = (&self.b << 1usize) + Int::one();
+        let root = (((&v * &v) << (2 * BITS)) >> n).sqrt();
+        (root.clone(), root + 1)
+    }
+    fn ratio(&self, n: usize) -> f64 {
+        if n > COMPACT {
+            return self.a.to_f64().unwrap_or(0.0);
+        }
+        let value = (((&self.b * &self.b) << (2 * BITS)) >> n).sqrt();
+        Rat::new(value, unit()).to_f64().unwrap_or(0.0)
+    }
+    fn json(&self, n: usize) -> Value {
+        json!({"a":self.a.to_string(),"b":self.b.to_string(),"floor":!self.integer_multiplier(n),
+          "ratio":self.ratio(n)})
+    }
+}
+
+struct Domain {
+    lo: K,
+    hi: Option<K>,
+}
+impl Domain {
+    fn empty(&self) -> bool {
+        self.hi.as_ref().is_some_and(|h| h < &self.lo)
+    }
+    fn lower(&mut self, k: K) {
+        self.lo = max(self.lo.clone(), k);
+    }
+    fn upper(&mut self, k: K) {
+        self.hi = Some(self.hi.take().map_or(k.clone(), |h| min(h, k)));
+    }
+    fn json(&self, n: usize) -> Value {
+        json!({"lo":self.lo.json(n),"hi":self.hi.as_ref().map(|k|k.json(n)),"empty":self.empty()})
+    }
+}
+struct Names {
+    k: Real,
+    root: Real,
+}
+impl Names {
+    fn mentions(&self, d: &Dynamic) -> bool {
+        if d.num_children() == 0 {
+            return d.as_real().is_some_and(|x| x == self.k || x == self.root);
+        }
+        d.children().iter().any(|x| self.mentions(x))
+    }
+    // Return coefficients of k, sqrtN and 1 without converting any of
+    // the user's rational constants to floating point.
+    fn affine(&self, x: &Real) -> Result<[Rat; 3], String> {
+        if x == &self.k {
+            return Ok([rat(1), rat(0), rat(0)]);
+        }
+        if x == &self.root {
+            return Ok([rat(0), rat(1), rat(0)]);
+        }
+        if let Some((a, b)) = x.as_rational() {
+            return Ok([rat(0), rat(0), Rat::new(a.into(), b.into())]);
+        }
+        if x.num_children() == 0 {
+            return Err(GUARD.into());
+        }
+        let op = x.decl().name();
+        let mut args = x
+            .children()
+            .into_iter()
+            .map(|d| self.affine(&d.as_real().ok_or(GUARD)?));
+        let mut v = args.next().ok_or(GUARD)??;
+        if op == "-" && x.num_children() == 1 {
+            return Ok(v.map(|e| -e));
+        }
+        for y in args {
+            let w = y?;
+            v = match op.as_str() {
+                "+" => std::array::from_fn(|i| &v[i] + &w[i]),
+                "-" => std::array::from_fn(|i| &v[i] - &w[i]),
+                "*" if w[0].is_zero() && w[1].is_zero() => v.map(|e| e * &w[2]),
+                "*" if v[0].is_zero() && v[1].is_zero() => w.map(|e| e * &v[2]),
+                _ => return Err(GUARD.into()),
+            };
+        }
+        Ok(v)
+    }
+    fn split(
+        &self,
+        n: usize,
+        b: &Bool,
+        domain: &mut Domain,
+        real: &mut Vec<Bool>,
+    ) -> Result<(), String> {
+        if !self.mentions(&Dynamic::from_ast(b)) {
+            real.push(b.clone());
+            return Ok(());
+        }
+        let args = b.children();
+        let op = b.decl().name();
+        if op == "and" {
+            for arg in args {
+                self.split(n, &arg.as_bool().ok_or(GUARD)?, domain, real)?;
+            }
+            return Ok(());
+        }
+        if args.len() != 2 || !matches!(op.as_str(), "=" | ">" | ">=" | "<" | "<=") {
+            return Err(GUARD.into());
+        }
+        let left = self.affine(&args[0].as_real().ok_or(GUARD)?)?;
+        let right = self.affine(&args[1].as_real().ok_or(GUARD)?)?;
+        let d = &left[0] - &right[0];
+        if d.is_zero() {
+            let (floor, integer) = K::bound(n, &left[1] - &right[1], &left[2] - &right[2])?;
+            let zero = K::exact(0);
+            let holds = match op.as_str() {
+                "=" => floor == zero && integer,
+                "<" => floor < zero,
+                "<=" => floor < zero || (floor == zero && integer),
+                ">" => floor > zero || (floor == zero && !integer),
+                _ => floor >= zero,
+            };
+            if !holds {
+                domain.upper(K::exact(-1));
+            }
+            return Ok(());
+        }
+        let (floor, exact) = K::bound(n, (&right[1] - &left[1]) / &d, (&right[2] - &left[2]) / &d)?;
+        let ceil = floor.offset(i32::from(!exact));
+        let rev = d.is_negative();
+        match op.as_str() {
+            "=" => {
+                domain.lower(ceil);
+                domain.upper(floor);
+            }
+            ">" | "<" if (op == ">") != rev => domain.lower(floor.offset(1)),
+            ">" | "<" => domain.upper(ceil.offset(-1)),
+            _ if (op == ">=") != rev => domain.lower(ceil),
+            _ => domain.upper(floor),
+        }
+        Ok(())
+    }
+}
+
+// Every integer in this calculation represents that integer divided by
+// S=2^192. Each division rounds outwards; display floats never decide a check.
+fn ceil_div(x: &Int, d: &Int) -> Int {
+    x.div_ceil(d)
+}
+fn up(x: &Int) -> Int {
+    ceil_div(x, &unit())
+}
+
+struct Rotation {
+    n: usize,
+    low: Int,
+    high: Int,
+}
+impl Rotation {
+    fn new(n: usize) -> Self {
+        let s = unit();
+        // asin(q)/q = sum t_j, q=2^(-n/2), t_0=1 and
+        // t_{j+1}/t_j = (2j+1)^2 / ((2j+2)(2j+3) 2^n).
+        // The tail starting at t_j is at most 2 t_j, since n >= 2.
+        if n >= BITS {
+            return Self {
+                n,
+                low: s.clone(),
+                high: s + 2,
+            };
+        }
+        let (mut low, mut high) = (s.clone(), s.clone());
+        let (mut a, mut b) = (s.clone(), s);
+        for i in 0..BITS {
+            let m = Int::from((2 * i + 1).pow(2));
+            let d = Int::from((2 * i + 2) * (2 * i + 3)) << n;
+            a = a * &m / &d;
+            b = ceil_div(&(b * m), &d);
+            if b <= Int::one() {
+                high += b * 2;
+                break;
+            }
+            low += &a;
+            high += &b;
+        }
+        Self { n, low, high }
+    }
+    // Alternating Taylor bounds at a point in [0,1]. The next term
+    // bounds the remainder. Keep lower and upper terms independently.
+    fn sine(x: &Int) -> (Int, Int) {
+        let (mut low, mut high) = (x.clone(), x.clone());
+        let (mut a, mut b) = (x.clone(), x.clone());
+        let square = x * x;
+        for i in 1..=BITS {
+            let d = Int::from(2 * i * (2 * i + 1)) << (2 * BITS);
+            a = a * &square / &d;
+            b = ceil_div(&(b * &square), &d);
+            if b <= Int::one() {
+                if i % 2 == 1 {
+                    low -= b;
+                } else {
+                    high += b;
+                }
+                break;
+            }
+            if i % 2 == 1 {
+                low -= &b;
+                high -= &a;
+            } else {
+                low += &a;
+                high += &b;
+            }
+        }
+        (max(low, Int::zero()), min(high, unit()))
+    }
+    fn probability(&self, l: &K, h: &K) -> Band {
+        let (a, _) = l.phase_input(self.n);
+        let (_, b) = h.phase_input(self.n);
+        let mut left = (a * &self.low) >> BITS;
+        let mut right = up(&(b * &self.high));
+        let s = unit();
+        // Halve the angle until sin is monotone on the whole interval.
+        let mut halvings = 0;
+        while right > s {
+            left >>= 1;
+            right = (right + 1) >> 1;
+            halvings += 1;
+            if halvings > BITS {
+                return Band::full();
+            }
+        }
+        let lo = Self::sine(&left).0;
+        let hi = Self::sine(&right).1;
+        let mut a = (&lo * &lo) >> BITS;
+        let mut b = up(&(&hi * &hi));
+        // Restore the range via sin²(2x)=4p(1-p). Include the vertex
+        // p=1/2 when crossed. Endpoints alone can miss a Grover peak.
+        let reflect = |p: &Int| (p * (&s - p)) << 2usize;
+        let half = &s >> 1usize;
+        for _ in 0..halvings {
+            let (u, v) = (reflect(&a), reflect(&b));
+            let high = if a <= half && half <= b {
+                s.clone()
+            } else {
+                up(max(&u, &v))
+            };
+            a = min(u, v) >> BITS;
+            b = high;
+        }
+        Band {
+            lo: Rat::new(a, s.clone()),
+            hi: Rat::new(b, s),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Band {
+    lo: Rat,
+    hi: Rat,
+}
+fn decimal(q: &Rat, upper: bool, places: u32) -> String {
+    let scale = Int::from(10).pow(places);
+    let x = q.numer() * &scale;
+    let v = if upper {
+        x.div_ceil(q.denom())
+    } else {
+        x.div_floor(q.denom())
+    };
+    let whole = &v / &scale;
+    let f = (&v % scale).to_string();
+    let fraction = format!("{:0>width$}", f, width = places as usize);
+    let digits = fraction.trim_end_matches('0');
+    if digits.is_empty() {
+        whole.to_string()
+    } else {
+        format!("{whole}.{digits}")
+    }
+}
+impl Band {
+    fn full() -> Self {
+        Self {
+            lo: rat(0),
+            hi: rat(1),
+        }
+    }
+    fn point(v: Rat) -> Self {
+        Self {
+            lo: v.clone(),
+            hi: v,
+        }
+    }
+    fn json(&self) -> Value {
+        let short = |x: &Rat| {
+            if x.numer().bits() + x.denom().bits() <= 440 {
+                Some(x.to_string())
+            } else {
+                None
+            }
+        };
+        json!({"lo":decimal(&self.lo,false,14),"hi":decimal(&self.hi,true,14),
+          "loPct":decimal(&(&self.lo*Int::from(100)),false,8),"hiPct":decimal(&(&self.hi*Int::from(100)),true,8),
+          "a":short(&self.lo),"b":short(&self.hi),"exact":self.lo==self.hi})
+    }
+}
+
+// An assignment can violate a bound only if one endpoint gives a
+// positive gap, since the reduced form is A+B*P. A SAT certificate must
+// hold for the whole enclosure of a particular admissible integer k.
+struct Gap {
+    a: Real,
+    b: Real,
+    params: Vec<(String, Real)>,
+    solver: Solver,
+    checks: usize,
+    interior: bool,
+}
+impl Gap {
+    fn at(&self, p: &Rat) -> Real {
+        (&self.a + &self.b * Real::from_big_rational(p)).simplify()
+    }
+    fn test(&mut self, band: &Band, prove: bool) -> Result<Option<Model>, String> {
+        let l = self.at(&band.lo);
+        let h = self.at(&band.hi);
+        let z = integer(0);
+        let possible = Bool::or(&[l.gt(&z), h.gt(&z)]);
+        let goal = if prove {
+            // For n>2, t=2 cos(2θ)=2-4/N is rational but not an integer.
+            // If P=0 or 1, then 2 cos((2k+1)2θ)=±2. This is a monic
+            // integer polynomial in t by C_j=t C_{j-1}-C_{j-2}, C_0=2,
+            // C_1=t. Its rational root would have to be an integer.
+            let lo = if self.interior && band.lo.is_zero() {
+                l.ge(&z)
+            } else {
+                l.gt(&z)
+            };
+            let hi = if self.interior && band.hi.is_one() {
+                h.ge(&z)
+            } else {
+                h.gt(&z)
+            };
+            Bool::and(&[lo, hi, possible])
+        } else {
+            possible
+        };
+        self.checks += 1;
+        match self.solver.check_assumptions(&[goal]) {
+            SatResult::Unsat => Ok(None),
+            SatResult::Sat => Ok(Some(self.solver.get_model().ok_or("Z3 missing a model")?)),
+            SatResult::Unknown => {
+                Err("Z3 could not decide the remaining scalar constraints.".into())
+            }
+        }
+    }
+    fn witness(&mut self, k: &K, p: &Band, n: usize) -> Result<Option<Value>, String> {
+        let Some(m) = self.test(p, true)? else {
+            return Ok(None);
+        };
+        let a = evaluate(&m, &self.a)?;
+        let b = evaluate(&m, &self.b)?;
+        Ok(Some(json!({"round":k.json(n),"probability":p.json(),
+         "values":browser::inputs(&m,&self.params)?,
+         "a":browser::scalar(&a),"b":browser::scalar(&b)})))
+    }
+}
+
+struct Finding {
+    status: &'static str,
+    probability: Option<Band>,
+    witness: Option<Value>,
+    boxes: usize,
+    rejected: usize,
+    points: usize,
+    method: &'static str,
+    intervals: Vec<Value>,
+    probes: Vec<Value>,
+}
+impl Finding {
+    fn new(method: &'static str) -> Self {
+        Self {
+            status: "UNSAT",
+            probability: None,
+            witness: None,
+            boxes: 0,
+            rejected: 0,
+            points: 0,
+            method,
+            intervals: vec![],
+            probes: vec![],
+        }
+    }
+    fn prove_point(&mut self, g: &mut Gap, k: &K, band: &Band, n: usize) -> Result<bool, String> {
+        self.points += 1;
+        let witness = g.witness(k, band, n)?;
+        if self.probes.len() < 16 || witness.is_some() {
+            self.probes.push(
+                json!({"round":k.json(n),"probability":band.json(),"found":witness.is_some()}),
+            );
+        }
+        if let Some(w) = witness {
+            self.status = "SAT";
+            self.witness = Some(w);
+            return Ok(true);
+        }
+        Ok(false)
+    }
+}
+
+// For the dense reference, collect actual probabilities from the explicit
+// state vector at every admissible integer round. For n=2 a SWTA uses
+// the exact period-three orbit: P(0), P(1), P(2) = 1/4, 1, 1/4.
+fn exact_range(n: usize, d: &Domain, g: &mut Gap, dense: bool) -> Result<Finding, String> {
+    let mut found = Finding::new(if dense { "dense" } else { "period" });
+    let mut low = None::<(K, Rat)>;
+    let mut high = None::<(K, Rat)>;
+    let mut record = |k: K, p: &Rat| {
+        if k < d.lo || d.hi.as_ref().is_some_and(|u| k > *u) {
+            return;
+        }
+        if low.as_ref().is_none_or(|(_, a)| p < a) {
+            low = Some((k.clone(), p.clone()));
+        }
+        if high.as_ref().is_none_or(|(_, a)| p > a) {
+            high = Some((k, p.clone()));
+        }
+    };
+    if dense {
+        let rounds=d.hi.as_ref().and_then(|k|k.b.to_usize()).filter(|&v|v<=4096)
+            .ok_or("Demo limit: Matrix needs a finite upper bound of at most 4,096 rounds. Use SWTA for a symbolic range.")?;
+        let limit = super::matrix_limit(&Experiment::Grover(Oracle::Unique, rounds));
+        if n > limit {
+            return Err(format!(
+                "Demo limit: this Matrix round budget fits through {limit} qubits. Use SWTA for larger ranges."
+            ));
+        }
+        big_matrix(n, rounds, |t, p| record(K::exact(t), p));
+    } else {
+        for i in 0..3 {
+            let k = d.lo.offset(i);
+            let p = if &k.b % 3u32 == Int::one() {
+                rat(1)
+            } else {
+                Rat::new(1.into(), 4.into())
+            };
+            record(k, &p);
+        }
+    }
+    let ((x, lo), (y, hi)) = (low.unwrap(), high.unwrap());
+    let interval = Band { lo, hi };
+    found.boxes = 1;
+    if g.test(&interval, false)?.is_some() {
+        // Both extremes are attained. The affine gap needs only these
+        // two samples, even if the coefficient also contains parameters.
+        if !found.prove_point(g, &x, &Band::point(interval.lo.clone()), n)?
+            && !found.prove_point(g, &y, &Band::point(interval.hi.clone()), n)?
+        {
+            return Err("Z3 could not confirm an attaining round.".into());
+        }
+    } else {
+        found.rejected = 1;
+    }
+    found.probability = Some(interval);
+    Ok(found)
+}
+fn point(n: usize, rotation: &Rotation, k: &K) -> Band {
+    if n <= 20 && k.b <= Int::from(128) {
+        let e = Experiment::Grover(Oracle::Unique, k.b.to_usize().unwrap());
+        return Band::point(super::swta(&e, n).prob);
+    }
+    if k == &K::exact(0) && n <= COMPACT {
+        return Band::point(Rat::new(1.into(), Int::one() << n));
+    }
+    rotation.probability(k, k)
+}
+
+// One box covers an interval of integers. A bound that excludes a positive
+// gap discards every k in the interval at once. Only integer points may
+// supply a witness. Bisection partitions [l,h] into [l,m] and [m+1,h].
+fn verify(n: usize, d: &Domain, g: &mut Gap) -> Result<Finding, String> {
+    let rot = Rotation::new(n);
+    let mut found = Finding::new("rotation");
+    let mut pending = vec![];
+    let mut unresolved = false;
+    if let Some(end) = &d.hi {
+        pending.push((d.lo.clone(), end.clone()));
+    } else {
+        found.probability = Some(Band::full());
+        found.boxes = 1;
+        if g.test(&Band::full(), false)?.is_none() {
+            found.rejected = 1;
+            return Ok(found);
+        }
+        // An unbounded tail is never discarded just because a finite
+        // prefix was searched. A SAT witness in this prefix is sufficient.
+        unresolved = true;
+        let mut end = K::bound(n, &d.lo.a + rat(2), rat(0))?.0;
+        end.b += &d.lo.b;
+        pending.push((d.lo.clone(), end));
+    }
+    while let Some((l, h)) = pending.pop() {
+        if found.boxes >= BOXES {
+            unresolved = true;
+            break;
+        }
+        found.boxes += 1;
+        let outer = if l == h {
+            point(n, &rot, &l)
+        } else {
+            rot.probability(&l, &h)
+        };
+        if found.probability.is_none() {
+            found.probability = Some(outer.clone());
+        }
+        let possible = g.test(&outer, false)?.is_some();
+        if found.intervals.len() < 16 {
+            found.intervals.push(json!({"lo":l.json(n),"hi":h.json(n),"probability":outer.json(),"possible":possible}));
+        }
+        if !possible {
+            found.rejected += 1;
+            continue;
+        }
+        if l == h {
+            if found.prove_point(g, &l, &outer, n)? {
+                return Ok(found);
+            }
+            unresolved = true;
+            continue;
+        }
+        let m = l.midpoint(&h);
+        if found.points == 0 {
+            for k in [&l, &h] {
+                if found.prove_point(g, k, &point(n, &rot, k), n)? {
+                    return Ok(found);
+                }
+            }
+        }
+        if found.prove_point(g, &m, &point(n, &rot, &m), n)? {
+            return Ok(found);
+        }
+        pending.push((m.offset(1), h));
+        pending.push((l, m));
+    }
+    if unresolved {
+        found.status = "UNKNOWN";
+    }
+    Ok(found)
+}
+
+// The oracle is an indicator tree. Count accepting words by powering
+// its 2x2 transfer matrix, in the semiring {zero, one, many}. Capping
+// at two preserves sums and products of nonnegative counts modulo this
+// classification. A result of one therefore certifies an exact mass 2^-n.
+fn unique_transfer(n: usize) -> Result<Value, String> {
+    let tree = Tree::new(&Experiment::Grover(Oracle::Unique, 0));
+    if tree.children.len() != 2 || !tree.marked[0] || tree.children[0][1] != 0 {
+        return Err("The input tree must accept the all-ones word.".into());
+    }
+    type Count = [[u8; 2]; 2];
+    fn times(a: &Count, b: &Count) -> Count {
+        std::array::from_fn(|i| {
+            std::array::from_fn(|j| (a[i][0] * b[0][j] + a[i][1] * b[1][j]).min(2))
+        })
+    }
+    let mut trans = [[0u8; 2]; 2];
+    for (row, pair) in tree.children.iter().enumerate() {
+        for &to in pair {
+            trans[row][to] += 1;
+        }
+    }
+    let mut power = trans;
+    let mut accumulated = [[1u8, 0], [0, 1]];
+    let mut m = n;
+    let mut products = 0;
+    while m > 0 {
+        if m & 1 == 1 {
+            accumulated = times(&accumulated, &power);
+            products += 1;
+        }
+        m >>= 1;
+        if m != 0 {
+            power = times(&power, &power);
+            products += 1;
+        }
+    }
+    let marked: u8 = accumulated[0]
+        .iter()
+        .zip(&tree.marked)
+        .filter_map(|(count, ok)| ok.then_some(*count))
+        .sum();
+    if marked != 1 {
+        return Err("The oracle has no unique target.".into());
+    }
+    Ok(
+        json!({"states":tree.children.len(),"rules":tree.children.len(),"edges":2*tree.children.len(),
+        "next":tree.children,"phase":tree.marked,"marked":marked,"transfer":trans,
+        "power":accumulated,"products":products,"exponent":n}),
+    )
+}
+
+pub(super) fn solve(
+    n: usize,
+    query: &Query,
+    expr: Expression,
+    var: Option<&str>,
+    fixed: usize,
+    dense: bool,
+) -> Result<Value, String> {
+    let mut d = Domain {
+        lo: K::exact(0),
+        hi: None,
+    };
+    let a = expr.init.unwrap_or_else(|| integer(0)).simplify();
+    let b = expr.coefficient.unwrap().simplify();
+    let mut guards = vec![];
+    let mut params = query.parameters.clone();
+    if let Some(v) = var {
+        let names = Names {
+            k: Real::new_const(v),
+            root: Real::new_const("sqrtN"),
+        };
+        if v == "sqrtN"
+            || names.mentions(&Dynamic::from_ast(&a))
+            || names.mentions(&Dynamic::from_ast(&b))
+        {
+            return Err(
+                "Use the iteration variable and sqrtN only in round bounds and Grover(Unique, k)."
+                    .into(),
+            );
+        }
+        for c in &query.assumptions {
+            names.split(n, c, &mut d, &mut guards)?;
+        }
+        params.retain(|(name, _)| name != v && name != "sqrtN");
+    } else {
+        d = Domain {
+            lo: K::exact(fixed),
+            hi: Some(K::exact(fixed)),
+        };
+        guards = query.assumptions.clone();
+    }
+    let mut gap = Gap {
+        a,
+        b,
+        params,
+        solver: Solver::new(),
+        checks: 0,
+        interior: n > 2,
+    };
+    for c in &guards {
+        gap.solver.assert(c);
+    }
+    let empty = match gap.solver.check() {
+        SatResult::Unsat => true,
+        SatResult::Sat => false,
+        SatResult::Unknown => return Err("Z3 could not decide the scalar assumptions.".into()),
+    };
+    let details = if dense {
+        json!({"size":1usize<<n})
+    } else {
+        unique_transfer(n)?
+    };
+    let f = if empty || d.empty() {
+        Finding::new("empty")
+    } else if dense || n == 2 {
+        exact_range(n, &d, &mut gap, dense)?
+    } else {
+        verify(n, &d, &mut gap)?
+    };
+    use crate::qpf::tree::construction::polynomial;
+    let proof = json!({"variable":var,"domain":d.json(n),"method":f.method,
+        "a":polynomial(&gap.a),"b":polynomial(&gap.b),"interval":f.probability.map(|p|p.json()),
+        "emptyParameters":empty,"boxes":f.boxes,"rejected":f.rejected,
+        "points":f.points,"intervals":f.intervals,"probes":f.probes,"z3":gap.checks+1,"precision":BITS,"witness":f.witness});
+    let mut result = json!({"status":f.status,"kind":if query.order_check{"order"}else{"positive"},
+        "n":n,"qubits":["prepared input"],"columns":1,"terms":1,"expanded":1,"trials":[],
+        "program":{"name":"Grover","oracle":"Unique","details":details,"unique":proof}});
+    if f.status == "UNKNOWN" {
+        result["message"] = json!(
+            "The certified probability bounds did not settle this range. Try a narrower interval or a threshold farther from the boundary."
+        );
+    }
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests;
+
+/// A product of many H amplitudes has success 2^-m (or its complement).
+/// For m>512 use a compact enclosing interval, with strict endpoints at
+/// 0 and 1. A satisfying assignment must work across the entire enclosure.
+/// If the enclosure straddles the threshold report UNKNOWN.
+pub(super) fn tiny_product(
+    query: &Query,
+    expr: Expression,
+    n: usize,
+    complement: bool,
+    data: Value,
+) -> Result<Value, String> {
+    let epsilon = Rat::new(Int::one(), Int::one() << 512);
+    let band = if complement {
+        Band {
+            lo: Rat::one() - epsilon,
+            hi: Rat::one(),
+        }
+    } else {
+        Band {
+            lo: Rat::zero(),
+            hi: epsilon,
+        }
+    };
+    let mut g = Gap {
+        a: expr.init.unwrap_or_else(|| integer(0)),
+        b: expr.coefficient.unwrap(),
+        solver: Solver::new(),
+        params: query.parameters.clone(),
+        checks: 0,
+        interior: true,
+    };
+    for guard in &query.assumptions {
+        g.solver.assert(guard)
+    }
+    let (status, model) = if g.test(&band, false)?.is_none() {
+        ("UNSAT", None)
+    } else if let Some(m) = g.test(&band, true)? {
+        ("SAT", Some(m))
+    } else {
+        ("UNKNOWN", None)
+    };
+    let mut result = json!({"n":n,"kind":if query.order_check{"order"}else{"positive"},
+        "program":data,"status":status,"trials":[],"terms":1,"expanded":1,"qubits":["prepared input"]});
+    result["program"]["widePower"] = json!(true);
+    result["program"]["a"] = super::super::tree::construction::polynomial(&g.a);
+    result["program"]["b"] = super::super::tree::construction::polynomial(&g.b);
+    if let Some(model) = model {
+        result["witness"] = json!({"values":browser::inputs(&model,&g.params)?});
+    }
+    if status == "UNKNOWN" {
+        result["message"] =
+            json!("The interval for the power of two is too wide to decide the strict inequality.")
+    }
+    Ok(result)
+}

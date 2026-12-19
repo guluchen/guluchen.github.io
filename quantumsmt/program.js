@@ -1,4 +1,5 @@
-import {esc,num,assignments,infoLink,statusBadge,trialsHTML,matrices,overview,icon} from './render.js?v=steps1';
+import {uniqueOverview,uniqueTrace,uniqueMatrices} from './unique.js?v=loops1';
+import {esc,num,assignments,infoLink,statusBadge,trialsHTML,matrices,overview,icon} from './render.js?v=loops1';
 
 const fmt=n=>Number(n).toLocaleString('en-US');
 const basis=n=>n<=27?fmt(2**n):'2<sup>'+fmt(n)+'</sup>';
@@ -30,6 +31,7 @@ function plot(p){
 }
 
 export function programOverview(r){
+  if(r.program.unique)return uniqueOverview(r);
   if(r.status==='UNKNOWN')return overview(r);
   const p=r.program, d=p.details, swta=r.backend==='swta',sat=r.status==='SAT',order=r.kind==='order';
   const title=!r.trials.length?'Inconsistent assumptions':sat?(order?'Counterexample found':'Positive direction found'):(order?'The inequality holds':'No positive direction');
@@ -45,6 +47,7 @@ export function programOverview(r){
   return '<div class="verdict">'+statusBadge(r.status,!r.trials.length?'neutral':sat&&order?'warn':'good')+'<h3>'+title+'</h3></div>'+
     '<div class="program-result"><div class="prob-heading"><span>'+heading+'</span><strong>'+value+'</strong></div>'+
     body+assignmentsHTML+note+sizes+
+    (p.name==='Grover'?'<div class="ur-links"><button class="textbtn" data-switch="unique">One marked word · symbolic rounds'+icon('right')+'</button></div>':'')+
     '<div class="result-summary"><span>'+fmt(r.n)+' qubits</span><span>'+(swta?d.rules+(d.rules===1?' binary rule · ':' binary rules · ')+d.edges+' branches':'Dense state vector')+'</span>'+infoLink('trace','View trace')+'</div></div>';
 }
 
@@ -62,6 +65,7 @@ function history(p){
     p.history.map(x=>'<tr><th scope="row">'+x.round+'</th><td>'+prettyProb(x.prob)+'</td></tr>').join('')+'</tbody></table></details>';
 }
 export function programTrace(r){
+  if(r.program.unique)return uniqueTrace(r);
   if(r.program.study)return studyTrace(r);
   const p=r.program,d=p.details,swta=r.backend==='swta';
   const prefix='<div class="trace-head"><h3>'+p.name+' · '+fmt(r.n)+' qubits</h3>'+infoLink('matrices','Matrices')+'</div>'+
@@ -89,6 +93,7 @@ export function programTrace(r){
     '<p>Input denotes the projector P₀ onto '+ket(r.n)+'. Each circuit expression denotes P₀U†PU P₀, where P selects the event. This equals the event probability times P₀. The solver checks the resulting scalar weight with the classical constraints.</p></div>'+trialsHTML(r);
 }
 export function programMatrices(r,key,big){
+  if(r.program.unique)return uniqueMatrices(r);
   const p=r.program;
   return '<div class="scale-mat"><h3>Prepared-input subspace</h3><p class="note">The circuit first computes the '+metricNameFor(r.program)+' on '+fmt(r.n)+' qubits. Restricting the inequality to the prepared input leaves one column, '+ket(r.n)+'. The orthogonal complement has zero expectation.</p>'+
     (p.study?scoreLine(r):'<div class="prob-line">Event probability '+exact(p.prob)+'</div>')+

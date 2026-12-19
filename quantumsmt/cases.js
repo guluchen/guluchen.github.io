@@ -1,3 +1,4 @@
+import {loopExamples} from "./loop-cases.js?v=loops1";
 // The numbered problems are adaptations of Mingsheng Ying, arXiv:2612.00595v1.
 const bell = 'let Eplus = CNOT[q,r](H[q](0[q]) @ 0[r]);';
 const minus = 'let Eminus = CNOT[q,r](H[q](1[q]) @ 0[r]);';
@@ -370,7 +371,7 @@ let hit = M0[a](M0[b](evolve));
 check init <= hit;`
   },
   {
-    id:'grover', scale:true, circuit:true, name:'Grover · a million qubits',
+    id:'grover', scale:true, circuit:true, name:'Grover · split parity, 1M qubits',
     question:'Can a single Grover iteration find a marked string with probability at least 3/4?',
     try:'Run one more round with',edit:'Grover(SplitParity, 2)',effect:'to see the success probability drop.',
     code:`qubits 1000000;
@@ -378,6 +379,30 @@ check init <= hit;`
 let hit = Grover(SplitParity, 1);
 
 check 3/4 * Input <= hit;`
+  },
+  {
+    "id": "unique",
+    "name": "Grover · one target, symbolic k",
+    "question": "Does every integer k from 0.75√N to 0.8√N give at least 99% success for one marked word?",
+    "try": "Widen the range with",
+    "target": "k >= 3/4 * sqrtN",
+    "edit": "k >= 7/10 * sqrtN",
+    "effect": "and find a counterexample.",
+    "code": "qubits 1000000;\nassume k >= 3/4 * sqrtN && k <= 4/5 * sqrtN;\n\nlet hit = Grover(Unique, k);\ncheck 99/100 * Input <= hit;",
+    "scale": true,
+    "circuit": true
+  },
+  {
+    "id": "unique-find",
+    "name": "Grover · find a round count",
+    "question": "Can any integer k up to √N give strictly more than 99.99% success for the all-ones target?",
+    "try": "Lower the budget to",
+    "target": "k <= sqrtN",
+    "edit": "k <= 3/4 * sqrtN",
+    "effect": "to exclude the first peak.",
+    "code": "qubits 1000000;\nassume 0 <= k && k <= sqrtN;\n\nlet hit = Grover(Unique, k);\ncheck hit <= 0.9999 * Input;",
+    "scale": true,
+    "circuit": true
   },
   {
     id:"qft",
@@ -524,6 +549,8 @@ check 3/4 * Input <= {1-p} * hit;`
     code:collective(1000000,'ModZ(3,1)')
   }
 ];
+
+samples.splice(samples.findIndex(s=>s.id==="automata"),0,...loopExamples(samples));
 
 // These edits change the source, never the answer. The WASM engine is
 // called on the new text in exactly the same way as a manual edit.

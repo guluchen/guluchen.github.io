@@ -3,7 +3,9 @@
 //! amplitude 1/√2 is pulled into the overlap as the exact factor 1/2.
 //! Matrix: explicitly apply the Hadamard butterflies, diagonal query and
 //! inversion about the mean to a vector of length 2^n.
+pub(super) mod loops;
 mod studies;
+mod unique;
 use super::{Formula, Query, browser};
 use crate::{Complex, Nomial, integer};
 use num::{BigInt, BigRational as Rat, One, ToPrimitive, Zero};
@@ -21,9 +23,11 @@ pub(super) enum Oracle {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Experiment {
+    Circuit(std::rc::Rc<loops::Circuit>),
     Study(Study),
     Input,
     Grover(Oracle, usize),
+    SymbolicGrover(String),
     Dj(Oracle),
     Bv(String, String),
 }
@@ -127,7 +131,12 @@ impl Tree {
                         Oracle::SplitParity => (b, a ^ bit, 0),
                         Oracle::Unique => (a | (bit ^ 1), 0, 0),
                     },
-                    Experiment::Input | Experiment::Study(_) => unreachable!(),
+                    Experiment::Input
+                    | Experiment::Study(_)
+                    | Experiment::SymbolicGrover(_)
+                    | Experiment::Circuit(_) => {
+                        unreachable!()
+                    }
                 };
                 states.iter().position(|s| *s == next).unwrap_or_else(|| {
                     states.push(next);
@@ -306,6 +315,12 @@ fn matrix_limit(e: &Experiment) -> usize {
                 Experiment::Study(Study::Vqe(..) | Study::Hhl(..)) => 1,
                 Experiment::Study(Study::Qft(..)) => 8,
                 Experiment::Study(Study::Ising(..)) => 16,
+                Experiment::SymbolicGrover(_) => {
+                    if n > 20 {
+                        return false;
+                    }
+                    72
+                }
                 Experiment::Grover(Oracle::Unique, rounds) => {
                     // In t rounds, the numerator has at most (n-1)t+n+1
                     // bits. Include spare limbs and allocator bookkeeping.
@@ -327,7 +342,7 @@ fn matrix(e: &Experiment, n: usize) -> Calculation {
     // therefore keeps integer numerators (0, ±1, ±2) over √N. The
     // Hadamard passes use at most N ≤ 2^25 in the same explicit array.
     if let Experiment::Grover(Oracle::Unique, rounds) = e {
-        return big_matrix(n, *rounds);
+        return big_matrix(n, *rounds, |_, _| {});
     }
     let d = 1usize << n;
     let mut state = vec![0i32; d];
@@ -407,7 +422,7 @@ fn matrix(e: &Experiment, n: usize) -> Calculation {
 
 // One marked word needs growing integer numerators. Only the final
 // element has the all-ones address. The entire vector is updated.
-fn big_matrix(n: usize, rounds: usize) -> Calculation {
+fn big_matrix(n: usize, rounds: usize, mut record: impl FnMut(usize, &Rat)) -> Calculation {
     let d = 1usize << n;
     let mut state = vec![BigInt::zero(); d];
     state[0] = BigInt::one();
@@ -416,6 +431,7 @@ fn big_matrix(n: usize, rounds: usize) -> Calculation {
     let mut prob = marked.clone();
     let mut history = vec![reading(0, &marked)];
     let mut shift = 0usize;
+    record(0, &marked);
     for t in 1..=rounds {
         state[d - 1] = -std::mem::take(&mut state[d - 1]);
         // Every amplitude has the same denominator 2^shift √N.
@@ -439,6 +455,7 @@ fn big_matrix(n: usize, rounds: usize) -> Calculation {
         }
         let hit = &state[d - 1] * &state[d - 1];
         prob = Rat::new(hit, BigInt::one() << (n + 2 * shift));
+        record(t, &prob);
         history.push(reading(t, &prob));
     }
     Calculation {
@@ -454,12 +471,40 @@ pub(super) fn solve(n: usize, query: &Query, dense: bool) -> Result<Value, Strin
     expr.collect(&query.formula, integer(1), 0, &mut 4096)?;
     let exp = expr
         .circuit
+        .clone()
         .ok_or("Use one named circuit expression with Input.")?;
+    if let Experiment::Circuit(circuit) = exp {
+        return loops::solve(n, query, dense, expr, &circuit);
+    }
+    if n < 2 {
+        return Err(
+            "Demo limit: named algorithms use at least two qubits. For a single site, use a circuit block."
+                .into(),
+        );
+    }
+    run(n, query, dense, expr, exp)
+}
+fn run(
+    n: usize,
+    query: &Query,
+    dense: bool,
+    expr: Expression,
+    exp: Experiment,
+) -> Result<Value, String> {
     if dense && n > matrix_limit(&exp) {
         return Ok(
             json!({"status":"LIMIT","programLimit":true,"n":n,"maxN":matrix_limit(&exp),
             "message":"The explicit circuit state exceeds its memory budget."}),
         );
+    }
+    match &exp {
+        Experiment::SymbolicGrover(name) => {
+            return unique::solve(n, query, expr, Some(name), 0, dense);
+        }
+        Experiment::Grover(Oracle::Unique, rounds) if n > 20 || *rounds > 128 => {
+            return unique::solve(n, query, expr, None, *rounds, dense);
+        }
+        _ => {}
     }
     let mut parameters = query.parameters.clone();
     let mut assumptions = query.assumptions.clone();
@@ -476,13 +521,15 @@ pub(super) fn solve(n: usize, query: &Query, dense: bool) -> Result<Value, Strin
                 s.as_str(),
                 t.as_str(),
             ),
-            Experiment::Input | Experiment::Study(_) => unreachable!(),
+            Experiment::Input
+            | Experiment::Study(_)
+            | Experiment::SymbolicGrover(_)
+            | Experiment::Circuit(_) => {
+                unreachable!()
+            }
         };
         if n > 20 && oracle == "Unique" {
-            return Err(
-                "Demo limit: use 2 to 20 qubits for Unique. SplitParity supports larger registers."
-                    .into(),
-            );
+            return Err("Demo limit: DeutschJozsa(Unique) supports up to 20 qubits.".into());
         }
         let calc = if dense {
             matrix(&exp, n)
@@ -506,6 +553,17 @@ pub(super) fn solve(n: usize, query: &Query, dense: bool) -> Result<Value, Strin
         "prob":calc.prob.to_string(),"decimal":decimal(&calc.prob),"mass":calc.marked.to_string()}),
         )
     };
+    finish(n, query, expr, &parameters, &assumptions, score, data)
+}
+fn finish(
+    n: usize,
+    query: &Query,
+    expr: Expression,
+    parameters: &[(String, Real)],
+    assumptions: &[z3::ast::Bool],
+    score: Real,
+    data: Value,
+) -> Result<Value, String> {
     let w =
         (expr.init.unwrap_or_else(|| integer(0)) + expr.coefficient.unwrap() * score).simplify();
     let one = Complex::real(integer(1));
@@ -515,7 +573,7 @@ pub(super) fn solve(n: usize, query: &Query, dense: bool) -> Result<Value, Strin
         amplitudes: vec![one],
     }];
     let t = vec![vec![Complex::real(w)]];
-    let mut out = browser::solve_block(&parameters, &assumptions, &terms, &gram, &t, &[0], true)?;
+    let mut out = browser::solve_block(parameters, assumptions, &terms, &gram, &t, &[0], true)?;
     out["kind"] = json!(if query.order_check {
         "order"
     } else {
@@ -609,7 +667,7 @@ mod tests {
             assert_eq!(a["status"], b["status"]);
             assert_eq!(a["program"]["mass"], "1/1024");
         }
-        for bad in ["Grover(Unique,129)", "Grover(Unique,25)"] {
+        for bad in ["Grover(SplitParity,129)", "DeutschJozsa(Unique)"] {
             let r = solve_json(&format!("qubits 1000000; check Input <= {bad};"));
             assert_eq!(r["status"], "UNKNOWN");
         }

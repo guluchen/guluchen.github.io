@@ -1,0 +1,368 @@
+//! An exact product-state SWTA for piecewise periodic single-site loops.
+//! Each level emits two edges to the same child. The pair of edge weights
+//! is one of six normalized Pauli eigenstates, up to an irrelevant phase.
+//! Ranges of identical or periodic rules are represented by one segment.
+use super::*;
+use num::{BigUint, Integer};
+use std::collections::{BTreeMap, BTreeSet};
+
+type Perm = [u8; 6]; // |0>, |1>, |+>, |->, |+i>, |-i>
+const ID: Perm = [0, 1, 2, 3, 4, 5];
+const PHASE: Perm = [0, 1, 4, 5, 3, 2];
+const MAX_PERIOD: usize = 256;
+fn compose(a: Perm, b: Perm) -> Perm {
+    a.map(|x| b[x as usize])
+}
+fn power(mut p: Perm, mut k: u64) -> Perm {
+    let mut r = ID;
+    while k > 0 {
+        if k & 1 == 1 {
+            r = compose(r, p)
+        }
+        k >>= 1;
+        p = compose(p, p);
+    }
+    r
+}
+fn single(op: &Op) -> Option<Perm> {
+    Some(match op {
+        H => [2, 3, 0, 1, 5, 4],
+        X => [1, 0, 2, 3, 5, 4],
+        Y => [1, 0, 3, 2, 4, 5],
+        Z => [0, 1, 3, 2, 5, 4],
+        S => PHASE,
+        Rz(k) => power(PHASE, k.rem_euclid(4) as u64),
+        _ => return None,
+    })
+}
+// Return slope and intercept for e(i) = ±i + c, or a constant.
+fn linear(e: &Index, n: usize) -> Option<(i64, i64)> {
+    match e {
+        V(0) => Some((1, 0)),
+        Index::Add(a, b) | Index::Sub(a, b) => {
+            let x = linear(a, n)?;
+            let y = linear(b, n)?;
+            let s = if matches!(e, Index::Add(..)) { 1 } else { -1 };
+            Some((x.0 + s * y.0, x.1 + s * y.1))
+        }
+        t if t.fixed() => Some((0, t.eval(n, &[]).ok()?)),
+        _ => None,
+    }
+}
+struct Schedule {
+    // One-based start, followed by a table indexed by (q-1) mod period.
+    runs: BTreeMap<usize, Vec<Perm>>,
+    gates: BigUint,
+    powers: usize,
+}
+impl Schedule {
+    fn new() -> Self {
+        Self {
+            runs: BTreeMap::from([(1, vec![ID])]),
+            gates: 0u8.into(),
+            powers: 0,
+        }
+    }
+    fn cut(&mut self, i: usize) {
+        if !self.runs.contains_key(&i) {
+            let row = self.runs.range(..i).next_back().unwrap().1.clone();
+            self.runs.insert(i, row);
+        }
+    }
+    fn apply(&mut self, n: usize, lo: usize, hi: usize, row: &[Perm]) -> Option<()> {
+        self.cut(lo);
+        if hi < n {
+            self.cut(hi + 1);
+        }
+        for (_, old) in self.runs.range_mut(lo..=hi) {
+            let m = old.len().lcm(&row.len());
+            if m > MAX_PERIOD {
+                return None;
+            }
+            *old = (0..m)
+                .map(|j| compose(old[j % old.len()], row[j % row.len()]))
+                .collect();
+        }
+        Some(())
+    }
+    fn append(&mut self, n: usize, other: Self, k: u64) -> Option<()> {
+        let mut it = other.runs.into_iter().peekable();
+        while let Some((lo, row)) = it.next() {
+            let hi = it.peek().map_or(n, |(a, _)| a - 1);
+            self.apply(
+                n,
+                lo,
+                hi,
+                &row.into_iter().map(|p| power(p, k)).collect::<Vec<_>>(),
+            )?;
+        }
+        self.gates += other.gates * k;
+        self.powers += other.powers + usize::from(k > 1);
+        Some(())
+    }
+}
+fn schedule(body: &[Stmt], n: usize) -> Option<Schedule> {
+    let mut s = Schedule::new();
+    for stmt in body {
+        match stmt {
+            Stmt::Gate(g) => {
+                let p = single(&g.op)?;
+                let i = g.at[0].qubit(n, &[]).ok()?;
+                s.apply(n, i, i, &[p])?;
+                s.gates += 1u8;
+            }
+            Stmt::For(range, inner) => {
+                let (start, k) = range.bounds(n, &[]).ok()?;
+                if k == 0 {
+                    continue;
+                }
+                if !range.indexed {
+                    s.append(n, schedule(inner, n)?, k)?;
+                    continue;
+                }
+                // Preserve the order of operations within one iteration.
+                // Group iterations only when all gates act at one site.
+                let mut site = None;
+                let (p, gates, powers) = one_site(inner, n, &mut site)?;
+                s.powers += powers;
+                if gates == BigUint::from(0u8) {
+                    continue;
+                }
+                let site = site?;
+                let (slope, _) = linear(site, n)?;
+                if !(-1..=1).contains(&slope) {
+                    return None;
+                }
+                let first = site.qubit(n, &[start]).ok()?;
+                let last = site.qubit(n, &[start + (k as i64 - 1) * range.step]).ok()?;
+                if first == last {
+                    s.apply(n, first, last, &[power(p, k)])?;
+                    s.powers += usize::from(k > 1);
+                } else {
+                    let m = range.step.unsigned_abs() as usize;
+                    if m > MAX_PERIOD {
+                        return None;
+                    }
+                    let mut row = vec![ID; m];
+                    row[(first - 1) % m] = p;
+                    s.apply(n, first.min(last), first.max(last), &row)?;
+                }
+                s.gates += BigUint::from(k) * gates;
+            }
+        }
+    }
+    Some(s)
+}
+
+pub(super) enum Score {
+    Zero,
+    Power(usize, bool),
+}
+pub(super) struct Product {
+    pub(super) score: Score,
+    pub(super) details: Value,
+}
+pub(super) fn run(n: usize, c: &Circuit, meta: &mut Value) -> Option<Product> {
+    use Event::*;
+    let mut s = schedule(&c.body, n)?;
+    let mut previous: Option<Vec<u8>> = None;
+    s.runs.retain(|_, row| {
+        let mut pattern = row.iter().map(|p| p[0]).collect::<Vec<_>>();
+        if pattern.iter().all(|x| x == &pattern[0]) {
+            pattern.truncate(1);
+            row.truncate(1);
+        }
+        let keep = previous.as_ref() != Some(&pattern);
+        previous = Some(pattern);
+        keep
+    });
+    match c.event {
+        Bit(i, _) => {
+            s.cut(i);
+            if i < n {
+                s.cut(i + 1)
+            }
+        }
+        LowZero(t) if t < n => s.cut(t + 1),
+        _ => {}
+    }
+    let stride = match &c.event {
+        Word(w) => w.len(),
+        Even(true) | SplitParity => 2,
+        _ => 1,
+    };
+    let mut mismatch = false;
+    let mut fair = [0usize; 2];
+    let mut parity = [0usize; 2];
+    let mut runs = vec![];
+    let mut states = BTreeSet::new();
+    let mut it = s.runs.iter().peekable();
+    let mut factors = [0usize; 6];
+    while let Some((&lo, row)) = it.next() {
+        let hi = it.peek().map_or(n, |&(&a, _)| a - 1);
+        let len = hi - lo + 1;
+        let period = stride.lcm(&row.len());
+        if runs.len() < 16 {
+            let local = (0..len.min(row.len()))
+                .map(|j| row[(lo + j - 1) % row.len()][0])
+                .collect::<Vec<_>>();
+            runs.push(json!({"first":lo,"last":hi,"cycle":local}));
+        }
+        for offset in 0..len.min(period) {
+            let i = lo + offset;
+            let copies = 1 + (hi - i) / period;
+            let v = row[(i - 1) % row.len()][0];
+            states.insert(v);
+            factors[v as usize] += copies;
+            let group = if matches!(c.event, SplitParity) {
+                (i - 1) % 2
+            } else {
+                0
+            };
+            let target = match &c.event {
+                Zero | Nonzero => false,
+                AllOnes => true,
+                LowZero(t) => {
+                    if i <= *t {
+                        continue;
+                    }
+                    false
+                }
+                Bit(j, b) => {
+                    if i != *j {
+                        continue;
+                    }
+                    *b
+                }
+                Word(w) => w.as_bytes()[(i - 1) % w.len()] == b'1',
+                Even(odd) => {
+                    if *odd && i % 2 == 0 {
+                        continue;
+                    }
+                    false
+                }
+                SplitParity => true,
+                _ => return None,
+            };
+            if v >= 2 {
+                fair[group] += copies
+            } else {
+                parity[group] ^= (v as usize) * (copies & 1);
+                mismatch |= (v == 1) != target;
+            }
+        }
+    }
+    let score = if matches!(c.event, Even(_) | SplitParity) {
+        let split = matches!(c.event, SplitParity);
+        let groups = if split { 2 } else { 1 };
+        if (0..groups).any(|j| fair[j] == 0 && parity[j] != usize::from(split)) {
+            Score::Zero
+        } else {
+            Score::Power(fair.iter().filter(|&&a| a > 0).count(), false)
+        }
+    } else if mismatch {
+        if c.event == Nonzero {
+            Score::Power(0, false)
+        } else {
+            Score::Zero
+        }
+    } else if c.event == Nonzero && fair[0] == 0 {
+        Score::Zero
+    } else {
+        Score::Power(fair[0], c.event == Nonzero)
+    };
+    meta["count"] = json!(s.gates.to_string());
+    meta["rule"] = json!("Product-state SWTA");
+    meta["reason"] = json!(
+        "Compose each local gate as a permutation of the six Pauli eigenstates. For repeated blocks, square the permutation and select powers using the bits of the loop count. Store identical or periodic levels as a single range."
+    );
+    let details = json!({"states":1,"rules":states.len(),"edges":2*states.len(),"runs":runs,
+        "segments":s.runs.len(),"powers":s.powers,"factors":factors,"fair":fair,"parities":parity});
+    Some(Product { score, details })
+}
+
+// All gates in one indexed iteration must touch the same expression.
+// Inner, unindexed repetitions can be powered before applying the sweep.
+fn one_site<'a>(
+    body: &'a [Stmt],
+    n: usize,
+    site: &mut Option<&'a Index>,
+) -> Option<(Perm, BigUint, usize)> {
+    let (mut p, mut count, mut powers) = (ID, BigUint::from(0u8), 0usize);
+    for sub in body {
+        match sub {
+            Stmt::Gate(g) => {
+                p = compose(p, single(&g.op)?);
+                let at = &g.at[0];
+                if site.is_some_and(|previous| previous != at) {
+                    return None;
+                }
+                *site = Some(at);
+                count += 1u8;
+            }
+            Stmt::For(r, block) if !r.indexed => {
+                let (_, m) = r.bounds(n, &[]).ok()?;
+                if m == 0 {
+                    continue;
+                }
+                let (v, k, h) = one_site(block, n, site)?;
+                p = compose(p, power(v, m));
+                count += k * m;
+                powers += h + usize::from(m > 1);
+            }
+            _ => return None,
+        }
+    }
+    Some((p, count, powers))
+}
+// Give a precise diagnostic for out-of-bounds linear sweeps even when
+// their size prevents individual execution. Nonlinear and nested indices
+// are checked by whichever executor handles them.
+pub(super) fn check_sites(n: usize, body: &[Stmt]) -> Result<(), String> {
+    for stmt in body {
+        match stmt {
+            Stmt::Gate(g) => {
+                let mut seen = BTreeSet::new();
+                for q in &g.at {
+                    if q.fixed() {
+                        let i = q.qubit(n, &[])?;
+                        if !seen.insert(i) {
+                            return Err(format!("Qubit {i} occurs twice in the same gate."));
+                        }
+                    }
+                }
+            }
+            Stmt::For(r, inside) if r.first.fixed() && r.last.fixed() => {
+                let (start, k) = r.bounds(n, &[])?;
+                if k == 0 {
+                    continue;
+                }
+                if !r.indexed {
+                    check_sites(n, inside)?;
+                    continue;
+                }
+                let end = start + (k as i64 - 1) * r.step;
+                for sub in inside {
+                    let Stmt::Gate(g) = sub else { continue };
+                    for i in [start, end] {
+                        let mut seen = BTreeSet::new();
+                        for q in &g.at {
+                            if linear(q, n).is_some() {
+                                let j = q
+                                    .qubit(n, &[i])
+                                    .map_err(|e| format!("At loop index {i}, {e}"))?;
+                                if !seen.insert(j) {
+                                    return Err(format!(
+                                        "Qubit {j} occurs twice at loop index {i}."
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}

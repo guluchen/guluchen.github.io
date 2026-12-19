@@ -8,9 +8,11 @@
   <meta name="referrer" content="no-referrer">
   <title>QuantumSMT solver · Mingsheng Ying’s algorithm in WebAssembly</title>
   <link rel="icon" href="./mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=steps1">
-  <link rel="stylesheet" href="./construction.css?v=steps1">
-  <script type="module" src="./app.js?v=steps1"></script>
+  <link rel="stylesheet" href="./style.css?v=loops1">
+  <link rel="stylesheet" href="./construction.css?v=loops1">
+  <link rel="stylesheet" href="./unique.css?v=loops1">
+  <link rel="stylesheet" href="./loop.css?v=loops1">
+  <script type="module" src="./app.js?v=loops1"></script>
 </head>
 <body>
   <svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -88,8 +90,10 @@
         </div>
         <div id="definitions" hidden>
           <button id="show-body" type="button"><svg aria-hidden="true"><use href="#i-code"/></svg><span>View circuit &amp; Rust</span></button>
+          <button id="edit-loops" type="button" hidden><span>Edit loops</span><svg aria-hidden="true"><use href="#i-right"/></svg></button>
           <button id="open-gates" type="button"><span>Edit gates</span><svg aria-hidden="true"><use href="#i-right"/></svg></button>
         </div>
+        <button id="toggle-sweep" type="button" hidden aria-expanded="false" aria-controls="sweep"><svg aria-hidden="true"><use href="#i-scale"/></svg><span>Compare sizes</span><svg aria-hidden="true"><use href="#i-down"/></svg></button>
         <section id="sweep" aria-label="Compare register sizes" hidden></section>
         <div class="editor-foot">
           <span id="engine"><i></i><span>WebAssembly</span></span>
