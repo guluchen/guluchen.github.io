@@ -17,6 +17,11 @@ let B = 3/4 * I[q,r];
 check A <= B;`;
 }
 
+const collective=(n,projector,biased=false)=>
+  'qubits '+n+';\n'+(biased?'assume p >= 1/3 && p <= 2/3;\n':'')+
+  '\nlet A = '+(biased?'p * '+projector+' + {1-p}':'1/2 * '+projector+' + 1/2')+
+  ' * EvenX;\nlet B = 7/8 * I;\n\ncheck A <= B;';
+
 export const samples = [
   {
     id:'square', ref:'5.2', name:'Two parameters on a square',
@@ -164,6 +169,80 @@ check A <= B;`
     code:`let P = H[q](0[q]);
 
 check T[q](T[q](P)) <= S[q](P);`
+  },
+  {
+    id:'grover', scale:true, circuit:true, name:'Grover · a million qubits',
+    question:'Can a single Grover iteration find a marked string with probability at least 3/4?',
+    try:'Run one more round with',edit:'Grover(SplitParity, 2)',effect:'to see the success probability drop.',
+    code:`qubits 1000000;
+
+let hit = Grover(SplitParity, 1);
+
+check 3/4 * Input <= hit;`
+  },
+  {
+    id:'search', scale:true, circuit:true, name:'Grover · one marked string',
+    question:'Among 1,024 strings, only the all-ones string is marked. Are 25 rounds enough for 99% success?',
+    try:'Double the iterations with',edit:'Grover(Unique, 50)',effect:'to go past the peak.',
+    code:`qubits 10;
+
+let hit = Grover(Unique, 25);
+
+check 0.99 * Input <= hit;`
+  },
+  {
+    id:'dj', scale:true, circuit:true, name:'Deutsch–Jozsa · parity',
+    question:'Does the Deutsch–Jozsa circuit always identify the parity oracle as balanced?',
+    try:'Switch to a constant function with',edit:'DeutschJozsa(Constant)',effect:'and test the same claim.',
+    code:`qubits 1000000;
+
+let balanced = DeutschJozsa(Parity);
+
+check Input <= balanced;`
+  },
+  {
+    id:'bv', scale:true, circuit:true, name:'Bernstein–Vazirani · hidden string',
+    question:'Does the output equal the hidden bit pattern repeated to the full register length?',
+    try:'Change the expected readout with',edit:'BernsteinVazirani(101, 100)',effect:'to check a wrong bit.',
+    code:`qubits 1000000;
+
+let hit = BernsteinVazirani(101, 101);
+
+check Input <= hit;`
+  },
+  {
+    id:'loss',scale:true,circuit:true,name:'Grover · symbolic loss',
+    question:'A detector drops a successful readout with probability p. Can the observed success rate fall below 3/4?',
+    try:'Tighten the loss bound to',edit:'p <= 1/4',effect:'and let Z3 check all allowed rates.',
+    code:`qubits 1000000;
+assume p >= 0 && p <= 0.30;
+
+let hit = Grover(SplitParity, 1);
+check 3/4 * Input <= {1-p} * hit;`
+  },
+  {
+    id:'automata',scale:true,name:'Global parity in Z and X',
+    question:'Choose Z or X with equal probability. Is even parity guaranteed to occur at most 7/8 of the time?',
+    try:'Add one qubit with',edit:'qubits 1000001;',effect:'and see why the same bound now holds.',
+    code:collective(1000000,'EvenZ')
+  },
+  {
+    id:'ring',scale:true,name:'No adjacent ones on a ring',
+    question:'Can a state pass both the no-adjacent-ones test on a ring and the X parity test often enough?',
+    try:'Close an even ring with',edit:'qubits 1000000;',effect:'to find a pair of alternating strings.',
+    code:collective(1000001,'RingZ')
+  },
+  {
+    id:'bias',scale:true,name:'A symbolic measurement bias',
+    question:'Z3 chooses the probability p of measuring in Z. Can any allowed bias violate the bound?',
+    try:'Widen the range to',edit:'p <= 3/4',effect:'to find a bias and a quantum state together.',
+    code:collective(1000001,'EvenZ',true)
+  },
+  {
+    id:'modulo',scale:true,name:'Counting ones modulo three',
+    question:'The Z test accepts bit strings whose number of ones is 1 modulo 3. Does the joint bound hold?',
+    try:'Change the length to',edit:'qubits 1000001;',effect:'and inspect the new accepting block.',
+    code:collective(1000000,'ModZ(3,1)')
   }
 ];
 
@@ -172,6 +251,9 @@ check T[q](T[q](P)) <= S[q](P);`
 export function variation(s) {
   if (s.id === 'square') return s.code.replace(';',';\n'+s.edit);
   const target={
+    grover:'Grover(SplitParity, 1)', search:'Grover(Unique, 25)', dj:'DeutschJozsa(Parity)',
+    bv:'BernsteinVazirani(101, 101)', loss:'p <= 0.30',
+    automata:'qubits 1000000;', ring:'qubits 1000001;', bias:'p <= 2/3', modulo:'qubits 1000000;',
     triangle:'x + y <= 1', point:'y == 1', bell:'<= before', addition:'+', parity:'check Eplus <= D;',
     correction:'M1[q](X[r](B))', measurement:'check Eplus <= measured;', flag:'I[s] @ D',
     signed:'check A <= 1[q];', entangled:'1/2 * I[q,r]', rectangle:'x <= 1', phase:'p <= 3/10', pivot:'y == 7/8',

@@ -8,11 +8,12 @@
   <meta name="referrer" content="no-referrer">
   <title>QuantumSMT solver · Mingsheng Ying’s algorithm in WebAssembly</title>
   <link rel="icon" href="./mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=rectangle1">
-  <script type="module" src="./app.js?v=rectangle1"></script>
+  <link rel="stylesheet" href="./style.css?v=scale2">
+  <script type="module" src="./app.js?v=scale2"></script>
 </head>
 <body>
   <svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-scale" viewBox="0 0 24 24"><circle cx="5" cy="12" r="3"/><circle cx="18" cy="5" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8 11 7-5M8 13l7 5"/></symbol>
     <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6Q8 3 2.5 5v14q5-2 9.5 1 4.5-3 9.5-1V5Q16 3 12 6v14"/></symbol>
     <symbol id="i-external" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12"/></symbol>
     <symbol id="i-left" viewBox="0 0 24 24"><path d="m14.5 5-7 7 7 7"/></symbol>
@@ -35,6 +36,7 @@
     <div class="wrap nav">
       <h1><img src="mark.svg" width="38" height="38" alt=""><span>QuantumSMT <em>solver</em></span></h1>
       <nav aria-label="Tools">
+        <button class="navlink" id="scale-link"><svg aria-hidden="true"><use href="#i-scale"/></svg><span>1M qubits</span></button>
         <button class="navlink" id="syntax"><svg><use href="#i-book"/></svg><span>Syntax</span></button>
         <button class="navlink" id="about"><svg><use href="#i-file"/></svg><span>Method &amp; credits</span></button>
       </nav>
@@ -42,8 +44,10 @@
   </header>
   <main class="wrap">
     <section class="credit">
-      <div><span>Theory and algorithm by </span><a class="author" href="https://profiles.uts.edu.au/Mingsheng.Ying" target="_blank" rel="noopener">Prof. Mingsheng Ying</a></div>
+      <div><span>QSMT theory and algorithm by </span><a class="author" href="https://profiles.uts.edu.au/Mingsheng.Ying" target="_blank" rel="noopener">Prof. Mingsheng Ying</a></div>
       <a class="paper" target="_blank" rel="noopener" href="https://arxiv.org/html/2612.00595v1">Quantum Program Verification Needs a New <span>SAT/SMT Solver <svg><use href="#i-external"/></svg></span></a>
+      <div><span>SWTA-based algorithms by </span><a class="author" href="https://guluchen.github.io/" target="_blank" rel="noopener">Prof. Yu-Fang Chen</a></div>
+      <a class="paper" target="_blank" rel="noopener" href="https://arxiv.org/abs/2511.19897">Parameterized Verification of <span>Quantum Circuits <svg><use href="#i-external"/></svg></span></a>
     </section>
     <section class="example">
       <div class="picker">
@@ -70,6 +74,10 @@
             <button id="share" aria-label="Copy share link"><svg><use href="#i-share"/></svg></button>
           </div>
         </div>
+        <div id="backend" role="group" aria-label="Solver backend">
+          <button type="button" data-engine="swta" aria-pressed="true"><strong>SWTA</strong><span></span></button>
+          <button type="button" data-engine="matrix" aria-pressed="false"><strong>Matrix</strong><span></span></button>
+        </div>
         <div class="edit-area">
           <div id="gutter" aria-hidden="true"></div>
           <div class="viewport">
@@ -77,6 +85,7 @@
             <textarea id="source" aria-labelledby="editor-label" aria-describedby="edit-help" wrap="soft" autocapitalize="off" autocomplete="off" spellcheck="false" autocorrect="off" placeholder="check 0[q] <= I[q];"></textarea>
           </div>
         </div>
+        <section id="sweep" aria-label="Compare register sizes" hidden></section>
         <div class="editor-foot">
           <span id="engine"><i></i><span>WebAssembly</span></span>
           <div class="run-wrap"><kbd id="shortcut">Ctrl ↵</kbd><button id="run" type="button" aria-keyshortcuts="Control+Enter Meta+Enter"><svg><use href="#i-play"/></svg><span>Run solver</span></button></div>

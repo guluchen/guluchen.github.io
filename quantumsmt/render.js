@@ -63,7 +63,7 @@ function complex([r,i]) {
   const sign=i[0]==='-'?'−':(r==='0'?'':'+');
   return (r==='0'?'':compact(r))+sign+(imag==='1'?'':compact(imag))+'<i>i</i>';
 }
-function vector(amps,n) {
+function vector(amps,n,labels=null) {
   if (!amps.length) return '0';
   return amps.map(([k,[a,b]],index)=>{
     let mag,sign;
@@ -77,7 +77,7 @@ function vector(amps,n) {
       const v=raw.replace(/^-/,'');
       mag=(v==='1'?'':compact(v))+(b==='0'?'':'<i>i</i>');
     }
-    return sign+mag+ket(k,n);
+    return sign+mag+(labels?labels[k]:ket(k,n));
   }).join('');
 }
 // Remove one common positive rational factor from a normalized state.
@@ -178,6 +178,9 @@ export function trace(r){
     '<p class="note">'+'The columns of J come from the weighted rank-one terms. Identical columns share one weight equal to their sum.'+'</p>'+
     '<div class="counts"><div><b>'+r.terms+'</b>'+'Terms'+'</div><div><b>'+r.expanded+'</b>'+'Expanded'+'</div><div><b>'+r.columns+'</b>'+'Columns of J'+'</div></div>'+
     '<p class="trace-rule">'+(r.kind==='order'?'C = A − B &nbsp;·&nbsp; ':'')+'J ∈ ℂ<sup>'+d+' × '+r.columns+'</sup> &nbsp;·&nbsp; T = GDG</p>';
+  return opening+treeTrace(r.automata)+trialsHTML(r);
+}
+export function trialsHTML(r){
   const runs=r.trials.map((t,k)=>{
     const seen=t.values.length?assignments(t.values):'No free parameters';
     return '<div class="trial"><div class="trace-head"><span class="t-num">'+(k+1)+'</span><div class="param-list">'+seen+'</div>'+statusBadge(t.found?'Positive':'Excluded',t.found?'good':'neutral')+'</div>'+
@@ -187,7 +190,7 @@ export function trace(r){
   const finish=r.status==='UNSAT'?'Z3 returned UNSAT for the remaining constraints.':
     'Lifting c gives the state |ψ⟩ = Jc / ‖Jc‖. The solver verified its positive expectation in the original sum.';
   const c=r.direction?'<div class="direction">'+r.direction.map(([i,z])=>'c<sub>'+(i+1)+'</sub> = '+complex(z)).join(' &nbsp; ')+'</div>':'';
-  return opening+treeTrace(r.automata)+runs+c+'<p class="trace-end">'+finish+'</p>'+
+  return runs+c+'<p class="trace-end">'+finish+'</p>'+
     '<p class="caption">'+'Pivots use a positively scaled Schur complement. A failed test rules out all assignments satisfying Γ.'+'</p>';
 }
 
@@ -198,9 +201,9 @@ function arrayHTML(rows,name) {
 
 export function matrices(r,key='T',big=false) {
   if (!r.matrices) return '<p class="note">No admissible valuation. There is no evaluated matrix.</p>';
-  const m=r.matrices, k=r.columns, d=2**r.qubits.length, n=r.qubits.length;
+  const m=r.matrices, k=r.columns, d=r.program?1:2**r.qubits.length, n=r.qubits.length;
   const names={
-    C:['C = JDJ†',d,d,'The Hermitian operator in the computational basis, displayed only for small registers.'],
+    C:['C = JDJ†',d,d,'The Hermitian operator in the displayed basis.'],
     J:['J = [v₁ ⋯ vₖ]',d,k,'Each column is a possibly unnormalized vector. A weight multiplies its outer product.'],
     D:['D = diag(λ₁, …, λₖ)',k,k,'Signed weights, including normalization factors moved out of the vectors.'],
     G:['G = J†J',k,k,'Gram matrix of the columns. Each entry is an inner product. Ying denotes it by M.'],
@@ -221,15 +224,17 @@ export function matrices(r,key='T',big=false) {
   } else {
     let grid;
     if(key==='J'){
-      grid=Array.from({length:d},(_,i)=>[ket(i,n),...m.J.map(col=>complex(col.find(([j])=>i===j)?.[1]||['0','0']))]);
+      grid=Array.from({length:d},(_,i)=>[r.program?'|0<sup>n</sup>⟩':r.words?['u','v'][i]:ket(i,n),...m.J.map(col=>complex(col.find(([j])=>i===j)?.[1]||['0','0']))]);
     }else if(key==='D'){
       grid=m.G.map((row,i)=>row.map((_,j)=>i===j?compact(m.D[i]):'0'));
     }else grid=m[key].map(row=>row.map(complex));
     content=arrayHTML(grid,key);
   }
   return picks+top+'<p class="note">'+note+'</p>'+values+content+caption+
-    '<p class="caption">'+'Computational basis, qubits ordered '+esc(r.qubits.join(', '))+'.</p>';
+    (r.program?'<p class="caption">All entries refer to the prepared input. The circuit state can have exponentially many nonzero amplitudes.</p>':r.words?'<p class="caption">Physical basis (u, v). Column order (u, v, u + v). These are the entries of one block.</p>':
+    '<p class="caption">Computational basis, qubits ordered '+esc(r.qubits.join(', '))+'.</p>');
 }
+export {vector,canonical,statusBadge,infoLink,assignments,num,radical,fraction};
 export function syntax(){
   const items=[
     ['check A <= B;','Search for a state with a strictly positive expectation of A − B. SAT refutes the inequality. UNSAT verifies it under the assumptions.'],
@@ -244,7 +249,15 @@ export function syntax(){
   ];
   return '<div class="docs"><p>This text notation implements a subset of the quantum predicate formulas in <a href="https://arxiv.org/html/2612.00595v1#S3.SS1" target="_blank" rel="noopener">Ying’s Definition 3.1</a>. Enter assumptions and definitions followed by one check.</p>'+
   items.map(([code,detail])=>'<section>'+mono(code)+'<p>'+detail+'</p></section>').join('')+
-  '<h3>'+'Demo limits'+'</h3><p>'+'Up to 10 qubits, 32 columns before merging, 48 candidate valuations and 20 seconds per solve. Additional syntax and memory limits apply. UNKNOWN is inconclusive.'+'</p></div>';
+  '<h3>Automata and explicit matrices</h3><p>Choose SWTA or Matrix to run the same input. SWTA uses shared binary rules for amplitudes and a separate automaton for column weights. Matrix constructs explicit column vectors, G and T for predicate inequalities. For named circuits it applies the circuit to a full state vector.</p>'+
+  '<p>Compare sizes reruns the formula with only the register length changed. Select a timing to open that run. Each time is a single WebAssembly computation on this device, including the solver and result conversion. Loading the module is excluded. Cold runs can take longer. Limit means no timed run was attempted at that size. Use Run all for a warm comparison.</p>'+
+  '<h3>Named circuit examples</h3><p>The following shortcuts extend the input language for this demo. Declare the register length first. Input is P₀, the all-zero projector. The circuit expression is the effect P₀U†PU P₀ for the indicated event P. It equals the event probability times Input. This checks the specified preparation.</p>'+
+  '<section>'+mono('qubits 1000000;\ncheck 3/4 * Input <= Grover(SplitParity, 1);')+'<p>Apply H to all qubits. Repeat the phase oracle and the reflection about the uniform state 0 to 128 times. The event is finding a marked string. SplitParity marks a string when both odd and even positions have odd parity. Unique marks only the all-ones string, up to 20 qubits.</p></section>'+
+  '<section>'+mono('check Input <= DeutschJozsa(Parity);')+'<p>The event is a nonzero readout, interpreted as balanced under the promise. Parity and Constant are promised cases. Other choices still give a probability, with no promise guarantee.</p></section>'+
+  '<section>'+mono('check Input <= BernsteinVazirani(101, 101);')+'<p>The first bit pattern is the secret and the second is the requested output. Repeat each to length n and truncate the final copy if necessary. Use equal pattern lengths of 1 to 16 bits.</p></section>'+
+  '<h3>Collective predicates</h3><section>'+mono('qubits 1000001;\nassume p >= 1/3 && p <= 2/3;\ncheck p * EvenZ + {1-p} * EvenX <= 7/8 * I;')+'<p>EvenZ and EvenX project onto the +1 eigenspaces of the products of all Z and all X operators. RingZ forbids adjacent ones, including the last and first bits. ModZ(m,r) tests the number of ones modulo m, with 2 ≤ m ≤ 8 and 0 ≤ r &lt; m. Use at most one kind of Z test per formula. I denotes the full identity.</p></section>'+
+  '<h3>Demo limits</h3><p>Gate-level formulas allow 10 qubits and 32 columns before merging. Collective formulas have 3 · 2<sup>n−1</sup> columns and fit the Matrix budget through 4 qubits. Matrix circuit simulation supports up to 16 qubits. The structured SWTA shortcuts accept n from 2 through 1,000,000,000 except where specified. These limits do not apply to arbitrary circuits in the same way. The worker allows 48 candidate valuations per block and 20 seconds per run. UNKNOWN is inconclusive.</p></div>';
+
 }
 
 export function credits(){
@@ -256,7 +269,9 @@ export function credits(){
     '<p><a href="https://arxiv.org/html/2612.00595v1#S6.SS2" target="_blank" rel="noopener">'+'Read §6.2, equations (23)–(26) and Figures 5–6'+'</a></p>'+
     '<h3>'+'About this implementation'+'</h3>'+
     '<p>'+'This independent demonstration uses Rust and Z3 4.16.0 compiled to WebAssembly. It implements the §6.2 approach for a bounded set of gates, polynomial weights and real constraints. The editor notation, additional exercises and interface are specific to this demo.'+'</p>'+
-    '<h3>Automata</h3><p>Synchronized weighted tree automata (SWTA) were introduced by Parosh Aziz Abdulla, Yu-Fang Chen, Michal Hečko, Lukáš Holík, Ondřej Lengál, Jyun-Ao Lin and Ramanathan S. Thinniyam in <a href="https://arxiv.org/abs/2511.19897" target="_blank" rel="noopener">Parameterized Verification of Quantum Circuits</a>. This demo combines a restricted SWTA representation with the Gram reduction from Prof. Ying’s QSMT algorithm. The combination is an independent experiment.</p>'+
+    '<h3>SWTA-based algorithms</h3><p><strong><a href="https://guluchen.github.io/" target="_blank" rel="noopener">Prof. Yu-Fang Chen</a></strong><br>Institute of Information Science, Academia Sinica</p><p>Synchronized weighted tree automata (SWTA) were introduced by Parosh Aziz Abdulla, Yu-Fang Chen, Michal Hečko, Lukáš Holík, Ondřej Lengál, Jyun-Ao Lin and Ramanathan S. Thinniyam in <a href="https://arxiv.org/abs/2511.19897" target="_blank" rel="noopener">Parameterized Verification of Quantum Circuits</a>. This demo combines a restricted SWTA representation with the Gram reduction from Prof. Ying’s QSMT algorithm. The combination is an independent experiment.</p>'+
+    '<p>For collective predicates the automata check whether complementary bit strings form independent blocks. For the named algorithms, a circuit-specific contraction computes the event probability before the prepared-input inequality is passed to the solver. These shortcuts and examples belong to this demo.</p>'+
+    '<h3>Algorithm references</h3><p><a href="https://arxiv.org/abs/quant-ph/9605043" target="_blank" rel="noopener">Grover’s search</a> · <a href="https://arxiv.org/abs/quant-ph/9708016" target="_blank" rel="noopener">Deutsch–Jozsa and Bernstein–Vazirani</a></p>'+
     '<p>All computation runs in a local worker. Share links contain your formula after the # sign. Anyone who receives the link can read it.</p>'+
     '<p><a href="./notices.txt" target="_blank" rel="noopener">'+'Runtime licenses'+'</a> · <a href="./rust-notices.html" target="_blank" rel="noopener">'+'Rust notices'+'</a></p></div>';
 }

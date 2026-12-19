@@ -1,5 +1,8 @@
-import {samples,variation} from './cases.js?v=rectangle1';
-import {esc,icon,overview,trace,matrices,syntax,credits} from './render.js?v=rectangle1';
+import {samples,variation} from './cases.js?v=scale2';
+import {esc,icon,overview,trace,matrices,syntax,credits} from './render.js?v=scale2';
+
+import {programOverview,programTrace,programMatrices} from "./program.js?v=scale2";
+import {lengthOf,resize,sizes,sweepHTML,capacity,scaleOverview,scaleTrace,scaleMatrices} from './scale.js?v=scale2';
 
 const $=id=>document.getElementById(id);
 const source=$('source'), select=$('examples'), panel=$('panel'), dialog=$('dialog');
@@ -13,6 +16,108 @@ const title=(element,text)=>{element.title=text;element.setAttribute('aria-label
 const busy=()=>stage==='loading'||stage==='solving';
 const mac=/Mac|iPhone|iPad/.test(navigator.platform);
 $('shortcut').textContent=mac?'⌘ ↵':'Ctrl ↵';
+let backend=new URLSearchParams(location.search).get('mode')==='matrix'?'matrix':'swta';
+let blockIndex=0,lastMethod='',memoryKey='',scores=new Map(),benchmark=null;
+let paperIndex=0;
+const methodButtons=document.querySelectorAll('[data-engine]');
+const currentLength=()=>lengthOf(source.value);
+const circuit=()=>/\b(Grover|DeutschJozsa|BernsteinVazirani)\s*\(/.test(source.value.replace(/#.*/g,''));
+const unique=()=>circuit()&&/\bUnique\b/.test(source.value.replace(/#.*/g,''));
+const matrixLimit=()=>circuit()?16:4;
+const sweepSizes=()=>sizes(currentLength(),circuit(),unique());
+const core=src=>resize(src,'N');
+function resetTimes(){
+  // Only vary n inside a sweep. Never carry timings to a different formula.
+  const id=core(source.value);
+  if(id!==memoryKey){memoryKey=id;scores.clear();}
+}
+function backendUI(){
+  const n=currentLength();
+  resetTimes();
+  for(const btn of methodButtons){
+    const m=btn.dataset.engine;
+    const chosen=backend===m;
+    const result=scores.get(m+n);
+    btn.setAttribute('aria-pressed',String(chosen));
+    btn.title=m==='swta'?'Synchronized weighted tree automata and a weight automaton':'Explicit J, G, D and T with dense column vectors';
+    btn.querySelector('span').textContent=result?result.status+(result.ms!=null?' · '+Math.max(1,Math.round(result.ms))+' ms':''):
+      (n>matrixLimit()&&m==='matrix'?(circuit()?'16-qubit limit':'32-column limit'):chosen?'Selected':'Click to run');
+  }
+  const show=!!n && n<=1e9&&n>=2;
+  $('sweep').hidden=!show;
+  document.querySelector('.workbench').classList.toggle('collective',show);
+  if(show)$('sweep').innerHTML=sweepHTML(n,scores,benchmark?.job,!busy()&&stage==='done'&&last?.status!=='ERROR',sweepSizes(),circuit());
+  $('scale-link').querySelector('span').textContent=file().scale?'QPF examples':'1M qubits';
+}
+function cancelBench(){
+  if(!benchmark)return;
+  clearTimeout(benchmark.watch);
+  benchmark=null;
+}
+function nextBench(){
+  if(!benchmark)return;
+  clearTimeout(benchmark.watch);
+  const job=benchmark.queue.shift();
+  if(!job){cancelBench();backendUI();return;}
+  const [m,n]=job;
+  benchmark.job=m+n;
+  benchmark.id='sweep-'+(++seq);
+  benchmark.watch=setTimeout(()=>{dispose();backendUI();engineState();toast('Comparison stopped at the 20 second limit.');},20000);
+  worker.postMessage({id:benchmark.id,backend:m,source:resize(source.value,n)});
+  backendUI();
+}
+function measureAll(manual=false){
+  if(!currentLength()||busy()||benchmark||!engineReady)return;
+  const queue=[];
+  const prepare=(m,n)=>{
+    if(manual||!scores.has(m+n))queue.push([m,n]);
+  };
+  for(const n of sweepSizes())prepare('swta',n);
+  for(const n of sweepSizes())if(n<=matrixLimit())prepare('matrix',n);
+  benchmark={queue};
+  nextBench();
+}
+function handleBench(d){
+  if(!benchmark||d.id!==benchmark.id)return false;
+  if(d.type==='done'){
+    const {status}=d.result;
+    scores.set(benchmark.job,{status,ms:d.ms});
+    nextBench();
+  }else if(d.type==='worker-error'){
+    dispose();backendUI();engineState();
+    toast('Comparison stopped. Run a single size to inspect it.');
+  }
+  return true;
+}
+function setMethod(method){
+  backend=method;
+  const url=new URL(location.href);
+  if(method==='matrix')url.searchParams.set('mode','matrix');
+  else url.searchParams.delete('mode');
+  history.replaceState(null,'',url);
+}
+function choose(method,n){
+  if(busy())stop();
+  if(benchmark)dispose();
+  if(n){
+    source.value=resize(source.value,n);
+    source.dispatchEvent(new Event('input'));
+  }
+  setMethod(method);
+  explicitRun();
+}
+function matrixView(big=false){
+  if(last.program)return programMatrices(last,key,big);
+  return last.collective?scaleMatrices(last,blockIndex,key,big):matrices(last,key,big);
+}
+function outputView(){
+  if(last.status==='LIMIT')return capacity(last.n,last.programLimit);
+  if(tab==='matrices')return matrixView();
+  if(last.program)return tab==='trace'?programTrace(last):programOverview(last);
+  if(last.collective)return tab==='trace'?scaleTrace(last,blockIndex):scaleOverview(last);
+  return tab==='trace'?trace(last):overview(last);
+}
+
 function toast(message) {
   clearTimeout(toastTimer);
   $('toast').textContent=message;
@@ -25,9 +130,9 @@ function labels() {
   select.replaceChildren();
   let group;
   samples.forEach((s,i)=>{
-    if(!i||!!samples[i-1].ref!==!!s.ref){
+    if(!i||!!samples[i-1].ref!==!!s.ref||!!samples[i-1].scale!==!!s.scale||!!samples[i-1].circuit!==!!s.circuit){
       group=document.createElement('optgroup');
-      group.label=s.ref?'From Mingsheng Ying’s paper':'Additional exercises';
+      group.label=s.circuit?'Quantum algorithms':s.scale?'Automata at scale':s.ref?'From Mingsheng Ying’s paper':'Additional exercises';
       select.append(group);
     }
     group.append(new Option((s.ref?s.ref+' · ':'')+s.name,s.id));
@@ -40,7 +145,7 @@ function describe() {
   select.value=s.id;
   $('dirty').hidden=!edited;
   $('dirty').textContent='Modified';
-  $('question').textContent=edited?'Solving uses the formula in the editor.':s.question;
+  $('question').textContent=edited&&core(source.value)!==core(s.code)?'Run either backend on the edited formula.':s.question;
   $('tip').innerHTML=edited?
     esc('Edits stay in this tab when you switch examples.')+
       ' <button class="textbtn" data-action="reset">'+'Restore original'+icon('reset')+'</button>':
@@ -54,8 +159,8 @@ function highlight(errorLine) {
     const html=parts.map(tok=>{
       let cls='';
       if(tok.startsWith('#'))cls='comment';
-      else if(/^(assume|let|check)$/.test(tok))cls='kw';
-      else if(/^(H|CNOT|CZ|SWAP|X|Y|Z|S|T|M0|M1|I)$/.test(tok))cls='op';
+      else if(/^(assume|let|check|qubits)$/.test(tok))cls='kw';
+      else if(/^(H|CNOT|CZ|SWAP|X|Y|Z|S|T|M0|M1|I|EvenZ|EvenX|ModZ|RingZ|Grover|DeutschJozsa|BernsteinVazirani|Input|SplitParity|Unique|Parity|Constant)$/.test(tok))cls='op';
       else if(/^[0-9]/.test(tok))cls='num';
       else if(/^[=<>*&|@+!^(){};,\u2212⊗⪯≤≥-]/.test(tok))cls='sym';
       return cls?'<span class="'+cls+'">'+esc(tok)+'</span>':esc(tok);
@@ -97,6 +202,8 @@ function populate(noRun=false){
 }
 function change(i,writeURL=true,noRun=false){
   if(busy()) stop();
+  if(benchmark)dispose();
+  if(!file().scale)paperIndex=selected;
   selected=(i+samples.length)%samples.length;
   if(writeURL) history.replaceState(null,'','#'+file().id);
   populate(noRun);
@@ -113,7 +220,7 @@ function readURL(){
       return;
     }
   }
-  change(Math.max(0,samples.findIndex(s=>s.id===hash)),false);
+  change(Math.max(0,samples.findIndex(s=>s.id===(hash||'grover'))),false);
 }
 function engineState(){
   const mode=busy()?stage==='loading'?'Loading WebAssembly…':'Solving locally…':engineReady?'WebAssembly ready':'Local WebAssembly';
@@ -125,13 +232,14 @@ function engineState(){
   title($('run'),busy()?'Stop computation':'Run solver');
 }
 function dispose(){
+  cancelBench();
   if(worker)worker.terminate();
   worker=null;engineReady=false;seq++;clearTimeout(timer);
 }
 function fail(msg) {
   dispose();
   stage='done';tested=source.value;
-  last={status:'UNKNOWN',message:msg,interrupted:true};
+  lastMethod=backend;last={status:'UNKNOWN',message:msg,interrupted:true};
   render();
 }
 function recover(reason){
@@ -145,7 +253,7 @@ function recover(reason){
   run(true);
 }
 function initWorker(){
-  const instance=new Worker('./worker.js?v=rectangle1');
+  const instance=new Worker('./worker.js?v=scale2');
   worker=instance;
   const connectionError=()=>recover(engineReady?'The browser stopped the worker.':'WebAssembly could not load. Check your connection or browser support.');
   instance.onerror=()=>{ if(instance===worker) connectionError(); };
@@ -153,6 +261,7 @@ function initWorker(){
     if(instance!==worker)return;
     if(d.type==='ready'){engineReady=true;return;}
     if(d.type==='load-error'){connectionError();return;}
+    if(handleBench(d))return;
     if(d.id!==seq)return;
     if(d.type==='worker-error'){
       recover(d.detail||'The WebAssembly runtime stopped.');
@@ -166,10 +275,16 @@ function initWorker(){
         recover(d.result.message);
         return;
       }
-      stage='done';last=d.result;elapsed=d.ms;
+      stage='done';last=d.result;elapsed=d.ms;lastMethod=backend;
+      blockIndex=last.selected??0;
+      if(['SAT','UNSAT'].includes(last.status))scores.set(backend+currentLength(),{status:last.status,ms:elapsed});
+      if(last.status==='LIMIT')elapsed=null;
       const match=last.message?.match(/^(\d+):(\d+):/);
       highlight(match?Number(match[1]):undefined);
       render();
+      if(file().scale && core(tested)===core(file().code) && (last.status==='SAT'||last.status==='UNSAT')){
+        measureAll();
+      }
     }
   };
 }
@@ -178,6 +293,7 @@ function stop(){
 }
 function run(retry=false){
   if (busy())return;
+  if(benchmark)dispose();
   retrying=retry;
   tested=source.value;tab='result';key='T';last=null;elapsed=null;
   stage=engineReady?'solving':'loading';highlight();render();
@@ -185,7 +301,7 @@ function run(retry=false){
   try{
     if(!worker)initWorker();
     timer=setTimeout(()=>fail('The engine took too long to load. Try again.'),90000);
-    worker.postMessage({id:++seq,source:tested});
+    worker.postMessage({id:++seq,source:tested,backend});
   }catch{fail('This browser could not start the WebAssembly worker.');}
 }
 function explicitRun(){
@@ -196,7 +312,8 @@ function explicitRun(){
 }
 function render(){
   engineState();
-  const usable=!!last?.trials && tested===source.value;
+  backendUI();
+  const usable=!!(last?.trials||last?.collective) && tested===source.value && backend===lastMethod;
   if(!usable)tab='result';
   for(const b of tabs){
     const active=b.dataset.tab===tab;
@@ -215,7 +332,7 @@ function render(){
     $('summary').textContent=title;
     panel.innerHTML='<div class="waiting">'+icon('code')+'<h3>'+title+'</h3><p>'+'Run the solver to check your current formula.'+'</p></div>';
   }else{
-    panel.innerHTML=tab==='result'?overview(last):tab==='trace'?trace(last):matrices(last,key);
+    panel.innerHTML=outputView();
     $('summary').textContent=last.status+' '+(panel.querySelector('h3')?.textContent||'');
   }
 }
@@ -226,7 +343,7 @@ function view(name){
 function show(which) {
   $('dialog-title').textContent=which==='syntax'?'QPF syntax':which==='about'?'Method & credits':'Matrix inspector';
   dialog.classList.toggle('wide',which==='matrix');
-  $('dialog-body').innerHTML=which==='syntax'?syntax():which==='about'?credits():matrices(last,key,true);
+  $('dialog-body').innerHTML=which==='syntax'?syntax():which==='about'?credits():matrixView(true);
   if(!dialog.open)dialog.showModal();
   $('dialog-body').scrollTop=0;
 }
@@ -240,10 +357,10 @@ async function copy(text){
   }
 }
 source.addEventListener('input',()=>{
-  if(busy())dispose();
+  if(busy()||benchmark)dispose();
   if(source.value===file().code)drafts.delete(file().id);else drafts.set(file().id,source.value);
   if(location.hash.startsWith('#q='))history.replaceState(null,'','#'+file().id);
-  stage=last&&tested===source.value?'done':'idle';
+  stage=last&&tested===source.value&&lastMethod===backend?'done':'idle';
   highlight();describe();render();
 });
 document.addEventListener('keydown',e=>{
@@ -253,6 +370,21 @@ document.addEventListener('keydown',e=>{
 });
 document.addEventListener('click',e=>{
   const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.engine){choose(b.dataset.engine);return;}
+  if(b.dataset.size){choose(b.dataset.method||backend,Number(b.dataset.size));return;}
+  if(b.dataset.action==='switch-swta'){choose('swta');return;}
+  if(b.dataset.action==='measure'){
+    if(benchmark){dispose();render();}
+    else if(!engineReady){run();}
+    else measureAll(true);
+    return;
+  }
+  if(b.dataset.block!==undefined){
+    blockIndex=Number(b.dataset.block);
+    if(dialog.open)show('matrix');else render();
+    (dialog.open?dialog:panel).querySelector('[data-block="'+blockIndex+'"]')?.focus({preventScroll:true});
+    return;
+  }
   if(b.dataset.tab||b.dataset.view)view(b.dataset.tab||b.dataset.view);
   if(b.dataset.matrix){
     key=b.dataset.matrix;
@@ -280,6 +412,11 @@ for(const [i,b] of tabs.entries()) b.onkeydown=e=>{
   if(e.key!=='ArrowLeft'&&e.key!=='ArrowRight')return;
   const target=tabs[(i+(e.key==='ArrowLeft'?-1:1)+tabs.length)%tabs.length];
   if(!target.disabled){e.preventDefault();view(target.dataset.tab);}
+};
+$('scale-link').onclick=()=>{
+  const next=file().scale?paperIndex:samples.findIndex(s=>s.id==='grover');
+  if(!file().scale)setMethod('swta');
+  change(next);
 };
 $('syntax').onclick=()=>show('syntax');
 $('about').onclick=()=>show('about');

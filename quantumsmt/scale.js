@@ -1,0 +1,148 @@
+import {esc,icon,statusBadge,infoLink,canonical,vector,radical,fraction,assignments,num,matrices,overview,trialsHTML,machineTable} from './render.js?v=scale2';
+
+const fmt=x=>Number(x).toLocaleString('en-US');
+const power=(b,n)=>b+'<sup>'+fmt(n)+'</sup>';
+const two=n=>power('2',n);
+const k=n=>'3 · '+two(n-1);
+const time=ms=>ms==null?'':ms>=1000?(ms/1000).toFixed(2)+' s':ms<1?'&lt;1 ms':Math.round(ms)+' ms';
+const DIRECTION='A positive direction in one block refutes the bound.';
+const header=/^((?:\s|#[^\n]*\n)*qubits(?:\s|#[^\n]*\n)+)(\d+)(?=\s*;)/;
+export const lengthOf=src=>Number(src.match(header)?.[2])||0;
+export const resize=(src,n)=>src.replace(header,(_,a)=>a+n);
+export function sizes(n,circuit,unique){
+  const defaults=unique?[6,8,10,12,16]:circuit?[8,12,16,1000000,1000001]:[3,4,100,1000000,1000001];
+  if(!defaults.includes(n))defaults[unique?0:2]=n;
+  return defaults.sort((a,b)=>a-b);
+}
+const entries=n=>n<=6?fmt(9*4**(n-1)):'9 · '+power(4,n-1);
+
+export function sweepHTML(n,scores,running,canMeasure,counts,circuit){
+  if(!n)return '';
+  const rows=counts.map(x=>{
+    const left=scores.get('matrix'+x),right=scores.get('swta'+x);
+    const metric=(engine,data)=>running===engine+x?'…':!data?'–':data.status==='UNKNOWN'?'?':time(data.ms);
+    const verdict=left&&right&&left.status!==right.status?'Check':(right||left)?.status||'–';
+    const limit=x>(circuit?16:4);
+    const amount=circuit?(x<=16?fmt(2**x):two(x)):entries(x);
+    return '<div class="sweep-row'+(x===n?' selected':'')+'">'+
+      '<button data-size="'+x+'" aria-pressed="'+(x===n)+'" aria-label="Solve for '+fmt(x)+' qubits">'+fmt(x)+'</button>'+
+      '<span>'+amount+'</span>'+
+      (limit?'<span class="over-limit" title="The input exceeds the Matrix demo budget">Limit</span>':
+       '<button data-size="'+x+'" data-method="matrix" aria-label="Solve with Matrix at '+fmt(x)+' qubits">'+metric('matrix',left)+'</button>')+
+      '<button data-size="'+x+'" data-method="swta" aria-label="Solve with SWTA at '+fmt(x)+' qubits">'+metric('swta',right)+'</button>'+
+      '<span class="sw-'+verdict+'">'+verdict+'</span></div>';
+  }).join('');
+  return '<div class="sweep-head"><strong>Compare sizes</strong><button data-action="measure"'+(canMeasure?'':' disabled')+'>'+(running?'Stop comparison':'Run all')+icon(running?'stop':'play')+'</button></div>'+
+    '<div class="sweep-cols"><span>Qubits</span><span>'+(circuit?'Amplitudes':'Dense T entries')+'</span><span>Matrix</span><span>SWTA</span><span>Result</span></div>'+rows;
+}
+export function capacity(n,circuit){
+  if(circuit)return '<div class="verdict">'+statusBadge('LIMIT','neutral')+'<h3>State vector limit</h3></div>'+
+    '<p class="note">At '+fmt(n)+' qubits the matrix version would store '+two(n)+' amplitudes. The circuit demo limits explicit vectors to 65,536 entries (16 qubits).</p>'+
+    '<div class="mathbox"><div class="equation">|ψ⟩ ∈ ℂ<sup>'+two(n)+'</sup></div><div class="caption">Stopped before allocating the vector.</div></div>'+
+    '<div class="choice"><button class="secondary" data-action="switch-swta">Use SWTA · '+fmt(n)+'</button><button class="secondary" data-size="16">Matrix · 16 qubits</button></div>';
+  return '<div class="verdict">'+statusBadge('LIMIT','neutral')+'<h3>Dense matrix limit</h3></div>'+
+    '<p class="note">For '+fmt(n)+' qubits, J would have '+k(n)+' columns. Both G and T would contain ('+k(n)+')² entries.</p>'+
+    '<div class="mathbox"><div class="equation">J ∈ ℂ<sup>'+two(n)+' × '+k(n)+'</sup></div><div class="caption">The matrix solver stopped before allocating J.</div></div>'+
+    '<p class="note">The matrix budget is 32 columns. This family fits at 2, 3 and 4 qubits. SWTA can check your original length.</p>'+
+    '<div class="choice"><button class="secondary" data-action="switch-swta">Use SWTA · '+fmt(n)+'</button><button class="secondary" data-size="4">Matrix · 4 qubits</button></div>';
+}
+function word([head,pattern,count,tail]){
+  let bits;
+  if(head.length+count*pattern.length+tail.length<=14){
+    bits=head+pattern.repeat(count)+tail;
+  }else if(pattern && new Set(head+pattern).size===1){
+    const first=pattern[0];
+    let length=head.length+count*pattern.length;
+    while(tail.startsWith(first)){length++;tail=tail.slice(1);}
+    bits=power(first,length)+esc(tail);
+  }else{
+    bits=esc(head)+(count?power('('+esc(pattern)+')',count):'')+esc(tail);
+  }
+  return '|'+bits+'⟩';
+}
+const pair=b=>'<div class="pair-math"><span>u = '+word(b.words[0])+'</span><span>v = '+word(b.words[1])+'</span></div>';
+const plural=(n,term)=>n+' '+term+(n===1?'':'s');
+
+function premise(r){
+  if(r.pattern==='RingZ')return 'RingZ accepts when no neighboring bits are both 1, including the last and first bits.';
+  if(r.pattern==='EvenZ')return 'EvenZ accepts an even number of 1s in the computational basis.';
+  if(r.pattern){
+    const [m,c]=r.pattern.match(/\d+/g);
+    return 'The Z test accepts a Hamming weight congruent to '+c+' modulo '+m+'.';
+  }
+  return 'There is no Z-basis filter in this expression.';
+}
+export function scaleOverview(r){
+  if(r.status==='UNKNOWN')return overview(r);
+  const sat=r.status==='SAT',b=r.blocks[r.selected],order=r.kind==='order',empty=!r.models;
+  const title=empty?'Inconsistent assumptions':sat?(order?'Counterexample found':'Positive direction found'):(order?'The inequality holds':'No positive direction');
+  const a=r.automata;
+  const top='<div class="verdict">'+statusBadge(r.status,empty?'neutral':sat&&order?'warn':'good')+'<h3>'+title+'</h3></div>';
+  let proof;
+  if(sat){
+    const w=b.witness, [amps,norm]=canonical(w);
+    const psi=vector(amps,1,b.words.map(word));
+    proof=(w.values.length?'<div class="assignment"><span class="label">Parameters</span>'+assignments(w.values)+'</div>':'')+
+      '<div class="mathbox"><div class="mathscroll"><div class="equation" id="ket">|ψ⟩ = '+(norm==='1'?psi:fraction(psi,radical(norm)))+'</div></div>'+
+      '<div class="caption">The witness spans '+fmt(r.n)+' qubits.</div></div>'+
+      '<div class="fact"><span class="label">'+(order?'Expectation gap':'Expectation')+'</span><span class="math" id="gap">⟨ψ|'+(order?'A − B':'C')+'|ψ⟩ = '+num(w.gap)+' &gt; 0</span></div>';
+  }else{
+    proof='<p class="note">'+(empty?'Z3 found no assignment satisfying the assumptions.':
+        'Every reachable block has nonpositive expectation for all allowed parameters.')+'</p>'+
+      (!empty?'<div class="mathbox"><div class="equation">⟨ψ|'+(order?'A − B':'C')+'|ψ⟩ ≤ 0</div><div class="caption">All normalized states on '+fmt(r.n)+' qubits</div></div>':'');
+  }
+  return top+proof+
+    '<div class="reduction"><h4>What the automata saved</h4>'+
+    '<div class="scale-math"><span>'+two(r.n-1)+' <small>pairs of bit strings</small></span>'+icon('right')+'<span>'+r.blocks.length+' <small>distinct '+(r.blocks.length===1?'block':'blocks')+' of size 3 × 3</small></span></div>'+
+    '<p class="note">An explicit J would have '+k(r.n)+' columns. The solver groups pairs by their Z-test outcomes and checks one block per group.</p></div>'+
+    '<div class="result-summary"><span>SWTA · '+a.swta[0]+' states</span><span>T · '+a.T[0]+' states, '+a.T[1]+' edges</span>'+infoLink('trace','View trace')+'</div>';
+}
+
+function blockButtons(r,id){
+  return '<div class="block-picker">'+r.blocks.map((b,i)=>'<button data-block="'+i+'" aria-pressed="'+(i===id)+'">Block '+(i+1)+' <span>'+esc(b.status)+'</span></button>').join('')+'</div>';
+}
+function blockSummary(r,id){
+  const b=r.blocks[id];
+  return blockButtons(r,id)+pair(b)+'<p class="caption">'+(r.pattern?esc(r.pattern)+' on (u, v) gives ('+b.flags.map(x=>x?1:0).join(', ')+'). ':'')+
+    'The columns of J are u, v and u + v.</p>';
+}
+export function scaleMatrices(r,id,key,big=false){
+  return '<section class="scale-mat"><h3>One exact block of '+key+'</h3>'+
+    '<p class="note">The full T is '+k(r.n)+' by '+k(r.n)+'. Choose a representative block below.</p>'+
+    blockSummary(r,id)+matrices(r.blocks[id],key,big)+'</section>';
+}
+
+function orbitHTML(a,n){
+  const list=a.orbit.map((v,i)=>'<li><span>S<sub>'+i+'</sub></span> = {' + v.join(', ') + '}</li>').join('');
+  const rules=a.next.map(([u,v],i)=>'<tr><th scope="row">'+i+'</th><td>'+u+'</td><td>'+v+'</td></tr>').join('');
+  return '<details class="orbit"><summary>Inspect the weight automaton</summary>'+
+    '<p class="note">S<sub>i</sub> lists the distinct states reached by every possible prefix of length i. Start at state 0. Follow both edges from each state to get the next set.</p>'+
+    '<ul>'+list+'<li>S<sub>'+a.orbit.length+'</sub> = S<sub>'+a.cycle_start+'</sub></li></ul>'+
+    '<p class="note">The same transition table now repeats the sequence with period '+a.period+'. The length selects S<sub>'+fmt(n-1)+'</sub> = S<sub>'+a.index+'</sub>. A terminal edge reads the last column color.</p>'+
+    '<table class="machines"><thead><tr><th>State</th><th>Bit 0</th><th>Bit 1</th></tr></thead><tbody>'+rules+'</tbody></table></details>';
+}
+export function scaleTrace(r,id){
+  const b=r.blocks[id],a=r.automata;
+  const start='<div class="trace-head"><h3>From bit strings to blocks</h3>'+infoLink('matrices','Matrices')+'</div>';
+  const explain='<div class="scale-trace"><h4>1 · Group complementary strings</h4>'+
+    '<p>'+premise(r)+' EvenX projects onto the +1 eigenspace of the product of all X operators. Flipping every bit exchanges the two strings in a pair.</p>'+
+    '<div class="math-line">u = |w0⟩ &nbsp; v = |<span class="overline">w</span>1⟩ &nbsp; J<sub>w</sub> = [u &nbsp; v &nbsp; u + v]</div>'+
+    '<p>Each prefix w has '+fmt(r.n-1)+' bits. The bar flips every bit. Three final colors select the three columns. The tree automaton stores the copy and flip rules once.</p>'+
+    '<h4>2 · Compute the Gram automaton</h4>'+
+    '<p>Match the physical bits of two copies of J and sum their products. After removing paths that cannot reach the leaf, unequal prefixes give zero. Equal prefixes lead to the same weighted state after either bit. This proves that every pair has the same Gram block.</p>'+
+    '<div class="math-line">G = J†J &nbsp; · &nbsp; G<sub>w</sub> = J<sub>w</sub>† J<sub>w</sub></div>'+
+    '<h4>3 · Follow the weights</h4>'+
+    '<p>Write '+(r.kind==='order'?'A − B':'C')+' = aP + b EvenX + cI. Here P is the Z test. Its two acceptance bits are f(u) and f(v). The third weight includes the factor ½ because u + v has squared norm 2.</p>'+
+    '<div class="math-line">D<sub>w</sub> = diag(a f(u) + c, a f(v) + c, b/2)</div>'+
+    '<p>The reachable sets repeat every '+plural(a.period,'step')+'. At length '+fmt(r.n-1)+', '+plural(a.active.length,'prefix state')+' give '+plural(r.blocks.length,'weight pattern')+'.</p>'+
+    orbitHTML(a,r.n)+
+    '<h4>4 · Form T = GDG</h4>'+
+    '<p>Both Gram automata force the same prefix on the middle index. Only the three terminal colors remain in the sum. The solver used '+a.gdg_products+' nonzero products across '+plural(r.blocks.length,'block type')+'.</p>'+
+    machineTable([['Column SWTA',a.swta],['J · two tapes',a.J],['G · before trimming',a.G_raw],['G · trimmed',a.G_trimmed],['G · shared block',a.G],['Weights W',a.W],['T · two tapes',a.T]])+
+    '<p class="caption">The register length is an external counter. Counts include the start and leaf. A tree rule has two children. W counts three weight slots per reachable end state. T counts prefix edges and nonzero symbolic final entries per state. Equal tables share storage.</p>'+
+    '<h4>5 · Check a positive direction</h4>'+
+    '<p>'+(r.kind==='order'?DIRECTION:'A positive direction in one block satisfies the query.')+' UNSAT requires every reachable type to be UNSAT. Z3 checks the same assumptions in each type. Select a block to read its trace.</p></div>';
+  return start+explain+'<div class="block-detail">'+blockSummary(r,id)+
+    '<p class="note">Reached by '+(b.states.length>1?'states ':'state ')+b.states.join(', ')+'. The solver replayed the representative word to verify it reaches the selected state.</p>'+
+    trialsHTML(b)+'</div>';
+}

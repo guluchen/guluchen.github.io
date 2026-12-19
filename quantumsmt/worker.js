@@ -8,7 +8,7 @@ const ready = createQuantumSMT({
 });
 ready.then(() => postMessage({type:"ready"})).catch(() => postMessage({type:"load-error"}));
 onmessage = async ({data}) => {
-  const {source,id} = data;
+  const {source,id,backend} = data;
   let engine;
   try { engine = await ready; } catch { return; }
   if (typeof source !== "string" || source.includes("\x00")) {
@@ -22,7 +22,7 @@ onmessage = async ({data}) => {
   postMessage({type:"started", id});
   const start = performance.now();
   try {
-    const ptr = engine.ccall("qsmt_solve","number",["string"],[source]);
+    const ptr = engine.ccall(backend==="matrix"?"qsmt_matrix":"qsmt_solve","number",["string"],[source]);
     if (!ptr) throw new Error("Missing result");
     let result;
     try { result = JSON.parse(engine.UTF8ToString(ptr)); }
