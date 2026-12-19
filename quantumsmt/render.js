@@ -116,6 +116,9 @@ function distribution(w,n) {
   const extra=probs.length>5?'<details><summary>'+(w.support>probs.length?'Preview the first '+probs.length+' nonzero probabilities':'Show all nonzero probabilities')+'</summary>'+probs.slice(5).join('')+'</details>':'';
   return '<div class="distribution"><div class="label">Basis probabilities</div>'+probs.slice(0,5).join('')+extra+'</div>';
 }
+const constructionLink=r=>r.automata&&!r.collective&&!r.program?
+  '<button class="ac-open" data-action="construction">'+icon('scale')+'<span>Build SWTA &amp; WFA step by step</span>'+icon('right')+'</button>':'';
+
 export function overview(r) {
   const order=r.kind==='order';
   if(r.status==='ERROR'||r.status==='UNKNOWN'){
@@ -135,7 +138,7 @@ export function overview(r) {
       order?'No allowed assignment and state make the left side larger than the right side.':
       'Every allowed state and parameter assignment gives a nonpositive expectation.';
     const sign=order?'A − B':'C';
-    return head(empty?'neutral':'good',title)+'<p class="note">'+note+'</p>'+
+    return head(empty?'neutral':'good',title)+'<p class="note">'+note+'</p>'+constructionLink(r)+
       (empty?'':'<div class="mathbox"><div class="equation">⟨ψ|'+sign+'|ψ⟩ ≤ 0</div><div class="caption">'+'For every normalized state under the assumptions'+'</div></div>')+
       '<div class="checks"><div>'+'Classical candidates tested'+'<b>'+r.trials.length+'</b></div><div>'+'Regions excluded'+'<b>'+r.blocked+'</b></div><div>'+'Remaining classical search'+'<b>UNSAT</b></div></div>'+trail(r);
   }
@@ -147,7 +150,7 @@ export function overview(r) {
   const gap=order?'A − B':'C';
   return head(order?'warn':'good',order?'Counterexample found':'Satisfying state found')+
     '<p class="note">'+(order?'The left-hand expectation exceeds the right-hand one.':'This state has strictly positive expectation for the input predicate.')+'</p>'+
-    (w.values.length?'<div class="assignment"><span class="label">Parameters</span>'+assignments(w.values)+'</div>':'')+
+    constructionLink(r)+(w.values.length?'<div class="assignment"><span class="label">Parameters</span>'+assignments(w.values)+'</div>':'')+
     '<div class="mathbox"><div class="mathscroll"><div class="equation" id="ket" aria-label="'+esc('Normalized witness')+'">|ψ⟩ = '+(short?'<span class="large-state">'+(w.support||amps.length)+' '+'nonzero amplitudes'+'</span>':formula)+'</div></div>'+
     '<div class="caption">'+'Qubit order'+' &nbsp;'+esc(r.qubits.join(', '))+'</div></div>'+
     '<div class="fact"><span class="label">'+(order?'Expectation gap':'Expectation')+'</span><span class="math" id="gap">⟨ψ|'+gap+'|ψ⟩ = '+num(w.gap)+' &gt; 0</span></div>'+
@@ -179,7 +182,7 @@ export function trace(r){
     '<p class="note">'+'The columns of J come from the weighted rank-one terms. Identical columns share one weight equal to their sum.'+'</p>'+
     '<div class="counts"><div><b>'+r.terms+'</b>'+'Terms'+'</div><div><b>'+r.expanded+'</b>'+'Expanded'+'</div><div><b>'+r.columns+'</b>'+'Columns of J'+'</div></div>'+
     '<p class="trace-rule">'+(r.kind==='order'?'C = A − B &nbsp;·&nbsp; ':'')+'J ∈ ℂ<sup>'+d+' × '+r.columns+'</sup> &nbsp;·&nbsp; T = GDG</p>';
-  return opening+treeTrace(r.automata)+trialsHTML(r);
+  return opening+constructionLink(r)+treeTrace(r.automata)+trialsHTML(r);
 }
 export function trialsHTML(r){
   const runs=r.trials.map((t,k)=>{
@@ -231,11 +234,11 @@ export function matrices(r,key='T',big=false) {
     }else grid=m[key].map(row=>row.map(complex));
     content=arrayHTML(grid,key);
   }
-  return picks+top+'<p class="note">'+note+'</p>'+values+content+caption+
+  return picks+top+'<p class="note">'+note+'</p>'+constructionLink(r)+values+content+caption+
     (r.program?'<p class="caption">All entries refer to the prepared input. The circuit state can have exponentially many nonzero amplitudes.</p>':r.words?'<p class="caption">Physical basis (u, v). Column order (u, v, u + v). These are the entries of one block.</p>':
     '<p class="caption">Computational basis, qubits ordered '+esc(r.qubits.join(', '))+'.</p>');
 }
-export {vector,canonical,statusBadge,infoLink,assignments,num,radical,fraction};
+export {vector,compact,complex,canonical,statusBadge,infoLink,assignments,num,radical,fraction};
 export function syntax(){
   const items=[
     ['check A <= B;','Search for a state with a strictly positive expectation of A − B. SAT refutes the inequality. UNSAT verifies it under the assumptions.'],
@@ -251,6 +254,9 @@ export function syntax(){
   return '<div class="docs"><p>This text notation implements a subset of the quantum predicate formulas in <a href="https://arxiv.org/html/2612.00595v1#S3.SS1" target="_blank" rel="noopener">Ying’s Definition 3.1</a>. Enter assumptions and definitions followed by one check.</p>'+
   items.map(([code,detail])=>'<section>'+mono(code)+'<p>'+detail+'</p></section>').join('')+
   '<h3>Automata and explicit matrices</h3><p>Choose SWTA or Matrix to run the same input. SWTA uses shared binary rules for amplitudes and a separate automaton for column weights. Matrix constructs explicit column vectors, G and T for predicate inequalities. For named circuits it explicitly evaluates each computational basis coordinate using an amplitude, monomial or phase label.</p>'+
+  '<h3>Build the automata</h3><p>Run a gate-level example with SWTA, then select <strong>Build SWTA &amp; WFA step by step</strong> in Result or Solver trace. For a named circuit use <strong>Edit gates</strong> first. The walkthrough uses the last solved input, including your edits.</p>'+
+  '<p><strong>All steps</strong> compares the sizes of all subexpressions. <strong>Build by layer</strong> creates the root states and follows the qubit order. A single SWTA rule gives both child states and branch weights. The weighted finite automaton (WFA) reads the same color word and gives the coefficient of the entire outer product.</p>'+
+  '<p><strong>Follow paths</strong> lets you choose a color and basis bits. Each color selects one column of J and one diagonal weight in D. <strong>G &amp; T</strong> shows the inner product of two columns and the sum over middle colors. The walkthrough is computed separately from the timed solve. Its display budget allows up to 12 qubits, 64 expanded terms and 256 subexpressions, subject to the total number of entries and rules.</p>'+
   '<p>Compare sizes reruns the formula with only the register length changed. Select a timing to open that run. Each time is a single WebAssembly computation on this device, including the solver and result conversion. Loading the module is excluded. Cold runs can take longer. Preset examples measure every supported size automatically. Queued means waiting for the worker. Timing means the solve is in progress. A dash means no measurement was made. Memory indicates a skipped allocation. Timeout means the time limit was reached. A row can show a verdict from one backend while the other is pending or unavailable. Use Run all to repeat the measurements or compare a custom formula.</p>'+
   '<h3>Named circuit examples</h3><p>The following shortcuts extend the input language for this demo. Declare the register length first. Input is P₀, the all-zero projector. For an event P the expression P₀U†PU P₀ equals its probability times Input. Conditional fidelity and variational energy instead multiply Input by the named score. Each query can use one circuit and checks the specified preparation.</p>'+
   '<section>'+mono('qubits 1000000;\ncheck 3/4 * Input <= Grover(SplitParity, 1);')+'<p>Apply H to all qubits. Repeat the phase oracle and the reflection about the uniform state 0 to 128 times. The event is finding a marked string. SplitParity marks a string when both odd and even positions have odd parity. Unique marks only the all-ones string, up to 20 qubits.</p></section>'+

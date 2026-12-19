@@ -1,9 +1,10 @@
-import {definition,bodyHTML,showSource} from './definitions.js?v=scale4';
-import {samples,variation} from './cases.js?v=scale3';
-import {esc,icon,overview,trace,matrices,syntax,credits} from './render.js?v=scale4';
+import {mountWalkthrough} from './construction.js?v=steps1';
+import {definition,bodyHTML,showSource} from './definitions.js?v=steps1';
+import {samples,variation} from './cases.js?v=steps1';
+import {esc,icon,overview,trace,matrices,syntax,credits} from './render.js?v=steps1';
 
-import {programOverview,programTrace,programMatrices} from "./program.js?v=scale4";
-import {lengthOf,resize,sizes,matrixLimit as storageLimit,timeoutView,sweepHTML,capacity,scaleOverview,scaleTrace,scaleMatrices} from './scale.js?v=scale4';
+import {programOverview,programTrace,programMatrices} from "./program.js?v=steps1";
+import {lengthOf,resize,sizes,matrixLimit as storageLimit,timeoutView,sweepHTML,capacity,scaleOverview,scaleTrace,scaleMatrices} from './scale.js?v=steps1';
 
 const $=id=>document.getElementById(id);
 const source=$('source'), select=$('examples'), panel=$('panel'), dialog=$('dialog');
@@ -258,6 +259,7 @@ function populate(noRun=false){
   if(!noRun) run(); else render();
 }
 function change(i,writeURL=true,noRun=false){
+  if(dialog.classList.contains('construction')){stopBuild();dialog.close();}
   if(busy()) stop();
   if(benchmark)dispose();
   if(!file().scale&&!file().parent)paperIndex=selected;
@@ -312,15 +314,75 @@ function recover(reason){
   stage='idle';
   run(true);
 }
+// Inspect the last solved input in the existing worker. Use a separate
+// message ID and timer so teaching data never changes a measured solve.
+let building=null;
+const queryView=new URLSearchParams(location.search);
+let startBuild=queryView.get('view')==='build';
+
+function finishBuild(result){
+  if(!building)return;
+  const {timer:wait,owner,initial}=building;
+  clearTimeout(wait);
+  building=null;
+  if(owner!==last||!dialog.open||!dialog.classList.contains('construction'))return;
+  const body=$('dialog-body');
+  body.innerHTML='<div class="ac-root"></div>';
+  if(result.status==='BUILT'){
+    owner.walkthrough=result;
+    mountWalkthrough(body.firstElementChild,owner,tested,initial);
+  }else{
+    body.firstElementChild.innerHTML='<div class="ac-message">'+esc(result.message||'The construction is unavailable for this input.')+'</div>';
+  }
+}
+function stopBuild(){
+  if(!building)return;
+  clearTimeout(building.timer);
+  building=null;
+  dispose();
+  engineState();
+}
+function buildError(){
+  finishBuild({message:'The walkthrough could not finish. Try a smaller expression. The solver result is unchanged.'});
+  dispose();
+  engineState();
+}
+function showBuild(initial=''){
+  if(!last?.automata||stage!=='done'||source.value!==tested||building)return;
+  $('dialog-title').textContent='Build the SWTA & WFA';
+  dialog.classList.add('wide','construction');
+  $('dialog-body').innerHTML='<div class="ac-message" role="status">Building the automata from this QPF…</div>';
+  if(!dialog.open)dialog.showModal();
+  building={owner:last,initial,id:'construction-'+seq};
+  if(last.walkthrough)return finishBuild(last.walkthrough);
+  try{
+    if(!worker)initWorker();
+    building.timer=setTimeout(buildError,15000);
+    worker.postMessage({id:building.id,source:tested,backend:'construction'});
+  }catch{buildError();}
+}
+dialog.addEventListener('close',()=>{
+  stopBuild();
+  if(dialog.classList.contains('construction')){
+    dialog.classList.remove('construction');
+    $('dialog-body').replaceChildren();
+  }
+});
+
 function initWorker(){
-  const instance=new Worker('./worker.js?v=scale3');
+  const instance=new Worker('./worker.js?v=steps1');
   worker=instance;
   const connectionError=()=>recover(engineReady?'The browser stopped the worker.':'WebAssembly could not load. Check your connection or browser support.');
-  instance.onerror=()=>{ if(instance===worker) connectionError(); };
+  instance.onerror=()=>{ if(instance===worker) building?buildError():connectionError(); };
   instance.onmessage=({data:d})=>{
     if(instance!==worker)return;
     if(d.type==='ready'){engineReady=true;return;}
-    if(d.type==='load-error'){connectionError();return;}
+    if(d.type==='load-error'){building?buildError():connectionError();return;}
+    if(building&&d.id===building.id){
+      if(d.type==='done')finishBuild(d.result);
+      if(d.type==='worker-error')buildError();
+      return;
+    }
     if(handleBench(d))return;
     if(d.id!==seq)return;
     if(d.type==='worker-error'){
@@ -344,6 +406,10 @@ function initWorker(){
       const match=last.message?.match(/^(\d+):(\d+):/);
       highlight(match?Number(match[1]):undefined);
       render();
+      if(startBuild){
+        startBuild=false;
+        if(last.automata)showBuild(queryView.get('step'));
+      }
       if(file().scale && ['SAT','UNSAT'].includes(last.status) &&
           (core(tested)===core(file().code)||core(tested)===core(variation(file())))){
         measureAll();
@@ -454,6 +520,8 @@ document.addEventListener('click',e=>{
   if(b.dataset.switch){goToExample(b.dataset.switch);return;}
   if(b.dataset.engine){choose(b.dataset.engine);return;}
   if(b.dataset.size){choose(b.dataset.method||backend,Number(b.dataset.size));return;}
+  if(b.dataset.action==='construction'){showBuild();return;}
+  if(b.hasAttribute('data-ac-trace')){dialog.close();view('trace');return;}
   if(b.dataset.action==='switch-swta'){choose('swta');return;}
   if(b.dataset.action==='measure'){
     if(benchmark){dispose();render();}

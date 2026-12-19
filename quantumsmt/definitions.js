@@ -1,4 +1,4 @@
-import {esc,icon} from './render.js?v=scale4';
+import {esc,icon} from './render.js?v=steps1';
 
 // These are readable circuit specifications. The Rust excerpts below
 // are taken from the files compiled into this version of the module.
@@ -79,7 +79,7 @@ function specification(key,args){
   return {circuit,explain,algorithm,functions,study};
 }
 const fileFor=study=>study?'studies.rs.txt':'program.rs.txt';
-const sourceLinks=study=>'<a href="./'+fileFor(study)+'?v=scale3" target="_blank" rel="noopener">'+(study?'src/qpf/program/studies.rs':'src/qpf/program.rs')+icon('external')+'</a>';
+const sourceLinks=study=>'<a href="./'+fileFor(study)+'?v=steps1" target="_blank" rel="noopener">'+(study?'src/qpf/program/studies.rs':'src/qpf/program.rs')+icon('external')+'</a>';
 export function bodyHTML(def,backend){
   const {name,n,gate,small}=def;
   const key=gate.parent;
@@ -93,7 +93,7 @@ export function bodyHTML(def,backend){
     '<h4>Forward circuit · '+(n?Number(n).toLocaleString('en-US'):'n')+' qubits</h4><p>This is gate pseudocode. Qubits start at zero. Ranges include both ends.</p><pre>'+esc(spec.circuit)+'</pre>'+
     '<p>'+esc(spec.explain)+'</p><h4>Editable gate example</h4>'+smallText+
     '<h4>What the solver executes</h4><p>'+esc(spec.algorithm)+'</p>')+
-    '<h4>Compiled Rust source</h4><p>'+(small?'<a href="./gates.rs.txt?v=scale3" target="_blank" rel="noopener">src/qpf/normalize.rs'+icon('external')+'</a>':sourceLinks(spec.study))+
+    '<h4>Compiled Rust source</h4><p>'+(small?'<a href="./gates.rs.txt?v=steps1" target="_blank" rel="noopener">src/qpf/normalize.rs'+icon('external')+'</a>':sourceLinks(spec.study))+
     (spec.study&&!small?' · '+sourceLinks(false):'')+'</p><div id="rust-body" aria-live="polite">Loading source…</div></div>';
 }
 export async function showSource(def,backend,target){
@@ -105,7 +105,7 @@ export async function showSource(def,backend,target){
     list.unshift(...list.splice(list.indexOf(first),1));
   }
   try{
-    const res=await fetch('./'+files[0]+'?v=scale3');
+    const res=await fetch('./'+files[0]+'?v=steps1');
     if(!res.ok)throw new Error();
     const lines=(await res.text()).split('\n');
     const entries=[];
