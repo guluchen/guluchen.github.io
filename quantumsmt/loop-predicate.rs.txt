@@ -1,0 +1,306 @@
+//! Range QPF. The parser keeps predicates as a shared expression DAG.
+//! F(args)(P) contributes only the expanded statement tree and the original
+//! operand P. Names and locations are collected solely for the UI.
+use super::*;
+use crate::qpf::{Expr, Formula, program::Experiment};
+use std::{collections::BTreeSet, rc::Rc};
+mod display;
+use super::super::{Mode, Summand};
+use crate::integer;
+use display::statements;
+use z3::ast::Ast;
+
+#[derive(Clone)]
+pub(in crate::qpf) enum Indexed {
+    Factor {
+        first: usize,
+        last: usize,
+        bit: Option<bool>,
+    },
+    Initialize {
+        first: usize,
+        last: usize,
+        operand: Expr,
+    },
+    Select {
+        first: usize,
+        last: usize,
+        one: bool,
+        operand: Expr,
+    },
+    Pull(Rc<Expansion>, Expr),
+}
+pub(in crate::qpf) struct Expansion {
+    pub(super) body: Vec<Stmt>,
+    pub(super) calls: Vec<procedures::Call>,
+    pub(super) definitions: Vec<String>,
+}
+
+impl Expansion {
+    pub(in crate::qpf) fn inline(&self) -> Option<String> {
+        if self.calls.is_empty() {
+            return None;
+        }
+        let mut s = String::from("circuit {\n");
+        for line in statements(&self.body).lines() {
+            s.push_str("  ");
+            s.push_str(line);
+            s.push('\n');
+        }
+        s.push('}');
+        Some(s)
+    }
+}
+
+type Bits = Vec<(usize, usize, bool)>;
+use Experiment::Indexed as Q;
+use Formula::Experiment as Node;
+use Indexed::{Factor, Pull, Select};
+
+fn charge(remaining: &mut usize) -> Result<(), String> {
+    *remaining = remaining
+        .checked_sub(1)
+        .ok_or("Demo limit: QPF expression too large.")?;
+    Ok(())
+}
+
+// The computational-basis language of a tensor of 0,1,I runs. Every free
+// site represents both alternatives without enumerating either the words
+// or the outer products. Reject overlaps, including overlaps with I.
+fn tensor(n: usize, root: &Formula, remaining: &mut usize) -> Result<Bits, String> {
+    let mut stack = vec![root];
+    let mut spans = vec![];
+    while let Some(f) = stack.pop() {
+        charge(remaining)?;
+        match f {
+            Formula::Tensor(a, b) => {
+                stack.push(b);
+                stack.push(a);
+            }
+            Node(Q(Factor { first, last, bit })) => {
+                if first <= last {
+                    spans.push((*first, *last, *bit))
+                }
+            }
+            _ => return Err(
+                "The scalable readout needs a tensor of 0, 1 and I predicates on numbered qubits."
+                    .into(),
+            ),
+        }
+    }
+    spans.sort_unstable();
+    let mut end = 0;
+    let mut fixed: Bits = vec![];
+    for (lo, hi, bit) in spans {
+        if lo <= end || hi > n {
+            return Err(format!(
+                "Tensor factors overlap or exceed 1..{n} at qubit {lo}."
+            ));
+        }
+        end = hi;
+        if let Some(b) = bit {
+            if let Some((_, last, prev)) = fixed.last_mut()
+                && *last + 1 == lo
+                && *prev == b
+            {
+                *last = hi;
+            } else {
+                fixed.push((lo, hi, b))
+            }
+        }
+    }
+    Ok(fixed)
+}
+
+fn span(n: usize, lo: usize, hi: usize) -> String {
+    if lo == hi {
+        lo.to_string()
+    } else if hi == n {
+        format!("{lo}..n")
+    } else {
+        format!("{lo}..{hi}")
+    }
+}
+
+pub(super) fn bits_label(n: usize, spans: &[(usize, usize, bool)]) -> String {
+    let mut labels = vec![];
+    let mut first = 1;
+    for &(lo, hi, b) in spans {
+        if lo > first {
+            labels.push(format!("I[{}]", span(n, first, lo - 1)))
+        }
+        labels.push(format!("{}[{}]", u8::from(b), span(n, lo, hi)));
+        first = hi + 1;
+    }
+    if first <= n {
+        labels.push(format!("I[{}]", span(n, first, n)))
+    }
+    labels.join(" @ ")
+}
+pub(super) fn parity_label(mask: u8, bits: u8) -> String {
+    ["odd sites", "even sites"]
+        .iter()
+        .enumerate()
+        .filter(|(j, _)| mask & (1 << j) != 0)
+        .map(|(j, s)| format!("XOR({s}) = {}", (bits >> j) & 1))
+        .collect::<Vec<_>>()
+        .join(" and ")
+}
+
+fn basis_event(n: usize, fixed: Bits) -> Event {
+    match fixed.as_slice() {
+        [(1, hi, b)] if *hi == n => {
+            if *b {
+                Event::AllOnes
+            } else {
+                Event::Zero
+            }
+        }
+        [(lo, hi, b)] if lo == hi => Event::Bit(*lo, *b),
+        _ => Event::Bits(fixed),
+    }
+}
+
+// Prove the two XOR rows on the selected output sites from the actual
+// suffix of the gate list. Never infer a readout from the macro name.
+fn readout(n: usize, body: &[Stmt], fixed: &Bits) -> Option<(usize, Event, u64)> {
+    if n < 2 || fixed.is_empty() || fixed.last()?.1 > 2 {
+        return None;
+    }
+    let mut mask = 0_u8;
+    let mut bits = 0_u8;
+    for &(lo, hi, b) in fixed {
+        for i in lo..=hi {
+            mask |= 1 << (i - 1);
+            bits |= u8::from(b) << (i - 1);
+        }
+    }
+    let (cut, cost) = reflection::parity_suffix(n, body)?;
+    Some((cut, Event::ParityMask(mask, bits), cost))
+}
+
+// Each Init0[i] is the sum of the two transfer clauses [0>0] and
+// [1>0]. After all n sites the sum is <0^n|B|0^n> I. The single
+// M0 branch instead yields <0^n|B|0^n>|0^n><0^n|. Without either,
+// B=U†QU remains an operator on the entire input space.
+pub(in crate::qpf::program) fn lower(
+    n: usize,
+    mut f: &Formula,
+    remaining: &mut usize,
+) -> Result<Summand, String> {
+    if matches!(f, Node(Q(Factor { .. })) | Formula::Tensor(..)) {
+        let bits = tensor(n, f, remaining)?;
+        return if bits == [(1, n, false)] {
+            Ok(Summand::ZeroWord)
+        } else if bits.is_empty() {
+            Ok(Summand::Identity)
+        } else {
+            Err("For a scalable check, use 0[1..n] for the all-zero precondition or I[1..n] before initialization.".into())
+        };
+    }
+    let mut projections = vec![];
+    let mut projected = None;
+    loop {
+        let (lo, hi, kind, operand) = match f {
+            Node(Q(Select {
+                first,
+                last,
+                one: false,
+                operand,
+            })) => (*first, *last, Mode::Branch, operand),
+            Node(Q(Indexed::Initialize {
+                first,
+                last,
+                operand,
+            })) => (*first, *last, Mode::Reset, operand),
+            _ => break,
+        };
+        charge(remaining)?;
+        if lo <= hi {
+            if projected.is_some_and(|m| m != kind) {
+                return Err("Use one uniform input operation for the scalable reduction.".into());
+            }
+            projected = Some(kind);
+            projections.push((lo, hi));
+        }
+        f = operand;
+    }
+    if projected.is_some() {
+        projections.sort_unstable();
+        let mut next = 1;
+        for (lo, hi) in projections {
+            if lo > next {
+                break;
+            }
+            next = next.max(hi + 1);
+        }
+        if next != n + 1 {
+            return Err("A partial initialization or projection cannot be treated as a full-register operation. Use a gate-level QPF for a partial branch.".into());
+        }
+    }
+    let mut body = vec![];
+    let mut calls = vec![];
+    let mut names = BTreeSet::new();
+    let (mut offset, mut factor) = (integer(0), integer(1));
+    let mut complemented = false;
+    loop {
+        charge(remaining)?;
+        match f {
+            Node(Q(Pull(ops, operand))) => {
+                body.extend_from_slice(&ops.body);
+                calls.extend_from_slice(&ops.calls);
+                names.extend(ops.definitions.iter().cloned());
+                f = operand;
+            }
+            Formula::Scale(w, a) => {
+                factor = (factor * w).simplify();
+                f = a;
+            }
+            // Pullbacks of unitary gates preserve I. Maintain a + bQ.
+            Formula::Complement(a) if projected.is_some() => {
+                offset = (offset + &factor).simplify();
+                factor = -factor;
+                complemented = !complemented;
+                f = a;
+            }
+            _ => break,
+        }
+    }
+    let unused = names
+        .into_iter()
+        .filter(|k| !calls.iter().any(|c| c.name == *k))
+        .collect();
+    let fixed = tensor(n, f, remaining)?;
+    let target = bits_label(n, &fixed);
+    let free = n - fixed.iter().map(|&(a, b, _)| b + 1 - a).sum::<usize>();
+    product::check_sites(n, &body)?;
+    let mode = projected.unwrap_or(Mode::Unitary(free));
+    let mut info = json!({"target":target,"free":free,"complement":complemented,"mode":match mode{
+        Mode::Branch=>"branch",Mode::Reset=>"reset",Mode::Unitary(_)=>"unitary"
+    }});
+    let event = if let Some((cut, event @ Event::ParityMask(mask, bits), count)) =
+        readout(n, &body, &fixed)
+    {
+        info["test"] = json!(parity_label(mask, bits));
+        info["suffix"] = json!(statements(&body[cut..]));
+        info["suffixCount"] = json!(count.to_string());
+        body.truncate(cut);
+        event
+    } else {
+        info["test"] = json!(target);
+        basis_event(n, fixed)
+    };
+    info["expanded"] = json!(statements(&body));
+    Ok(Summand::Effect {
+        mode,
+        offset,
+        factor,
+        circuit: Rc::new(Circuit {
+            body,
+            event,
+            calls,
+            unused,
+            qpf: Some(info),
+        }),
+    })
+}

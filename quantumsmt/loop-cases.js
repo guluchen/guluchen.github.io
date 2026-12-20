@@ -1,31 +1,31 @@
 // These strings are the complete, editable QPF programs. The worker sees
 // only the editor text. The Rust parser resolves calls and scopes.
-const split=`for i = 3 to n {
-  CNOT[i, 1+(i+1)%2];
-}
-CZ[1,2];
-for i = n downto 3 {
-  CNOT[i, 1+(i+1)%2];
+const parity=`def Parities() {
+  for i = 3 to n {
+    CNOT[i, 1+(i+1)%2];
+  }
 }`;
-const indent=s=>s.split('\n').map(x=>x?'  '+x:x).join('\n');
 const grover=unique=>`def Grover(rounds) {
+  # Prepare the uniform state once.
   for i = 1 to n { H[i]; }
+  # One oracle and one diffusion per round.
   for 1 to rounds {
     Oracle();
     Diffuse();
   }
-  return ${unique?'AllOnes':'SplitParity'};
 }
 
 def Oracle() {
-${indent(unique?'MCZ[1..n];':split)}
+  ${unique?'MCZ[1..n];':`Parities();
+  CZ[1,2];
+  Parities();`}
 }
 
 def Diffuse() {
   for i = 1 to n { H[i]; X[i]; }
   MCZ[1..n];
   for i = 1 to n { X[i]; H[i]; }
-}`;
+}${unique?'':'\n\n'+parity}`;
 const qft=`def QFT(periodBits, peakBits) {
   for i = 1 to n-periodBits { H[i]; }
   for i = 1 to n { FourierStep(i); }

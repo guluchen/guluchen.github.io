@@ -1,0 +1,87 @@
+//! Render the resolved gate syntax, not a second JavaScript template.
+//! Slots have fresh names so inlined loops cannot capture each other.
+use super::*;
+use std::fmt::{self, Display, Write};
+
+impl Display for Index {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            C(v) => write!(f, "{v}"),
+            N => f.write_str("n"),
+            V(i) => write!(f, "i{}", i + 1),
+            Index::Aux(s) | Index::Symbol(s) => f.write_str(s),
+            Index::Add(a, b) => write!(f, "({a}+{b})"),
+            Index::Sub(a, b) => write!(f, "({a}-{b})"),
+            Index::Div(a, b) => write!(f, "({a}/{b})"),
+            Index::Mod(a, b) => write!(f, "({a}%{b})"),
+        }
+    }
+}
+impl Display for Gate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let name = match self.op {
+            H => "H",
+            X => "X",
+            Y => "Y",
+            Z => "Z",
+            T => "T",
+            S => "S",
+            Cnot => "CNOT",
+            Cz => "CZ",
+            Swap => "SWAP",
+            Mcz => return f.write_str("MCZ[1..n]"),
+            Rz(_) => "Rz",
+            Cp(..) => "CP",
+            Ry(..) => "Ry",
+            Filter(..) => "CRy",
+        };
+        let at = self
+            .at
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        write!(f, "{name}[{at}]")?;
+        match &self.op {
+            Rz(t) => write!(f, "({t}*pi/2)"),
+            Cp(neg, p) => write!(f, "({}pi/2^{p})", if *neg { "-" } else { "" }),
+            Ry(a, b) => write!(f, "({a},{b})"),
+            Filter(s, k) => write!(f, "({s},1/{k})"),
+            _ => Ok(()),
+        }
+    }
+}
+fn render(out: &mut String, body: &[Stmt], depth: usize, slots: usize) {
+    let indent = "  ".repeat(depth);
+    for s in body {
+        match s {
+            Stmt::Gate(g) => writeln!(out, "{indent}{g};").unwrap(),
+            Stmt::For(range, block) => {
+                let var = if range.indexed {
+                    format!("i{} = ", slots + 1)
+                } else {
+                    String::new()
+                };
+                let to = if range.step < 0 { "downto" } else { "to" };
+                let step = if range.step.unsigned_abs() == 1 {
+                    String::new()
+                } else {
+                    format!(" step {}", range.step.unsigned_abs())
+                };
+                writeln!(
+                    out,
+                    "{indent}for {var}{} {to} {}{step} {{",
+                    range.first, range.last
+                )
+                .unwrap();
+                render(out, block, depth + 1, slots + usize::from(range.indexed));
+                writeln!(out, "{indent}}}").unwrap();
+            }
+        }
+    }
+}
+pub(super) fn statements(body: &[Stmt]) -> String {
+    let mut text = String::new();
+    render(&mut text, body, 0, 0);
+    text.trim_end().to_owned()
+}

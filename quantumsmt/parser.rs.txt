@@ -83,16 +83,16 @@ pub(super) fn parse_request(source: &str) -> Result<(Option<usize>, Query), Stri
         position: 0,
         definitions: BTreeMap::new(),
         parameters: BTreeMap::new(),
-        collective: false,
+        length: None,
     };
     let length = if parser.take("qubits") {
-        parser.collective = true;
         let raw = parser.natural()?;
         let n = raw.parse::<usize>().unwrap_or(usize::MAX);
         if !(1..=1_000_000_000).contains(&n) {
             return Err("Demo limit: choose 1 to 1,000,000,000 qubits.".into());
         }
         parser.expect(";")?;
+        parser.length = Some(n);
         Some(n)
     } else {
         None
@@ -104,7 +104,7 @@ pub(super) fn parse_request(source: &str) -> Result<(Option<usize>, Query), Stri
             if parser.library.contains(name) {
                 return Err(parser.error(&format!("'{name}' is already a procedure name")));
             }
-            if parser.collective
+            if parser.length.is_some()
                 && matches!(
                     name,
                     "EvenZ" | "EvenX" | "I" | "RingZ" | "ModZ" | "Input" | "circuit" | "def"
@@ -141,6 +141,7 @@ pub(super) fn parse_request(source: &str) -> Result<(Option<usize>, Query), Stri
         Query {
             formula,
             order_check,
+            inlined: parser.library.inline(source),
             definitions: parser
                 .definitions
                 .into_iter()
@@ -194,7 +195,7 @@ struct Parser<'a> {
     position: usize,
     definitions: BTreeMap<&'a str, Expr>,
     parameters: BTreeMap<&'a str, Real>,
-    collective: bool,
+    length: Option<usize>,
 }
 
 impl<'a> Parser<'a> {
@@ -332,18 +333,106 @@ impl<'a> Parser<'a> {
         self.primary()
     }
 
+    // Numeric registers use one-based, inclusive ranges. A range is one
+    // syntax node even when its register contains a million qubits.
+    fn support(&mut self, n: usize) -> Result<(usize, usize), String> {
+        self.expect("[")?;
+        let site = |s: &mut Self| -> Result<usize, String> {
+            if s.take("n") {
+                return Ok(n);
+            }
+            s.natural()?
+                .parse()
+                .map_err(|_| s.error("invalid qubit index"))
+        };
+        let first = site(self)?;
+        let last = if self.take(".") {
+            self.expect(".")?;
+            site(self)?
+        } else {
+            first
+        };
+        self.expect("]")?;
+        if first == 0 || last == 0 || last > n || (first > last && (last != n || first != n + 1)) {
+            return Err(self.error(&format!("expected a range inside 1..{n}")));
+        }
+        Ok((first, last))
+    }
+
+    fn operand(&mut self) -> Result<Expr, String> {
+        self.expect("(")?;
+        let operand = self.sum()?;
+        self.expect(")")?;
+        Ok(operand)
+    }
+
     fn primary(&mut self) -> Result<Expr, String> {
         if self.take("(") {
             let expr = self.sum()?;
             self.expect(")")?;
             return Ok(expr);
         }
-        if self.collective {
+        if let Some(n) = self.length {
             use super::collective::{Pattern, Predicate as P};
             use super::program::Experiment as E;
+            use loops::predicate::Indexed;
+            let start = self.position;
+            if self.tokens.get(start + 1).is_some_and(|t| t.text == "[") {
+                if let Some(symbol @ ("0" | "1" | "I" | "M0" | "M1" | "Init0")) = self.peek() {
+                    self.advance();
+                    let (first, last) = self.support(n)?;
+                    let qpf = match symbol {
+                        "Init0" => Indexed::Initialize {
+                            first,
+                            last,
+                            operand: self.operand()?,
+                        },
+                        "M0" | "M1" => Indexed::Select {
+                            first,
+                            last,
+                            one: symbol == "M1",
+                            operand: self.operand()?,
+                        },
+                        _ => Indexed::Factor {
+                            first,
+                            last,
+                            bit: (symbol != "I").then_some(symbol == "1"),
+                        },
+                    };
+                    return Ok(Formula::Experiment(E::Indexed(qpf)).into());
+                }
+                let (ops, used) =
+                    loops::read_prefix(self.source, &self.tokens[start..], &self.library, false)?;
+                self.position += used;
+                return Ok(Formula::Experiment(E::Indexed(Indexed::Pull(
+                    ops.into(),
+                    self.operand()?,
+                )))
+                .into());
+            }
             let name = self.name()?;
+            if (name == "circuit" || self.library.contains(name))
+                && loops::has_operand(&self.tokens[start..])
+            {
+                let (ops, used) =
+                    loops::read_prefix(self.source, &self.tokens[start..], &self.library, true)?;
+                self.position = start + used;
+                if let Some(text) = ops.inline() {
+                    let end = self.tokens[self.position - 1];
+                    self.library.replace_call(
+                        self.tokens[start].offset,
+                        end.offset + end.text.len(),
+                        text,
+                    );
+                }
+                return Ok(Formula::Experiment(E::Indexed(Indexed::Pull(
+                    ops.into(),
+                    self.operand()?,
+                )))
+                .into());
+            }
             if name == "circuit" || self.library.contains(name) {
-                let start = self.position - 1;
+                self.library.legacy_result();
                 let (c, used) = loops::read(self.source, &self.tokens[start..], &self.library)?;
                 self.position = start + used;
                 return Ok(Formula::Experiment(E::Circuit(c.into())).into());
@@ -409,6 +498,24 @@ impl<'a> Parser<'a> {
         }
         let operation = match name {
             "I" => return Ok(Formula::Identity(self.qubits()?).into()),
+            "Init0" => {
+                // The QHL initialization rule is an ordinary sum of
+                // transfer connectives. Both branches share the same DAG.
+                let support = self.qubits()?;
+                if support.len() != 1 {
+                    return Err(self.error("Init0 takes a single named qubit"));
+                }
+                let post = self.operand()?;
+                let branch = |to| {
+                    Formula::Apply(
+                        Operation::Transfer { to, from: 0 },
+                        support.clone(),
+                        post.clone(),
+                    )
+                    .into()
+                };
+                return Ok(Formula::Add(branch(0), branch(1)).into());
+            }
             "H" => Operation::H,
             "X" => Operation::X,
             "Y" => Operation::Y,
@@ -427,10 +534,7 @@ impl<'a> Parser<'a> {
 
     fn application(&mut self, op: Operation) -> Result<Expr, String> {
         let qubits = self.qubits()?;
-        self.expect("(")?;
-        let expr = self.sum()?;
-        self.expect(")")?;
-        Ok(Formula::Apply(op, qubits, expr).into())
+        Ok(Formula::Apply(op, qubits, self.operand()?).into())
     }
 
     fn scalar_sum(&mut self) -> Result<Real, String> {

@@ -15,6 +15,9 @@ pub(in crate::qpf) struct Library<'a> {
     pub(super) defs: BTreeMap<&'a str, Definition<'a>>,
     // Shared across all calls and all top-level lets in this query.
     tokens: Cell<usize>,
+    edits: Vec<(usize, usize, String)>,
+    expanded_calls: bool,
+    legacy: bool,
 }
 pub(super) fn location(src: &str, pos: usize) -> (usize, usize) {
     let prefix = &src[..pos];
@@ -69,6 +72,33 @@ impl<'a> Library<'a> {
         self.tokens.set(size);
         Ok(())
     }
+    // Build a runnable, call-free source view from the original main
+    // program. Only declaration and call spans change. All assumptions,
+    // predicates, comments in main, and the direction of <= are retained.
+    pub(in crate::qpf) fn replace_call(&mut self, start: usize, end: usize, body: String) {
+        self.expanded_calls = true;
+        self.edits.push((start, end, body));
+    }
+    pub(in crate::qpf) fn legacy_result(&mut self) {
+        self.legacy = true;
+    }
+    pub(in crate::qpf) fn inline(mut self, source: &str) -> Option<String> {
+        if self.legacy || !self.expanded_calls {
+            return None;
+        }
+        self.edits.sort_by_key(|s| s.0);
+        let mut output = String::new();
+        let mut i = 0;
+        for (start, end, text) in self.edits {
+            output.push_str(source.get(i..start)?);
+            output.push_str(&text);
+            i = end;
+        }
+        output.push_str(source.get(i..)?);
+        let text = output.trim();
+        crate::qpf::parser::check_browser_input(text).ok()?;
+        Some(text.to_owned())
+    }
     pub(in crate::qpf) fn collect(src: &'a str, ts: &mut Vec<Token<'a>>) -> Result<Self, String> {
         let mut library = Self::default();
         if ts.first().is_none_or(|t| t.text != "qubits") || !ts.iter().any(|t| t.text == "def") {
@@ -100,6 +130,9 @@ impl<'a> Library<'a> {
                         | "EvenX"
                         | "ModZ"
                         | "RingZ"
+                        | "Init0"
+                        | "M0"
+                        | "M1"
                         | "H"
                         | "X"
                         | "Y"
@@ -187,6 +220,8 @@ impl<'a> Library<'a> {
             if at(i) == ";" {
                 i += 1;
             }
+            let end = ts[i - 1].offset + ts[i - 1].text.len();
+            library.edits.push((ts[pos].offset, end, String::new()));
         }
         *ts = main;
         Ok(library)

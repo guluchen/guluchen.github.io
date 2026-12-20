@@ -1,4 +1,4 @@
-import {esc,icon,statusBadge,infoLink,canonical,vector,radical,fraction,assignments,num,matrices,overview,trialsHTML,machineTable} from './render.js?v=proc1';
+import {esc,icon,statusBadge,infoLink,canonical,vector,radical,fraction,assignments,num,matrices,overview,trialsHTML,machineTable} from './render.js?v=qpf1';
 
 const fmt=x=>Number(x).toLocaleString('en-US');
 const power=(b,n)=>b+'<sup>'+fmt(n)+'</sup>';

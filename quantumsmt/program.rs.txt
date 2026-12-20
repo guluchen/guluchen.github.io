@@ -1,6 +1,7 @@
-//! Prepared-input verification. QPF procedure names do not dispatch to
-//! host functions. Every result is an explicit circuit and a readout.
+//! Prepared-input verification. Gate macros expand into QPF syntax.
+//! Full unitary pullbacks and initialized programs have distinct semantics.
 pub(super) mod loops;
+mod order;
 mod rotation;
 use super::{Formula, Query, browser};
 use crate::{Complex, Nomial, integer};
@@ -8,8 +9,9 @@ use num::{BigInt, BigRational as Rat, One, ToPrimitive, Zero};
 use serde_json::{Value, json};
 use z3::ast::{Ast, Real};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone)]
 pub(super) enum Experiment {
+    Indexed(loops::predicate::Indexed),
     Circuit(std::rc::Rc<loops::Circuit>),
     Input,
 }
@@ -27,11 +29,31 @@ pub(super) fn is_program(mut f: &Formula) -> bool {
     }
 }
 
-// A single query may combine Input and one prepared circuit effect with
-// polynomial coefficients. All the terms are multiples of the input projector.
+// Only a complete initialization permits replacing the pulled-back
+// operator by a scalar times I. Unitary stores log2(rank(post)).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mode {
+    Branch,
+    Reset,
+    Unitary(usize),
+}
+enum Summand {
+    ZeroWord,
+    Identity,
+    Effect {
+        circuit: std::rc::Rc<loops::Circuit>,
+        mode: Mode,
+        offset: Real,
+        factor: Real,
+    },
+}
+
 #[derive(Clone, Default)]
 struct Expression {
-    circuit: Option<Experiment>,
+    mode: Option<Mode>,
+    identity: Option<bool>,
+    width: usize,
+    circuit: Option<std::rc::Rc<loops::Circuit>>,
     init: Option<Real>,
     coefficient: Option<Real>,
 }
@@ -48,20 +70,49 @@ impl Expression {
         }
         *remaining -= 1;
         match f {
-            Formula::Experiment(e) => {
-                let slot = if e == &Experiment::Input {
-                    &mut self.init
-                } else {
-                    if self.circuit.as_ref().is_some_and(|p| p != e) {
-                        return Err(
-                            "Use one circuit per check. Its effect can occur more than once."
-                                .into(),
-                        );
-                    }
-                    self.circuit = Some(e.clone());
-                    &mut self.coefficient
+            Formula::Experiment(_) | Formula::Tensor(_, _) => {
+                let term = match f {
+                    Formula::Experiment(Experiment::Input) => Summand::ZeroWord,
+                    Formula::Experiment(Experiment::Circuit(c)) => Summand::Effect {
+                        circuit: c.clone(),
+                        mode: Mode::Branch,
+                        offset: integer(0),
+                        factor: integer(1),
+                    },
+                    _ => loops::predicate::lower(self.width, f, remaining)?,
                 };
-                *slot = Some((slot.take().unwrap_or_else(|| integer(0)) + weight).simplify());
+                let add = |slot: &mut Option<Real>, w: Real| {
+                    *slot = Some((slot.take().unwrap_or_else(|| integer(0)) + w).simplify());
+                };
+                match term {
+                    Summand::Effect {
+                        circuit,
+                        mode,
+                        offset,
+                        factor,
+                    } => {
+                        if self.circuit.as_ref().is_some_and(|p| p != &circuit)
+                            || self.mode.is_some_and(|m| m != mode)
+                        {
+                            return Err("The scalable solver supports one circuit per check. Its effect may occur more than once.".into());
+                        }
+                        self.mode = Some(mode);
+                        self.circuit = Some(circuit);
+                        add(&mut self.init, &weight * offset);
+                        add(&mut self.coefficient, weight * factor);
+                    }
+                    Summand::ZeroWord | Summand::Identity => {
+                        let identity = matches!(term, Summand::Identity);
+                        if self
+                            .identity
+                            .replace(identity)
+                            .is_some_and(|p| p != identity)
+                        {
+                            return Err("The scalable check supports one input predicate, either 0[1..n] or I[1..n].".into());
+                        }
+                        add(&mut self.init, weight);
+                    }
+                }
             }
             Formula::Scale(s, a) => {
                 self.collect(a, (s * weight).simplify(), depth + 1, remaining)?
@@ -81,11 +132,20 @@ fn decimal(q: &Rat) -> f64 {
 }
 
 pub(super) fn solve(n: usize, query: &Query, dense: bool) -> Result<Value, String> {
-    let mut expr = Expression::default();
+    let mut expr = Expression {
+        width: n,
+        ..Default::default()
+    };
     expr.collect(&query.formula, integer(1), 0, &mut 4096)?;
-    let Some(Experiment::Circuit(c)) = expr.circuit.take() else {
+    let Some(c) = expr.circuit.take() else {
         return Err("Use a circuit with a readout in this check.".into());
     };
+    if let Some(identity) = expr.identity
+        && !matches!(expr.mode, Some(Mode::Unitary(_)))
+        && identity != (expr.mode == Some(Mode::Reset))
+    {
+        return Err("Match the precondition to the program. Use a multiple of I[1..n] after Init0[1..n] or 0[1..n] for the M0 branch.".into());
+    }
     loops::solve(n, query, dense, expr, &c)
 }
 
@@ -103,6 +163,10 @@ fn finish(
     score: Real,
     data: Value,
 ) -> Result<Value, String> {
+    if let Some(Mode::Unitary(free)) = expr.mode {
+        return order::solve(n, free, query, expr, parameters, assumptions, score, data);
+    }
+    let initialized = expr.mode == Some(Mode::Reset);
     let w =
         (expr.init.unwrap_or_else(|| integer(0)) + expr.coefficient.unwrap() * score).simplify();
     let one = Complex::real(integer(1));
@@ -111,7 +175,8 @@ fn finish(
         weight: w.clone(),
         amplitudes: vec![one],
     }];
-    let t = vec![vec![Complex::real(w)]];
+    let weights = super::tree::RootWeights(vec![w]);
+    let (t, _) = weights.gdg(&gram);
     let mut out = browser::solve_block(parameters, assumptions, &terms, &gram, &t, &[0], true)?;
     out["kind"] = json!(if query.order_check {
         "order"
@@ -119,7 +184,11 @@ fn finish(
         "positive"
     });
     out["n"] = json!(n);
-    out["qubits"] = json!(["prepared input"]);
+    out["qubits"] = if initialized {
+        json!(["identity block"])
+    } else {
+        json!(["prepared input"])
+    };
     out["terms"] = json!(1);
     out["expanded"] = json!(1);
     out["program"] = data;

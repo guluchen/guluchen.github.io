@@ -1,4 +1,4 @@
-import {loopGuide} from './loop-docs.js?v=proc1';
+import {loopGuide} from './loop-docs.js?v=qpf1';
 // No expression is evaluated in JavaScript. These routines typeset the
 // exact data returned by the Rust solver and round chart labels only.
 export const esc=x=>String(x).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -206,7 +206,8 @@ function arrayHTML(rows,name) {
 
 export function matrices(r,key='T',big=false) {
   if (!r.matrices) return '<p class="note">No admissible valuation. There is no evaluated matrix.</p>';
-  const m=r.matrices, k=r.columns, d=r.program?1:2**r.qubits.length, n=r.qubits.length;
+  const basis=r.program?.order?.basis, reset=r.program?.loop?.qpf?.mode==='reset';
+  const m=r.matrices, k=r.columns, d=basis?.length??(r.program?1:2**r.qubits.length), n=r.qubits.length;
   const names={
     C:['C = JDJ†',d,d,'The Hermitian operator in the displayed basis.'],
     J:['J = [v₁ ⋯ vₖ]',d,k,'Each column is a possibly unnormalized vector. A weight multiplies its outer product.'],
@@ -229,14 +230,14 @@ export function matrices(r,key='T',big=false) {
   } else {
     let grid;
     if(key==='J'){
-      grid=Array.from({length:d},(_,i)=>[r.program?'|0<sup>n</sup>⟩':r.words?['u','v'][i]:ket(i,n),...m.J.map(col=>complex(col.find(([j])=>i===j)?.[1]||['0','0']))]);
+      grid=Array.from({length:d},(_,i)=>[basis?esc(basis[i]):reset?'e':r.program?'|0<sup>n</sup>⟩':r.words?['u','v'][i]:ket(i,n),...m.J.map(col=>complex(col.find(([j])=>i===j)?.[1]||['0','0']))]);
     }else if(key==='D'){
       grid=m.G.map((row,i)=>row.map((_,j)=>i===j?compact(m.D[i]):'0'));
     }else grid=m[key].map(row=>row.map(complex));
     content=arrayHTML(grid,key);
   }
   return picks+top+'<p class="note">'+note+'</p>'+constructionLink(r)+values+content+caption+
-    (r.program?'<p class="caption">All entries refer to the prepared input. The circuit state can have exponentially many nonzero amplitudes.</p>':r.words?'<p class="caption">Physical basis (u, v). Column order (u, v, u + v). These are the entries of one block.</p>':
+    (basis?'<p class="caption">Orthonormal basis ('+basis.map(esc).join(', ')+'). Repeated directions with the same eigenvalue are represented once.</p>':reset?'<p class="caption">The unit vector e represents an arbitrary input direction.</p>':r.program?'<p class="caption">All entries refer to the prepared input. The circuit state can have exponentially many nonzero amplitudes.</p>':r.words?'<p class="caption">Physical basis (u, v). Column order (u, v, u + v). These are the entries of one block.</p>':
     '<p class="caption">Computational basis, qubits ordered '+esc(r.qubits.join(', '))+'.</p>');
 }
 export {vector,compact,complex,canonical,statusBadge,infoLink,assignments,num,radical,fraction};
@@ -260,7 +261,7 @@ export function syntax(){
   '<p><strong>Follow paths</strong> lets you choose a color and basis bits. Each color selects one column of J and one diagonal weight in D. <strong>G &amp; T</strong> shows the inner product of two columns and the sum over middle colors. The walkthrough is computed separately from the timed solve. Its display budget allows up to 12 qubits, 64 expanded terms and 256 subexpressions, subject to the total number of entries and rules.</p>'+
   '<p>Compare sizes reruns the formula with only the register length changed. Select a timing to open that run. Each time is a single WebAssembly computation on this device, including the solver and result conversion. Loading the module is excluded. Cold runs can take longer. Algorithm examples measure supported sizes automatically. In Subroutine basics, choose Run all in Compare sizes. Queued means waiting for the worker. Timing means the solve is in progress. A dash means no measurement was made. Memory indicates a skipped allocation. Timeout means the time limit was reached. A row can show a verdict from one backend while the other is pending or unavailable. Use Run all to repeat the measurements or compare a custom formula.</p>'+
   loopGuide+
-  '<h3>Prepared-input checks</h3><p>Declare the register length first. Input is the all-zero projector P₀. A readout P for the circuit U represents P₀U†PU P₀, which equals its event probability times Input. Energy and Fidelity multiply Input by their corresponding score. One check can combine Input with one circuit effect.</p>'+
+  '<h3>Prepared-input shorthand</h3><p>In examples that use a return statement, Input is the all-zero projector P₀. A readout P for the circuit U represents P₀U†PU P₀, which equals its event probability times Input. Energy and Fidelity multiply Input by their corresponding score. One check can combine Input with one circuit effect.</p>'+
   '<p>Use the editor to define every subroutine. The solver reports an unknown procedure if a definition is missing. Select <strong>How it runs</strong> to see the implementation of the selected reduction and links to the parser. The optional small QPF exercise has its own preparation and bound.</p>'+
   '<h3>Collective predicates</h3><section>'+mono('qubits 1000001;\nassume p >= 1/3 && p <= 2/3;\ncheck p * EvenZ + {1-p} * EvenX <= 7/8 * I;')+'<p>EvenZ and EvenX project onto the +1 eigenspaces of the products of all Z and all X operators. RingZ forbids adjacent ones, including the last and first bits. ModZ(m,r) tests the number of ones modulo m, with 2 ≤ m ≤ 8 and 0 ≤ r &lt; m. Use at most one kind of Z test per formula. I denotes the full identity.</p></section>'+
   '<h3>Resources and timings</h3><p>Matrix has 10 seconds of computation per query and SWTA has 20 seconds. Memory is checked separately. Circuit state vectors have a 128 MiB array budget. Grover with a unique marked string needs growing integer numerators, so its limit depends on the number of iterations.</p>'+

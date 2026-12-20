@@ -1,0 +1,106 @@
+//! Full Löwner order for a rank-one or identity precondition and a projector pullback.
+//! z=|0^n>, R=U†QU and s=<z|R|z>. In the orthonormal directions along
+//! Rz and (I-R)z, z has coordinates (sqrt(s),sqrt(1-s)). Every direction
+//! in ran R perpendicular to z has the same weight b in a zz† + b R.
+//! Keep one representative of that eigenspace. The rest of ker R is zero.
+//! This is exact for either sign of a and b, including symbolic weights.
+use super::*;
+use z3::ast::Bool;
+
+fn sqrt(x: Real, constraints: &mut Vec<Bool>) -> Real {
+    let v = Real::fresh_const("projection_component");
+    constraints.push(v.ge(integer(0)));
+    constraints.push((&v * &v).eq(x));
+    v
+}
+fn column(weight: Real, coordinates: Vec<Real>) -> Nomial {
+    Nomial {
+        weight,
+        amplitudes: coordinates.into_iter().map(Complex::real).collect(),
+    }
+}
+fn axis(weight: Real, dim: usize, i: usize) -> Nomial {
+    column(
+        weight,
+        (0..dim).map(|j| integer(i64::from(i == j))).collect(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn solve(
+    n: usize,
+    free: usize,
+    query: &Query,
+    expr: Expression,
+    parameters: &[(String, Real)],
+    assumptions: &[Bool],
+    score: Real,
+    mut data: Value,
+) -> Result<Value, String> {
+    let a = expr.init.unwrap_or_else(|| integer(0));
+    let b = expr.coefficient.unwrap();
+    let mut constraints = assumptions.to_vec();
+    let mut terms = vec![];
+    let mut basis = vec![];
+    let case;
+    if expr.identity == Some(true) {
+        // aI + bR acts by a+b on ran R and by a on ker R.
+        case = "identity";
+        basis.push("u");
+        if free < n {
+            basis.push("v");
+        }
+        terms.push(axis((&a + &b).simplify(), basis.len(), 0));
+        if free < n {
+            terms.push(axis(a, basis.len(), 1));
+        }
+    } else if score.eq(integer(1)).simplify().as_bool() == Some(true) || free == n {
+        case = "contained";
+        basis.push("z");
+        if free > 0 {
+            basis.push("r");
+        }
+        terms.push(axis((&a + &b).simplify(), basis.len(), 0));
+        if free > 0 {
+            terms.push(axis(b, basis.len(), 1));
+        }
+    } else if score.eq(integer(0)).simplify().as_bool() == Some(true) {
+        case = "orthogonal";
+        basis.extend(["z", "r"]);
+        terms.push(axis(a, 2, 0));
+        terms.push(axis(b, 2, 1));
+    } else {
+        case = "overlap";
+        basis.extend(["u", "v"]);
+        let mut z = vec![
+            sqrt(score.clone(), &mut constraints),
+            sqrt(integer(1) - score, &mut constraints),
+        ];
+        if free > 0 {
+            basis.push("r");
+            z.push(integer(0));
+        }
+        terms.push(column(a, z));
+        terms.push(axis(b.clone(), basis.len(), 0));
+        if free > 0 {
+            terms.push(axis(b, basis.len(), 2));
+        }
+    }
+    let gram = crate::gram_matrix(&terms);
+    let weights = crate::qpf::tree::RootWeights(terms.iter().map(|t| t.weight.clone()).collect());
+    let (t, _) = weights.gdg(&gram);
+    let rows: Vec<_> = (0..basis.len()).collect();
+    let mut out = browser::solve_block(parameters, &constraints, &terms, &gram, &t, &rows, true)?;
+    data["order"] = json!({"case":case,"basis":basis,"rankPower":free});
+    out["kind"] = json!(if query.order_check {
+        "order"
+    } else {
+        "positive"
+    });
+    out["qubits"] = json!(["projector subspaces"]);
+    out["n"] = json!(n);
+    out["terms"] = json!(terms.len());
+    out["expanded"] = json!(terms.len());
+    out["program"] = data;
+    Ok(out)
+}

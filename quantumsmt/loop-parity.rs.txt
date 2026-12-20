@@ -6,7 +6,11 @@ use super::*;
 use num::{One, Zero};
 
 pub(super) fn masses(n: usize, event: &Event, details: &mut Value) -> Result<Rat, String> {
-    let phases = if *event == Event::SplitParity { 2 } else { 1 };
+    let phases = if matches!(event, Event::SplitParity | Event::ParityMask(..)) {
+        2
+    } else {
+        1
+    };
     let mut states = vec![0u8];
     let mut rows = vec![];
     // Discover the product of the readout with a one-state uniform tree.

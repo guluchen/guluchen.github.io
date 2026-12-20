@@ -1,4 +1,4 @@
-import {program,procedures,basics} from "./loop-cases.js?v=proc1";
+import {program,procedures,basics} from "./loop-cases.js?v=qpf1";
 // The numbered problems are adaptations of Mingsheng Ying, arXiv:2612.00595v1.
 const bell = 'let Eplus = CNOT[q,r](H[q](0[q]) @ 0[r]);';
 const minus = 'let Eminus = CNOT[q,r](H[q](1[q]) @ 0[r]);';
@@ -179,23 +179,22 @@ check T[q](T[q](P)) <= S[q](P);`
     question:"Do the oracle and one diffusion step send |00⟩ to |11⟩ with certainty?",
     try:"Bypass the oracle by replacing its call with",
     edit:"diffusion",
-    effect:"and check the new probability.",
+    effect:"and find a counterexample to the order.",
     target:"CZ[a,b](diffusion)",
-    code:`# Work backward from the marked outcome.
-let init = 0[a] @ 0[b];
-let marked = 1[a] @ 1[b];
+    code:`# The same Hoare check at n = 2.
+let pre = 0[a] @ 0[b];
+let post = 1[a] @ 1[b];
 
-# Diffusion, up to a global sign.
-let end = X[a](X[b](H[a](H[b](marked))));
+# Pull post back through diffusion.
+let end = X[a](X[b](H[a](H[b](post))));
 let phase = CZ[a,b](end);
 let diffusion = H[a](H[b](X[a](X[b](phase))));
 
-# Phase oracle, then preparation in reverse order.
+# Pull back through the oracle and preparation.
 let oracle = CZ[a,b](diffusion);
 let before = H[a](H[b](oracle));
-let hit = M0[a](M0[b](before));
 
-check init <= hit;`
+check pre <= before;`
   },
   {
     id:"gate-dj",
@@ -372,12 +371,17 @@ check init <= hit;`
   },
   {
     id:'grover', scale:true, circuit:true, name:'Grover · split parity, 1M qubits',
-    question:'Can a single Grover iteration find a marked string with probability at least 3/4?',
+    question:'Starting from all zeros, does one Grover iteration guarantee odd parity on both the odd and the even sites?',
     try:'Run one more round with',edit:'Grover(2)',effect:'to see the success probability drop.',
     proc:true,
     code:program(`qubits 1000000;
-let hit = Grover(1);
-check 3/4 * Input <= hit;`,procedures.grover)
+let pre = 0[1..n];
+
+# Both parities must be odd.
+let flags = 1[1] @ 1[2] @ I[3..n];
+let post = Parities()(flags);
+
+check pre <= Grover(1)(post);`,procedures.grover)
   },
   {
     id:"unique",
@@ -390,8 +394,11 @@ check 3/4 * Input <= hit;`,procedures.grover)
     proc:true,
     code:program(`qubits 1000000;
 assume k >= 3/4 * sqrtN && k <= 4/5 * sqrtN;
-let hit = Grover(k);
-check 99/100 * Input <= hit;`,procedures.unique),
+let pre = 99/100 * I[1..n];
+let post = 1[1..n];
+
+# Init0 resets each qubit before the gates.
+check pre <= Init0[1..n](Grover(k)(post));`,procedures.unique),
     scale:true,
     circuit:true
   },
@@ -406,8 +413,12 @@ check 99/100 * Input <= hit;`,procedures.unique),
     proc:true,
     code:program(`qubits 1000000;
 assume 0 <= k && k <= sqrtN;
-let hit = Grover(k);
-check hit <= 0.9999 * Input;`,procedures.unique),
+# A violation means failure is below 0.01%.
+let pre = 1/10000 * I[1..n];
+let post = !1[1..n];
+
+# Init0 resets each qubit before the gates.
+check pre <= Init0[1..n](Grover(k)(post));`,procedures.unique),
     scale:true,
     circuit:true
   },
@@ -493,8 +504,11 @@ check Input <= even;`,procedures.ising)
     try:'Double the iterations with',edit:'Grover(50)',effect:'to go past the peak.',
     proc:true,
     code:program(`qubits 10;
-let hit = Grover(25);
-check 0.99 * Input <= hit;`,procedures.unique)
+let pre = 0.99 * I[1..n];
+let post = 1[1..n];
+
+# Init0 resets each qubit before the gates.
+check pre <= Init0[1..n](Grover(25)(post));`,procedures.unique)
   },
   {
     id:'dj', scale:true, circuit:true, name:'Deutsch–Jozsa · parity',
@@ -521,8 +535,12 @@ check Input <= hit;`,procedures.bv)
     proc:true,
     code:program(`qubits 1000000;
 assume p >= 0 && p <= 0.30;
-let hit = Grover(1);
-check 3/4 * Input <= {1-p} * hit;`,procedures.grover)
+let pre = 3/4 * I[1..n];
+let flags = 1[1] @ 1[2] @ I[3..n];
+let post = {1-p} * Parities()(flags);
+
+# Init0 resets each qubit before the gates.
+check pre <= Init0[1..n](Grover(1)(post));`,procedures.grover)
   },
   ...basics,
   {

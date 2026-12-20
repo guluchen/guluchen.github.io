@@ -1,5 +1,5 @@
-import {uniqueOverview,uniqueTrace,uniqueMatrices} from './unique.js?v=proc1';
-import {esc,num,assignments,infoLink,statusBadge,trialsHTML,matrices,overview,icon} from './render.js?v=proc1';
+import {uniqueOverview,uniqueTrace,uniqueMatrices} from './unique.js?v=qpf1';
+import {esc,num,assignments,infoLink,statusBadge,trialsHTML,matrices,overview,icon} from './render.js?v=qpf1';
 
 const fmt=n=>Number(n).toLocaleString('en-US');
 const basis=n=>n<=27?fmt(2**n):'2<sup>'+fmt(n)+'</sup>';

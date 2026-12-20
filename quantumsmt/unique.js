@@ -1,6 +1,6 @@
 // Proof data come from Rust. Only the illustrative curve uses doubles.
-import {esc,icon,num,statusBadge,assignments,infoLink,fraction} from './render.js?v=proc1';
-import {poly} from './construction.js?v=proc1';
+import {esc,icon,num,statusBadge,assignments,infoLink,fraction} from './render.js?v=qpf1';
+import {poly} from './construction.js?v=qpf1';
 const fmt=n=>Number(n).toLocaleString('en-US');
 const power=n=>'2<sup>'+fmt(n)+'</sup>';
 const math=x=>'<span class="math">'+x+'</span>';
@@ -41,8 +41,7 @@ function pct(p){
 function band(p,v){
   return p.lo===p.hi?'P('+v+') = '+p.lo:p.lo+' ≤ P('+v+') ≤ '+p.hi;
 }
-function weight(u,v){
-  const p='P('+symbol(u)+')';
+export function weight(u,v,p='P('+symbol(u)+')'){
   const a=v?.a??u.a,b=v?.b??u.b;
   const coeff=t=>Array.isArray(t)?'('+poly(t)+')':poly(t);
   if(b==='0')return poly(a);
@@ -137,7 +136,7 @@ export function uniqueTrace(r){
   const {unique:u,details:d}=r.program, v=symbol(u);
   const w=u.witness, dense=r.backend==='matrix';
   const header=`<div class="trace-head"><h3>Unique · ${fmt(r.n)} qubits</h3>${infoLink('matrices','Matrices')}</div>`;
-  const setup=heading('1 · Read the iteration bounds',`${v} is a nonnegative integer. <code>sqrtN</code> denotes ${math('√N = '+scale(r.n))}. Round each endpoint inward, preserving strict comparisons.`)+eq(domain(u));
+  const setup=(r.program.loop?.qpf?.complement?'<p>The postcondition describes failure. Here P('+v+') denotes success. The test asks whether 1 − P('+v+') always meets the lower bound.</p>':'')+heading('1 · Read the iteration bounds',`${v} is a nonnegative integer. <code>sqrtN</code> denotes ${math('√N = '+scale(r.n))}. Round each endpoint inward, preserving strict comparisons.`)+eq(domain(u));
   if(u.method==='empty')return header+'<div class="scale-trace ur-trace">'+setup+'<p>'+(u.domain.empty?'No integer survives.':'Z3 found no admissible real assignment.')+'</p></div>';
   const tree=heading('2 · Count the marked words',
     'The tree starts in state 0. A '+(r.program.ones?'zero':'one')+' bit enters the rejecting state 1 forever. The all-'+(r.program.ones?'ones':'zeros')+' word is the only accepting path.')+
@@ -151,7 +150,7 @@ export function uniqueTrace(r){
     `<p>Rust bounds the angle with integer arithmetic and ${u.precision} fractional bits. It halves the angle into [0, 1], encloses the sine using its alternating series and restores the probability with ${math('p ↦ 4p(1 − p)')}. Each step includes the peak at ½ when the interval crosses it.</p>
     <p>Only the plot uses floating point. For large registers it draws the limiting curve ${math('sin²(2'+v+' / √N)')}. All verdicts use certified bounds or exact rationals.</p>`);
   const checked=heading('4 · Test the reduced gap with Z3',
-    'Both predicates are restricted to the prepared all-zero input. The reduced form is affine in the probability.')+
+    r.program.loop?.qpf?.mode==='reset'?'Initialization makes the weakest precondition a multiple of I. Each input direction has the same scalar gap.':'Both predicates are restricted to the prepared all-zero input. The reduced form is affine in the probability.')+
     eq('T = [ '+weight(u)+' ]')+
     `<p>${dense?'The exact minimum and maximum are attained at integer rounds.':'An interval is excluded if neither probability endpoint can give a positive gap. Remaining intervals can be split into smaller integer ranges.'} A witness must have a strictly positive gap throughout its probability enclosure for a single assignment of the parameters.</p>`+
     (r.n>2?`<details class="orbit"><summary>Why 0 and 1 are strict bounds</summary><p>At n &gt; 2, ${math('x = 2 cos(2θ) = 2 − 4/N')} is rational and nonintegral. If success were 0 or 1, ${math('2 cos((2'+v+' + 1)2θ)')} would be ±2. The cosine recurrence expresses this as a monic integer polynomial in x. Its rational roots must be integers.</p></details>`:'')+
@@ -168,6 +167,7 @@ export function uniqueTrace(r){
 const matrix=items=>'<span class="ur-matrix" style="--cols:'+items[0].length+'">'+items.flat().map(item=>'<span>'+item+'</span>').join('')+'</span>';
 export function uniqueMatrices(r){
   const {unique:u,details:d}=r.program, v=symbol(u);
+  const reset=r.program.loop?.qpf?.mode==='reset';
   const tr=r.backend==='swta'?heading('Oracle transfer','Rows are source states. Columns are destination states. Each entry counts outgoing bit choices.')+
     eq('M = '+matrix(d.transfer)+' &nbsp; M<sup>n</sup> = '+matrix(d.power.map(row=>row.map(i=>i===2?'≥2':i))))+
     '<p>The powered entries display counts capped at 2. From state 0, the accepting state 0 has exactly one path of length n.</p>':'';
@@ -175,10 +175,12 @@ export function uniqueMatrices(r){
     heading('Grover iteration','Use the ordered basis consisting of the marked word and the uniform unmarked state. The initial coordinates are (sin θ, cos θ).')+
     eq('U = '+matrix([['cos 2θ','sin 2θ'],['−sin 2θ','cos 2θ']]))+
     eq('U<sup>'+v+'</sup> = '+matrix([['cos 2'+v+'θ','sin 2'+v+'θ'],['−sin 2'+v+'θ','cos 2'+v+'θ']]))+
-    heading('Prepared-input check','The scalar event probability multiplies the all-zero projector. With one normalized input column the Gram matrix is the identity.')+
-    eq('J = [ |0<sup>'+fmt(r.n)+'</sup>⟩ ] &nbsp; G = [ 1 ]')+
+    (reset?heading('Weakest precondition after initialization','The reset maps the pulled-back postcondition to a scalar times I. The solver checks one representative block. All input directions have the same gap.')+
+      eq('G = [ 1 ] &nbsp; · &nbsp; '+power(r.n)+' identical blocks'):
+      heading('Prepared-input check','The scalar event probability multiplies the all-zero projector. With one normalized input column the Gram matrix is the identity.')+
+      eq('J = [ |0<sup>'+fmt(r.n)+'</sup>⟩ ] &nbsp; G = [ 1 ]'))+
     eq('D = T = [ '+weight(u)+' ]')+
     (u.interval?eq(band(u.witness?.probability||u.interval,v)):'')+
     (u.witness?'<p>At '+math(v+' = '+index(u.witness.round))+', the gap '+math(weight(u,u.witness))+' is strictly positive.</p>':'')+
-    '<div class="ur-stat">One column after restriction'+infoLink('trace','View proof')+'</div></div>';
+    '<div class="ur-stat">'+(reset?'One representative block':'One column after restriction')+infoLink('trace','View proof')+'</div></div>';
 }

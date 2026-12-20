@@ -1,18 +1,17 @@
 //! All execution engines consume resolved statements. The plan sees no
 //! sample ID, source text, procedure name, call history or cached score.
-#[cfg(test)]
-use super::Experiment as E;
 use serde_json::{Value, json};
 mod expand;
 mod packed;
 mod parity;
 mod power;
+pub(in crate::qpf) mod predicate;
 mod procedures;
 mod product;
 mod readout;
 mod reflection;
 pub(in crate::qpf) use procedures::Library;
-pub(in crate::qpf) use syntax::read;
+pub(in crate::qpf) use syntax::{has_operand, read, read_prefix};
 mod syntax;
 #[cfg(test)]
 mod tests;
@@ -24,6 +23,7 @@ pub(in crate::qpf) struct Circuit {
     event: Event,
     calls: Vec<procedures::Call>,
     unused: Vec<String>,
+    qpf: Option<Value>,
 }
 // Source locations and call-site labels are presentation data. Two
 // occurrences of the same circuit in a weighted sum still share its score.
@@ -165,6 +165,8 @@ enum Event {
     Even(bool),
     LowZero(usize),
     SplitParity,
+    ParityMask(u8, u8),
+    Bits(Vec<(usize, usize, bool)>),
     Energy,
     Fidelity,
     Success,
@@ -220,6 +222,8 @@ pub(super) fn solve(
     product::check_sites(n, &c.body)?;
     let (loops, gates) = stats(&c.body);
     let label = match &c.event {
+        ParityMask(mask, bits) => predicate::parity_label(*mask, *bits),
+        Bits(spans) => predicate::bits_label(n, spans),
         Word(w) => format!("Word({w})"),
         Bit(i, v) => format!("Bit({i}, {})", usize::from(*v)),
         Even(true) => "Even(OddSites)".to_string(),
@@ -227,6 +231,18 @@ pub(super) fn solve(
         other => format!("{other:?}"),
     };
     let mut meta = json!({"loops":loops,"gates":gates,"event":label,"maxN":expand::MAX_MATRIX});
+    if let Some(qpf) = &c.qpf {
+        meta["qpf"] = qpf.clone();
+        use crate::qpf::tree::construction::polynomial;
+        meta["qpf"]["a"] = json!(polynomial(
+            &expr.init.clone().unwrap_or_else(|| crate::integer(0))
+        ));
+        meta["qpf"]["b"] = json!(polynomial(expr.coefficient.as_ref().unwrap()));
+        if let Some(text) = &query.inlined {
+            meta["qpf"]["inline"] = json!(text);
+        }
+        meta["event"] = qpf["test"].clone();
+    }
     if !c.calls.is_empty() || !c.unused.is_empty() {
         meta["calls"] = json!(
             c.calls
@@ -285,6 +301,9 @@ fn execute(
             product::Score::Power(k, negative) => {
                 data["power"] = json!(k);
                 data["complement"] = json!(negative);
+                if k > 512 && matches!(expr.mode, Some(super::Mode::Unitary(_))) {
+                    return Err("Demo limit: this unitary check needs a very large exact coefficient. A probability check with explicit Init0 supports symbolic powers.".into());
+                }
                 if k > 512 {
                     return super::rotation::tiny_product(query, expr, n, negative, data);
                 }
@@ -304,7 +323,10 @@ fn execute(
             data,
         );
     }
-    if !dense && let Some((p, details)) = walk::run(n, code, meta) {
+    if !dense
+        && !matches!(code.event, Event::Bits(_) | Event::ParityMask(..))
+        && let Some((p, details)) = walk::run(n, code, meta)
+    {
         return expand::finish(n, query, expr, p, details);
     }
     if dense && let Some(x) = packed::apply(n, query, &expr, code, meta) {

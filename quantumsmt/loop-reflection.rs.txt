@@ -104,6 +104,24 @@ fn split_rows(n: usize, mask: &Mask) -> bool {
     }
     true
 }
+// Pull two measured output bits through a trailing XOR network.
+// Every contributing CNOT must have a certified control and target.
+pub(super) fn parity_suffix(n: usize, body: &[Stmt]) -> Option<(usize, u64)> {
+    let trailing = body
+        .iter()
+        .rev()
+        .take_while(|s| {
+            matches!(s, Stmt::For(r,block) if r.indexed &&
+        block.iter().all(|g|matches!(g,Stmt::Gate(Gate{op:Cnot,..}))))
+        })
+        .count();
+    if trailing == 0 {
+        return None;
+    }
+    let cut = body.len() - trailing;
+    let (rows, cost) = xor_rows(n, &body[cut..], [1, 2])?;
+    split_rows(n, &rows).then_some((cut, cost))
+}
 fn phase(n: usize, items: &[Stmt]) -> Option<Phase> {
     let at = items
         .iter()
@@ -156,6 +174,7 @@ fn phase(n: usize, items: &[Stmt]) -> Option<Phase> {
 
 pub(super) struct Pair {
     mark: Sign,
+    readout: Event,
     fixed: usize,
     var: Option<String>,
     count: String,
@@ -191,7 +210,7 @@ pub(super) fn reduce(n: usize, c: Code) -> Option<Pair> {
         }
         match (a.sign, c.event) {
             (Sign::Basis(true), Event::AllOnes) | (Sign::Basis(false), Event::Zero) => {}
-            (Sign::BothOdd, Event::SplitParity) if var.is_none() => {}
+            (Sign::BothOdd, Event::SplitParity | Event::ParityMask(..)) if var.is_none() => {}
             (Sign::Basis(ones), Event::Word(w)) if w.bytes().all(|b| (b == b'1') == ones) => {}
             _ => continue,
         }
@@ -203,6 +222,7 @@ pub(super) fn reduce(n: usize, c: Code) -> Option<Pair> {
         };
         return Some(Pair {
             mark: a.sign,
+            readout: c.event.clone(),
             fixed,
             var,
             count,
@@ -214,7 +234,7 @@ pub(super) fn reduce(n: usize, c: Code) -> Option<Pair> {
 // The two disjoint nonempty parities each have mass 1/2 under uniform
 // input. Their intersection has mass 1/4. The two-class update maps
 // (a,b) to ((a+3b)/2, (b-a)/2). Three applications give -(a,b).
-fn dense_parity(n: usize, rounds: usize) -> Rat {
+fn dense_parity(n: usize, rounds: usize, readout: &Event) -> Rat {
     let d = 1usize << n;
     let mut v = vec![1i32; d];
     let mask = usize::MAX / 3;
@@ -233,7 +253,17 @@ fn dense_parity(n: usize, rounds: usize) -> Rat {
     let hits: i32 = v
         .iter()
         .enumerate()
-        .filter(|(i, _)| accept(*i))
+        .filter(|(i, _)| {
+            let lo = (i & mask).count_ones() as u8 & 1;
+            let hi = (i & !mask).count_ones() as u8 & 1;
+            // Position 1 is the MSB. Which mask holds odd sites depends on n.
+            let state = if n.is_multiple_of(2) {
+                hi | (lo << 1)
+            } else {
+                lo | (hi << 1)
+            };
+            readout.accept(state)
+        })
         .map(|(_, x)| x * x)
         .sum();
     Rat::new(hits.into(), d.into())
@@ -266,6 +296,7 @@ impl Pair {
         }
         let k = self.fixed;
         meta["count"] = json!(self.count);
+        meta["iterations"] = json!(self.var.clone().unwrap_or_else(|| self.fixed.to_string()));
         meta["maxN"] = json!(max);
         meta["rule"] = json!("Two certified reflections");
         meta["costs"] = json!(self.costs);
@@ -277,6 +308,9 @@ impl Pair {
         let (p, mut d) = match self.mark {
             Sign::Basis(ones) => {
                 if self.var.is_some() || n > 20 || k > 128 {
+                    if matches!(expr.mode, Some(super::super::Mode::Unitary(_))) {
+                        return Err("The interval method bounds a success probability. Use an explicit Init0 with a multiple of I for that question. An unrestricted unitary check needs an exact overlap.".into());
+                    }
                     return rotation::enclose(n, ones, query, expr, self.var.as_deref(), k, dense);
                 }
                 if dense {
@@ -293,7 +327,7 @@ impl Pair {
             }
             Sign::BothOdd => {
                 if dense {
-                    (dense_parity(n, k), json!({"size":1usize<<n}))
+                    (dense_parity(n, k, &self.readout), json!({"size":1usize<<n}))
                 } else {
                     let mut d = json!({});
                     let mass = parity::masses(n, &Event::SplitParity, &mut d)?;
@@ -303,7 +337,24 @@ impl Pair {
                         return Err("The indicated sign mask failed its mass check.".into());
                     }
                     d["period"] = json!(3);
-                    (rotation::class_probability(2, k % 3), d)
+                    let marked = rotation::class_probability(2, k % 3);
+                    // Uniform preparation and the two reflections preserve
+                    // equal amplitudes on the three unmarked parity classes.
+                    // Edits of the target change the sum, never the oracle.
+                    let other = (Rat::from_integer(1.into()) - &marked) / BigInt::from(3);
+                    let mut score = Rat::from_integer(0.into());
+                    let mut selected = vec![];
+                    for state in 0..4 {
+                        let yes = self.readout.accept(state);
+                        selected.push(yes);
+                        if yes {
+                            score += if state == 3 { &marked } else { &other };
+                        }
+                    }
+                    d["selected"] = json!(selected);
+                    d["markedProbability"] = json!(marked.to_string());
+                    d["otherProbability"] = json!(other.to_string());
+                    (score, d)
                 }
             }
             _ => unreachable!(),

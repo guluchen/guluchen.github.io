@@ -1,12 +1,13 @@
-import {loopGuide,loopSourceLinks} from './loop-docs.js?v=proc1';
-import {gateOverview,gateTrace,gateMatrices,loopNote,loopTrace} from './loop-view.js?v=proc1';
-import {mountWalkthrough} from './construction.js?v=proc1';
-import {definition,bodyHTML,showSource,procedureHelp} from './definitions.js?v=proc1';
-import {samples,variation} from './cases.js?v=proc1';
-import {esc,icon,overview,trace,matrices,syntax,credits} from './render.js?v=proc1';
+import {expansionHTML} from './predicate-view.js?v=qpf1';
+import {loopGuide,loopSourceLinks} from './loop-docs.js?v=qpf1';
+import {gateOverview,gateTrace,gateMatrices,loopNote,loopTrace} from './loop-view.js?v=qpf1';
+import {mountWalkthrough} from './construction.js?v=qpf1';
+import {definition,bodyHTML,showSource,procedureHelp} from './definitions.js?v=qpf1';
+import {samples,variation} from './cases.js?v=qpf1';
+import {esc,icon,overview,trace,matrices,syntax,credits} from './render.js?v=qpf1';
 
-import {programOverview,programTrace,programMatrices} from "./program.js?v=proc1";
-import {lengthOf,resize,sizes,matrixLimit as storageLimit,timeoutView,sweepHTML,capacity,scaleOverview,scaleTrace,scaleMatrices} from './scale.js?v=proc1';
+import {programOverview,programTrace,programMatrices} from "./program.js?v=qpf1";
+import {lengthOf,resize,sizes,matrixLimit as storageLimit,timeoutView,sweepHTML,capacity,scaleOverview,scaleTrace,scaleMatrices} from './scale.js?v=qpf1';
 
 const $=id=>document.getElementById(id);
 const source=$('source'), select=$('examples'), panel=$('panel'), dialog=$('dialog');
@@ -292,7 +293,7 @@ function highlight(errorLine) {
       if(tok.startsWith('#'))cls='comment';
       else if(/^(def|assume|let|check|qubits|for|to|downto|step|circuit|return)$/.test(tok))cls='kw';
       else if(procedures.has(tok))cls='procedure';
-      else if(/^(H|CNOT|CZ|SWAP|X|Y|Z|S|T|M0|M1|I|EvenZ|EvenX|ModZ|RingZ|Fidelity|Success|All|OddSites|Input|SplitParity|Unique|Parity|Constant|MCZ|CP|Ry|Rz|CRy|AllOnes|Zero|Word|Nonzero|Energy|LowZero|Bit|Even|sqrtN)$/.test(tok))cls='op';
+      else if(/^(H|CNOT|CZ|SWAP|X|Y|Z|S|T|M0|M1|Init0|I|EvenZ|EvenX|ModZ|RingZ|Fidelity|Success|All|OddSites|Input|SplitParity|Unique|Parity|Constant|MCZ|CP|Ry|Rz|CRy|AllOnes|Zero|Word|Nonzero|Energy|LowZero|Bit|Even|sqrtN)$/.test(tok))cls='op';
       else if(/^[0-9]/.test(tok))cls='num';
       else if(/^[=<>*&|@+!^(){};,\u2212⊗⪯≤≥-]/.test(tok))cls='sym';
       return cls?'<span class="'+cls+'">'+esc(tok)+'</span>':esc(tok);
@@ -462,7 +463,7 @@ dialog.addEventListener('close',()=>{
 });
 
 function initWorker(){
-  const instance=new Worker('./worker.js?v=proc1');
+  const instance=new Worker('./worker.js?v=qpf1');
   worker=instance;
   const connectionError=()=>recover(engineReady?'The browser stopped the worker.':'WebAssembly could not load. Check your connection or browser support.');
   instance.onerror=()=>{ if(instance===worker) building?buildError():connectionError(); };
@@ -629,6 +630,20 @@ document.addEventListener('keydown',e=>{
 });
 document.addEventListener('click',e=>{
   const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.action==='show-expansion'||b.dataset.action==='copy-expansion'){
+    const code=tested===source.value&&last?.program?.loop?.qpf?.inline;
+    if(!code)return;
+    if(b.dataset.action==='copy-expansion'){
+      copy(code).then(ok=>{if(ok){b.textContent='Copied';setTimeout(()=>{b.innerHTML=icon('copy')+'Copy expanded QPF';},1800)}});
+      return;
+    }
+    $('dialog-title').textContent='Expanded QPF';
+    dialog.classList.add('wide');
+    $('dialog-body').innerHTML=expansionHTML(code,file().id);
+    if(!dialog.open)dialog.showModal();
+    $('dialog-body').scrollTop=0;
+    return;
+  }
   if(b.dataset.switch){goToExample(b.dataset.switch);return;}
   if(b.dataset.engine){choose(b.dataset.engine);return;}
   if(b.dataset.size){choose(b.dataset.method||backend,Number(b.dataset.size));return;}

@@ -16,12 +16,8 @@ struct Trace {
     active: Vec<String>,
 }
 
-pub(in crate::qpf) fn read<'a>(
-    source: &'a str,
-    tokens: &'a [Token<'a>],
-    lib: &'a Library<'a>,
-) -> Result<(Circuit, usize), String> {
-    let mut s = Reader {
+fn reader<'a>(source: &'a str, tokens: &'a [Token<'a>], lib: &'a Library<'a>) -> Reader<'a> {
+    Reader {
         source,
         tokens,
         i: 0,
@@ -29,7 +25,73 @@ pub(in crate::qpf) fn read<'a>(
         scope: vec![],
         base: 0,
         params: vec![],
+    }
+}
+
+// The operand of F(args)(P) belongs to QPF, outside the gate macro.
+// Look past balanced arguments, including expressions such as F(1+(2)).
+pub(in crate::qpf) fn has_operand(tokens: &[Token<'_>]) -> bool {
+    let (open, close) = match tokens.get(1).map(|t| t.text) {
+        Some("(") => ("(", ")"),
+        Some("{") => ("{", "}"),
+        _ => return false,
     };
+    let mut depth = 0;
+    for (i, t) in tokens.iter().enumerate().skip(1) {
+        match t.text {
+            v if v == open => depth += 1,
+            v if v == close => {
+                depth -= 1;
+                if depth == 0 {
+                    return tokens.get(i + 1).is_some_and(|v| v.text == "(");
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+pub(in crate::qpf) fn read_prefix<'a>(
+    source: &'a str,
+    tokens: &'a [Token<'a>],
+    lib: &'a Library<'a>,
+    call: bool,
+) -> Result<(predicate::Expansion, usize), String> {
+    let mut s = reader(source, tokens, lib);
+    let mut trace = Trace::default();
+    let body = if s.take("circuit") {
+        s.expect("{")?;
+        let body = s.block(0, &mut trace).map_err(|e| s.diagnostic(&e))?;
+        if s.peek() == "return" {
+            return Err(s.diagnostic("An inline gate sequence takes its predicate after the closing brace. Remove the return statement."));
+        }
+        s.expect("}").map_err(|e| s.diagnostic(&e))?;
+        body
+    } else if call {
+        s.invoke(0, false, &mut trace)
+            .map_err(|e| s.diagnostic(&e))?
+            .0
+    } else {
+        vec![Stmt::Gate(s.gate().map_err(|e| s.diagnostic(&e))?)]
+    };
+    let definitions = lib.defs.keys().map(|v| v.to_string()).collect();
+    Ok((
+        predicate::Expansion {
+            body,
+            calls: trace.calls,
+            definitions,
+        },
+        s.i,
+    ))
+}
+
+pub(in crate::qpf) fn read<'a>(
+    source: &'a str,
+    tokens: &'a [Token<'a>],
+    lib: &'a Library<'a>,
+) -> Result<(Circuit, usize), String> {
+    let mut s = reader(source, tokens, lib);
     let mut trace = Trace::default();
     let result = (|| {
         if s.take("circuit") {
@@ -59,6 +121,7 @@ pub(in crate::qpf) fn read<'a>(
             event,
             calls: trace.calls,
             unused,
+            qpf: None,
         },
         s.i,
     ))
@@ -226,14 +289,14 @@ impl<'a> Reader<'a> {
             let event = if needs_result {
                 if callee.peek() != "return" {
                     return Err(format!(
-                        "'{name}' is used in a formula. End it with a readout such as return Zero;"
+                        "'{name}' contains gates only. Apply it to a predicate with {name}(...)(target)."
                     ));
                 }
                 Some(callee.readout()?)
             } else {
                 if callee.peek() == "return" {
                     return Err(format!(
-                        "'{name}' returns a readout. Only gate procedures may be used as circuit statements."
+                        "'{name}' returns a readout. Gate macros must contain only gates, loops and calls. Move the predicate outside the definition."
                     ));
                 }
                 None
@@ -478,6 +541,13 @@ impl<'a> Reader<'a> {
                     self.scope.push(id)
                 }
                 let inner = self.block(depth + 1, trace)?;
+                if self.peek() == "return" {
+                    return Err(error(
+                        self.source,
+                        self.tokens.get(self.i),
+                        "A gate loop cannot return a readout. Put the postcondition in the calling formula.",
+                    ));
+                }
                 if index.is_some() {
                     self.scope.pop();
                 }

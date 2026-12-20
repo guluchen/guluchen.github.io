@@ -27,7 +27,10 @@ impl Event {
             LowZero(t) => i > *t && bit == 1,
             Bit(j, v) => i == *j && *v != (bit == 1),
             Even(odd) => return state ^ u8::from(bit == 1 && (!odd || i % 2 == 1)),
-            SplitParity => return state ^ ((bit as u8) << ((i - 1) % 2)),
+            Bits(spans) => spans
+                .iter()
+                .any(|&(lo, hi, b)| (lo..=hi).contains(&i) && b != (bit == 1)),
+            SplitParity | ParityMask(..) => return state ^ ((bit as u8) << ((i - 1) % 2)),
             _ => unreachable!(),
         };
         state | u8::from(mismatch)
@@ -35,6 +38,7 @@ impl Event {
     pub(super) fn accept(&self, s: u8) -> bool {
         match self {
             Event::SplitParity => s == 3,
+            Event::ParityMask(mask, bits) => s & mask == *bits,
             Event::Nonzero => s != 0,
             _ => s == 0,
         }

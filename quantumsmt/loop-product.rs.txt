@@ -350,6 +350,14 @@ pub(super) fn run(n: usize, c: Code, dense: bool, meta: &mut Value) -> Option<Pr
             }
         }
         LowZero(t) if t < n => s.cut(t + 1),
+        Bits(ref spans) => {
+            for &(lo, hi, _) in spans {
+                s.cut(lo);
+                if hi < n {
+                    s.cut(hi + 1)
+                }
+            }
+        }
         _ => {}
     }
     let stride = match c.event {
@@ -406,6 +414,14 @@ pub(super) fn run(n: usize, c: Code, dense: bool, meta: &mut Value) -> Option<Pr
                         continue;
                     }
                     false
+                }
+                Bits(spans) => {
+                    let Some(&(_, _, b)) =
+                        spans.iter().find(|&&(lo, hi, _)| (lo..=hi).contains(&i))
+                    else {
+                        continue;
+                    };
+                    b
                 }
                 SplitParity => true,
                 _ => return None,
