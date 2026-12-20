@@ -4,6 +4,7 @@
 #toggle-sweep svg{width:15px;height:15px}
 #toggle-sweep svg:last-child{margin-left:auto}
 #toggle-sweep[aria-expanded=true] svg:last-child{transform:rotate(180deg)}
+#compare-jump[aria-expanded=true] svg{transform:rotate(180deg)}
 #toggle-sweep:focus-visible{outline:2px solid #96f3cd}
 .loop-mode .edit-area{line-height:1.54}
 .loop-mode #sweep{border-top:none;padding-top:0}

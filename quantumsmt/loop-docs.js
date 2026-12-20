@@ -2,6 +2,7 @@
 export const loopGuide = `
 <h3>Indexed QPF and subroutines</h3>
 <p>The indexed notation expands a finite circuit before applying Ying’s QSMT procedure. Define the precondition and postcondition in the same editor as the gates.</p>
+<p>Choose an algorithm, edit <strong>Qubits <i>n</i></strong> and press Enter or select <strong>Run solver</strong>. This updates only the integer after <code>qubits</code>. You can also change that number in the editor. A run checks one concrete register size. The exact QFT example supports up to three qubits because the next rotation needs π/8.</p>
 <pre>qubits 2;
 let pre = 0[1..n];
 let post = 0[1..n] + 1[1..n];
@@ -26,7 +27,7 @@ def Bell() {
 <p>After each gate or transfer the SWTA canonicalizes affected rules and combines identical paths inside a vector. Local invertible gates can update a rule in place. The reduction preserves amplitudes, including phases. A column of J stays a single column when its path count changes.</p>
 <p>Both backends form G = J†J and T = GDG, then use TracePos with Z3. The final matrices are explicit in the number of terms. Many independent terms or many product paths can make a circuit expensive even when it has few qubits.</p>
 <h4>Checking times</h4>
-<p>Compare sizes changes only the <code>qubits</code> declaration. Select Run all to start the comparison. Each measured time covers one solve and result conversion in a browser worker. Module loading is excluded. Each backend reports its own verdict. Memory marks a skipped dense allocation. A limit or timeout does not establish a verdict.</p>`;
+<p>Open <strong>Compare sizes</strong> to benchmark the same program. Each row changes only the <code>qubits</code> declaration. Select Run all to start the comparison. Each measured time covers one solve and result conversion in a browser worker. Module loading is excluded. Each backend reports its own verdict. Memory marks a skipped dense allocation. A limit or timeout does not establish a verdict.</p>`;
 
 const files=[
  ['parser','QPF parser'],['loop-procedures','Macro expansion'],['loop-syntax','Gates and loops'],
@@ -35,4 +36,4 @@ const files=[
  ['qsmt','PosDir, TracePos and Lift'],['simplify','Z3 simplification'],['browser','WebAssembly entry points']
 ];
 export const loopSourceLinks=`<h4>Rust sources in this build</h4><p class="loop-sources">${files.map(([file,label])=>
-  '<a href="./'+file+'.rs.txt?v=wp1" target="_blank" rel="noopener">'+label+'</a>').join('')}</p>`;
+  '<a href="./'+file+'.rs.txt?v=n1" target="_blank" rel="noopener">'+label+'</a>').join('')}</p>`;

@@ -1,5 +1,5 @@
-import {esc,overview,matrices,infoLink,trialsHTML,num} from './render.js?v=wp1';
-import {expandButton} from './predicate-view.js?v=wp1';
+import {esc,overview,matrices,infoLink,trialsHTML,num} from './render.js?v=n1';
+import {expandButton} from './predicate-view.js?v=n1';
 const fmt=n=>n.toLocaleString('en-US');
 const row=(k,v)=>`<div class="loop-kv"><span>${k}</span><strong>${v}</strong></div>`;
 const table=(head,rows)=>`<div class="ur-scroll" tabindex="0"><table class="machines"><thead><tr>${head.map(h=>'<th scope="col">'+h+'</th>').join('')}</tr></thead><tbody>${rows.map(c=>'<tr>'+c.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')}</tbody></table></div>`;

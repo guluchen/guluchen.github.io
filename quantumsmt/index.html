@@ -8,10 +8,10 @@
   <meta name="referrer" content="no-referrer">
   <title>QuantumSMT solver · Mingsheng Ying’s algorithm in WebAssembly</title>
   <link rel="icon" href="./mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=wp1">
-  <link rel="stylesheet" href="./construction.css?v=wp1">
-  <link rel="stylesheet" href="./loop.css?v=wp1">
-  <script type="module" src="./app.js?v=wp1"></script>
+  <link rel="stylesheet" href="./style.css?v=n1">
+  <link rel="stylesheet" href="./construction.css?v=n1">
+  <link rel="stylesheet" href="./loop.css?v=n1">
+  <script type="module" src="./app.js?v=n1"></script>
 </head>
 <body>
   <svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -38,7 +38,7 @@
     <div class="wrap nav">
       <h1><img src="mark.svg" width="38" height="38" alt=""><span>QuantumSMT <em>solver</em></span></h1>
       <nav aria-label="Tools">
-        <button class="navlink" id="scale-link"><svg aria-hidden="true"><use href="#i-scale"/></svg><span>1M qubits</span></button>
+        <button class="navlink" id="scale-link"><svg aria-hidden="true"><use href="#i-scale"/></svg><span>Algorithms</span></button>
         <button class="navlink" id="syntax"><svg><use href="#i-book"/></svg><span>Syntax</span></button>
         <button class="navlink" id="about"><svg><use href="#i-file"/></svg><span>Method &amp; credits</span></button>
       </nav>
@@ -62,6 +62,14 @@
           <button id="prev" aria-label="Previous example"><svg><use href="#i-left"/></svg></button>
           <button id="next" aria-label="Next example"><svg><use href="#i-right"/></svg></button>
         </div>
+      </div>
+      <div id="register" hidden>
+        <div class="size-field">
+          <label for="n">Qubits <i>n</i></label>
+          <input id="n" type="number" min="1" max="2000000" step="1" required inputmode="numeric" enterkeyhint="go" autocomplete="off" aria-describedby="size-hint">
+          <button type="button" id="run-size" aria-label="Run solver at this size"><svg aria-hidden="true"><use href="#i-play"/></svg>Run</button>
+        </div>
+        <span id="size-hint"></span>
       </div>
       <p id="question"></p>
     </section>
@@ -90,8 +98,7 @@
         </div>
         <div id="definitions" hidden>
           <button id="show-body" type="button"><svg aria-hidden="true"><use href="#i-code"/></svg><span>How it runs</span></button>
-          <button id="compare-jump" type="button" aria-controls="sweep" hidden><span>Compare sizes</span><svg aria-hidden="true"><use href="#i-down"/></svg></button>
-          <button id="open-gates" type="button"><span>Small exercise</span><svg aria-hidden="true"><use href="#i-right"/></svg></button>
+          <button id="compare-jump" type="button" aria-controls="sweep" aria-expanded="false" hidden><span>Compare sizes</span><svg aria-hidden="true"><use href="#i-down"/></svg></button>
         </div>
         <button id="toggle-sweep" type="button" hidden aria-expanded="false" aria-controls="sweep"><svg aria-hidden="true"><use href="#i-scale"/></svg><span>Compare sizes</span><svg aria-hidden="true"><use href="#i-down"/></svg></button>
         <section id="sweep" aria-label="Compare register sizes" hidden></section>

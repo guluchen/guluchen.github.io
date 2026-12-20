@@ -1,12 +1,12 @@
-import {expansionHTML} from './predicate-view.js?v=wp1';
-import {loopGuide,loopSourceLinks} from './loop-docs.js?v=wp1';
-import {gateOverview,gateTrace,gateMatrices} from './loop-view.js?v=wp1';
-import {mountWalkthrough} from './construction.js?v=wp1';
-import {definition,bodyHTML,showSource,procedureHelp} from './definitions.js?v=wp1';
-import {samples,variation} from './cases.js?v=wp1';
-import {esc,icon,overview,trace,matrices,syntax,credits} from './render.js?v=wp1';
+import {expansionHTML} from './predicate-view.js?v=n1';
+import {loopGuide,loopSourceLinks} from './loop-docs.js?v=n1';
+import {gateOverview,gateTrace,gateMatrices} from './loop-view.js?v=n1';
+import {mountWalkthrough} from './construction.js?v=n1';
+import {showSource,procedureHelp} from './definitions.js?v=n1';
+import {samples,variation} from './cases.js?v=n1';
+import {esc,icon,overview,trace,matrices,syntax,credits} from './render.js?v=n1';
 
-import {lengthOf,resize,sizes,timeoutView,sweepHTML,capacity} from './scale.js?v=wp1';
+import {register,lengthOf,resize,sizes,timeoutView,sweepHTML,capacity} from './scale.js?v=n1';
 
 const $=id=>document.getElementById(id);
 const source=$('source'), select=$('examples'), panel=$('panel'), dialog=$('dialog');
@@ -22,7 +22,8 @@ const mac=/Mac|iPhone|iPad/.test(navigator.platform);
 $('shortcut').textContent=mac?'⌘ ↵':'Ctrl ↵';
 let backend=new URLSearchParams(location.search).get('mode')==='matrix'?'matrix':'swta';
 let lastMethod='',memoryKey='',scores=new Map(),benchmark=null;
-let paperIndex=0;
+let paperIndex=0, algorithmIndex=samples.findIndex(s=>s.proc);
+const nField=$('n');
 const methodButtons=document.querySelectorAll('[data-engine]');
 const currentLength=()=>lengthOf(source.value);
 const hasProcedures=()=>/\bdef\s+[A-Za-z_]\w*\s*\(/.test(source.value.replace(/#.*/g,''));
@@ -31,6 +32,38 @@ const matrixLimit=24; // Ceiling for a single dense column. Rust checks the actu
 let sweepOpen=false;
 const sweepSizes=()=>sizes(currentLength(),file().compare);
 const core=src=>resize(src,'N');
+const sameExample=()=>source.value===file().code||!!file().proc&&core(source.value)===core(file().code);
+function syncRegister(){
+  const width=register(source.value);
+  $('register').hidden=!width;
+  if(!width)return;
+  if(nField.value!==width.text)nField.value=width.text;
+  const example=sameExample()&&file().proc?file():null;
+  const min=example?.minimum||1;
+  nField.min=String(min);
+  const valid=currentLength()>=min&&currentLength()<=Number(nField.max);
+  nField.setAttribute('aria-invalid',String(!valid));
+  $('size-hint').textContent=!valid?'Enter a whole number from '+min+' to 2,000,000.':
+    example?(example.hint||'Try '+min+' to 1,000,000'):'Updates the qubits declaration';
+}
+const invalidSize=()=>!$('register').hidden&&nField.getAttribute('aria-invalid')==='true';
+function setWidth(text){
+  const width=register(source.value);
+  if(!width||width.text===text)return;
+  // Preserve comments, the user's cursor and every gate definition.
+  const top=source.scrollTop;
+  source.setRangeText(text,width.start,width.end,'preserve');
+  source.dispatchEvent(new Event('input'));
+  source.scrollTop=top;
+  scrollEditor();
+}
+nField.addEventListener('input',()=>setWidth(nField.value));
+nField.addEventListener('keydown',e=>{
+  if(e.key==='Enter'&&!e.isComposing){
+    e.preventDefault();e.stopPropagation();
+    if(!busy()&&!invalidSize()){nField.blur();explicitRun();}
+  }
+});
 function resetTimes(){
   // Only vary n inside a sweep. Never carry timings to a different formula.
   const id=core(source.value);
@@ -43,27 +76,32 @@ function backendUI(){
     const m=btn.dataset.engine;
     const chosen=backend===m;
     const result=scores.get(m+n);
+    btn.disabled=invalidSize();
     btn.setAttribute('aria-pressed',String(chosen));
     btn.title=m==='swta'?'Synchronized weighted tree automata and a weight automaton':'Explicit columns of J and their Gram matrix. Each solve has a 10 second limit.';
     btn.querySelector('span').textContent=result?result.status+(result.ms!=null?' · '+Math.max(1,Math.round(result.ms))+' ms':''):
       (chosen&&busy()?'Running…':'Click to run');
   }
-  const show=n>0 && n<=2000000 && sweepSizes().length>1;
   const procs=hasProcedures(), loops=hasLoops()&&!procs;
+  const show=!invalidSize()&&n>0&&sweepSizes().length>1&&(procs||loops);
   const below=$('proc-comparison'), table=$('sweep');
   if(procs&&table.parentElement!==below)below.append(table);
   if(!procs&&table.parentElement===below)$('toggle-sweep').after(table);
-  below.hidden=!procs||!show;
-  $('compare-jump').hidden=!procs||!show;
-  document.querySelector('.workbench').classList.toggle('procedure-mode',procs);
-  $('toggle-sweep').hidden=!show||!loops;
-  $('toggle-sweep').setAttribute('aria-expanded',String(sweepOpen));
-  $('toggle-sweep').querySelector('span').textContent=sweepOpen?'Hide comparison':'Compare sizes';
-  $('sweep').hidden=!show||(loops&&!sweepOpen);
-  document.querySelector('.workbench').classList.toggle('loop-mode',loops);
-  document.querySelector('.workbench').classList.toggle('has-sizes',show);
-  if(show)$('sweep').innerHTML=sweepHTML(n,scores,benchmark,!busy()&&stage==='done'&&last?.status!=='ERROR',sweepSizes(),matrixLimit,busy()?backend+n:null);
-  $('scale-link').querySelector('span').textContent=file().scale?'QPF examples':'1M qubits';
+  below.hidden=!procs||!show||!sweepOpen;
+  table.hidden=!show||!sweepOpen;
+  for(const id of ['compare-jump','toggle-sweep']){
+    const button=$(id);
+    button.hidden=!show||(id==='compare-jump'?!procs:!loops);
+    button.setAttribute('aria-expanded',String(!table.hidden));
+    button.querySelector('span').textContent=table.hidden?'Compare sizes':'Hide comparison';
+  }
+  const bench=document.querySelector('.workbench');
+  bench.classList.toggle('procedure-mode',procs);
+  bench.classList.toggle('loop-mode',loops);
+  bench.classList.toggle('has-sizes',!table.hidden);
+  if(!table.hidden)table.innerHTML=sweepHTML(n,scores,benchmark,!busy()&&stage==='done'&&last?.status!=='ERROR',sweepSizes(),matrixLimit,busy()?backend+n:null);
+  else table.replaceChildren();
+  $('scale-link').querySelector('span').textContent=file().proc?'Paper examples':'Algorithms';
 }
 const deadline=m=>m==='matrix'?10000:20000;
 let usedMs=0, startedAt=null;
@@ -150,10 +188,7 @@ function setMethod(method){
 function choose(method,n){
   if(busy())stop();
   if(benchmark)dispose();
-  if(n){
-    source.value=resize(source.value,n);
-    source.dispatchEvent(new Event('input'));
-  }
+  if(n)setWidth(String(n));
   setMethod(method);
   explicitRun();
 }
@@ -180,10 +215,11 @@ function labels() {
   for(const [id,text] of Object.entries(labels)) title($(id),text);
   select.replaceChildren();
   let group;
-  samples.forEach((s,i)=>{
-    if(!i||!!samples[i-1].loop!==!!s.loop||!!samples[i-1].parent!==!!s.parent||!!samples[i-1].ref!==!!s.ref||!!samples[i-1].scale!==!!s.scale||!!samples[i-1].circuit!==!!s.circuit){
+  samples.forEach(s=>{
+    const label=s.ref?'From Mingsheng Ying’s paper':s.proc?'Quantum algorithms':'QPF exercises';
+    if(group?.label!==label){
       group=document.createElement('optgroup');
-      group.label=s.loop?'Subroutine basics':s.parent?'Editable gate circuits':s.circuit?'Quantum algorithms':s.ref?'From Mingsheng Ying’s paper':'Additional exercises';
+      group.label=label;
       select.append(group);
     }
     group.append(new Option((s.ref?s.ref+' · ':'')+s.name,s.id));
@@ -191,7 +227,6 @@ function labels() {
   describe();
   render();
 }
-const gateOrigin=new Map();
 // These links move the caret in a single textarea. They never regenerate
 // the program or replace an edited definition.
 function proceduresInSource(){
@@ -241,42 +276,21 @@ function jumpToLine(line){
 }
 for(const event of ['click','keyup','select','focus'])source.addEventListener(event,markSection);
 
-function currentDef(){
-  const def=definition(file(),samples);
-  if(def?.small && gateOrigin.has(def.gate.id))def.parent=gateOrigin.get(def.gate.id);
-  return def;
-}
 function describe() {
-  const def=currentDef();
-  const loop=hasLoops(),procs=hasProcedures();
+  const s=file(), original=sameExample();
   syncOutline();
-  $('definitions').hidden=!def?.small&&!loop;
-  $('open-gates').hidden=!def||def.small===procs||loop&&!procs;
-  if(procs){
-    $('show-body').querySelector('span').textContent='How it runs';
-    if(def){
-      $('open-gates').querySelector('span').textContent=def.gate.n+'q exercise';
-      title($('open-gates'),'Open the separate '+def.gate.n+'-qubit QPF exercise');
-    }
-  }else if(loop){
-    $('show-body').querySelector('span').textContent='Loop guide & Rust';
-  }else if(def){
-    title($('open-gates'),'Return to the indexed example');
-    $('show-body').querySelector('span').textContent='Gate definitions & Rust';
-    $('open-gates').querySelector('span').textContent='Indexed version';
-  }
-  const s=file(), edited=source.value!==s.code;
+  syncRegister();
+  $('definitions').hidden=!hasLoops();
+  $('show-body').querySelector('span').textContent=hasProcedures()?'How it runs':'Loop guide & Rust';
   select.value=s.id;
-  $('dirty').hidden=!edited;
+  $('dirty').hidden=source.value===s.code;
   $('dirty').textContent='Modified';
-  $('question').textContent=!edited?s.question:core(source.value)===core(s.code)&&currentLength()?
-    'Checking the same circuit definition on '+currentLength().toLocaleString('en-US')+' qubits. Only the register size has changed.':
-    'Run either backend on the edited formula.';
-  $('tip').innerHTML=edited?
-    esc('Edits stay in this tab when you switch examples.')+
-      ' <button class="textbtn" data-action="reset">'+'Restore original'+icon('reset')+'</button>':
+  $('question').textContent=original?s.question:'Run either backend on the edited formula.';
+  $('tip').innerHTML=original&&!invalidSize()?
     '<strong>Try it</strong> '+esc(s.try)+' <code>'+esc(s.edit)+'</code> '+esc(s.effect)+
-      ' <button class="textbtn" data-action="apply">'+'Apply &amp; run'+icon('right')+'</button>';
+      ' <button class="textbtn" data-action="apply">Apply &amp; run'+icon('right')+'</button>':
+    'Edits stay in this tab when you switch examples.'+
+      ' <button class="textbtn" data-action="reset">Restore original'+icon('reset')+'</button>';
 }
 function highlight(errorLine) {
   const lines=source.value.split('\n');
@@ -342,18 +356,37 @@ function change(i,writeURL=true,noRun=false){
   if(dialog.classList.contains('construction')){stopBuild();dialog.close();}
   if(busy()) stop();
   if(benchmark)dispose();
-  if(!file().scale&&!file().parent)paperIndex=selected;
+  if(file().proc)algorithmIndex=selected;
+  if(file().ref)paperIndex=selected;
   selected=(i+samples.length)%samples.length;
   sweepOpen=false;
-  if(writeURL) history.replaceState(null,'','#'+file().id);
   populate(noRun);
+  if(writeURL)syncURL();
+}
+function selectionURL(){
+  const url=new URL(location.href);
+  url.hash=file().id;
+  url.searchParams.delete('n');
+  // Keep an invalid width visible on reload without running a different query.
+  if(file().proc&&sameExample()&&source.value!==file().code){
+    url.searchParams.set('n',register(source.value).text);
+  }
+  return url;
+}
+function syncURL(){
+  const url=selectionURL();
+  if(url.href!==location.href)history.replaceState(null,'',url);
 }
 function sampleIndex(id){
-  // Keep links to the former separate loop examples, including shared edits.
+  // Old bookmarks open the single program for that family. A shared
+  // formula always keeps its own text, including all local edits.
   const direct=samples.findIndex(s=>s.id===id);
   if(direct>=0)return direct;
-  if(id?.startsWith('loop-'))return Math.max(0,samples.findIndex(s=>s.proc&&s.id===id.slice(5)));
-  return 0;
+  const base=id?.replace(/^(?:gate|loop)-/,'');
+  const alias=['search','loss','unique','unique-find'].includes(base)?'grover':
+    base==='postselect'?'hhl':base==='ghz'?'loop-ghz':base;
+  const i=samples.findIndex(s=>s.proc&&s.id===alias);
+  return i<0?algorithmIndex:i;
 }
 function readURL(){
   const hash=location.hash.slice(1);
@@ -367,13 +400,23 @@ function readURL(){
       return;
     }
   }
-  change(sampleIndex(hash||'grover'),false);
+  const i=sampleIndex(hash||'grover');
+  const s=samples[i], n=new URL(location.href).searchParams.get('n');
+  if(s.proc&&n!==null){
+    // An invalid size link must never silently solve the default size.
+    const text=/^\d{1,10}$/.test(n)?n:'';
+    drafts.set(s.id,resize(s.code,text));
+  }
+  change(i,!!hash||n!==null);
+  if(hash&&hash!==s.id)toast('This bookmark now opens '+s.name+'.');
 }
 function engineState(){
   const mode=busy()?stage==='loading'?'Loading WebAssembly…':'Solving locally…':engineReady?'WebAssembly ready':'Local WebAssembly';
   $('engine').className=engineReady?'ready':'';
   $('engine').querySelector('span').textContent=mode;
   $('run').innerHTML=busy()?icon('stop')+'Stop':icon('play')+'Run solver';
+  $('run').disabled=invalidSize()&&!busy();
+  $('run-size').disabled=invalidSize()||busy();
   $('run').classList.toggle('stop',busy());
   $('shortcut').hidden=busy();
   title($('run'),busy()?'Stop computation':'Run solver');
@@ -458,7 +501,7 @@ dialog.addEventListener('close',()=>{
 });
 
 function initWorker(){
-  const instance=new Worker('./worker.js?v=wp1');
+  const instance=new Worker('./worker.js?v=n1');
   worker=instance;
   const connectionError=()=>recover(engineReady?'The browser stopped the worker.':'WebAssembly could not load. Check your connection or browser support.');
   instance.onerror=()=>{ if(instance===worker) building?buildError():connectionError(); };
@@ -508,6 +551,7 @@ function stop(){
 }
 function run(retry=false){
   if (busy())return;
+  if(invalidSize()){render();return;}
   if(benchmark)dispose();
   retrying=retry;startedAt=null;if(!retry)usedMs=0;
   tested=source.value;tab='result';key='T';last=null;elapsed=null;
@@ -520,6 +564,7 @@ function run(retry=false){
   }catch{fail('This browser could not start the WebAssembly worker.');}
 }
 function explicitRun(){
+  if(invalidSize()){nField.focus();return;}
   run();
   if(matchMedia('(max-width:910px)').matches){
     document.querySelector('.output').scrollIntoView({block:'start'});
@@ -543,9 +588,9 @@ function render(){
     $('summary').textContent=msg;
     panel.innerHTML='<div class="waiting"><i class="spinner"></i><h3>'+msg+'</h3><p>'+(stage==='solving'&&backend==='matrix'?'Matrix runs locally for up to 10 seconds.':'Rust and Z3 run locally in WebAssembly.')+'</p></div>';
   }else if(stage!=='done'||tested!==source.value){
-    const title=stage==='stopped'?'Computation stopped':'Ready to solve';
+    const title=invalidSize()?'Check the register size':stage==='stopped'?'Computation stopped':'Ready to solve';
     $('summary').textContent=title;
-    panel.innerHTML='<div class="waiting">'+icon('code')+'<h3>'+title+'</h3><p>'+'Run the solver to check your current formula.'+'</p></div>';
+    panel.innerHTML='<div class="waiting">'+icon('code')+'<h3>'+title+'</h3><p>'+(invalidSize()?esc($('size-hint').textContent):'Run the solver to check your current formula.')+'</p></div>';
   }else{
     panel.innerHTML=outputView();
     $('summary').textContent=last.status+' '+(panel.querySelector('h3')?.textContent||'');
@@ -555,43 +600,26 @@ function view(name){
   tab=name;render();panel.scrollTop=0;
   $('tab-'+name).focus({preventScroll:true});
 }
-function goToExample(id){
-  const i=samples.findIndex(s=>s.id===id);
-  if(i>=0){
-    if(file().circuit&&samples[i].parent)gateOrigin.set(id,file().id);
-    if(dialog.open)dialog.close();
-    change(i);
-  }
-}
-$('open-gates').onclick=()=>{const d=currentDef();if(d)goToExample(d.small?d.parent:d.gate.id);};
-$('toggle-sweep').onclick=()=>{
+function toggleComparison(){
   sweepOpen=!sweepOpen;
   if(!sweepOpen&&benchmark){dispose();engineState();}
   backendUI();measureLines();
-};
-$('compare-jump').onclick=()=>{
-  $('sweep').scrollIntoView({block:'center'});
-  $('sweep').querySelector('button[data-action="measure"]')?.focus({preventScroll:true});
-};
-$('show-body').onclick=()=>{
-  if(hasLoops()){
-    const local=hasProcedures();
-    $('dialog-title').textContent=local?'Subroutines & WebAssembly':'Loop guide & Rust';
-    dialog.classList.add('wide');
-    $('dialog-body').innerHTML='<div class="docs definition">'+(local?procedureHelp(tested===source.value?last:null):'')+loopGuide+loopSourceLinks+'</div>';
-    dialog.showModal();
-    $('dialog-body').scrollTop=0;
-    const target=$('rust-body');
-    if(local&&target)showSource(target,tested===source.value?last:null);
-    return;
+  if(sweepOpen&&hasProcedures()){
+    $('sweep').scrollIntoView({block:'nearest'});
+    $('sweep').querySelector('button[data-action="measure"]')?.focus({preventScroll:true});
   }
-  const def=currentDef();if(!def)return;
-  $('dialog-title').textContent=def.name+' · circuit & source';
+}
+$('toggle-sweep').onclick=toggleComparison;
+$('compare-jump').onclick=toggleComparison;
+$('show-body').onclick=()=>{
+  const local=hasProcedures();
+  $('dialog-title').textContent=local?'Subroutines & WebAssembly':'Loop guide & Rust';
   dialog.classList.add('wide');
-  $('dialog-body').innerHTML=bodyHTML(def);
+  $('dialog-body').innerHTML='<div class="docs definition">'+(local?procedureHelp(tested===source.value?last:null):'')+loopGuide+loopSourceLinks+'</div>';
   dialog.showModal();
   $('dialog-body').scrollTop=0;
-  showSource($('rust-body'));
+  const target=$('rust-body');
+  if(local&&target)showSource(target,tested===source.value?last:null);
 };
 function show(which) {
   $('dialog-title').textContent=which==='syntax'?'QPF syntax':which==='about'?'Method & credits':'Matrix inspector';
@@ -612,9 +640,8 @@ async function copy(text){
 source.addEventListener('input',()=>{
   if(busy()||benchmark)dispose();
   if(source.value===file().code)drafts.delete(file().id);else drafts.set(file().id,source.value);
-  if(location.hash.startsWith('#q='))history.replaceState(null,'','#'+file().id);
   stage=last&&tested===source.value&&lastMethod===backend?'done':'idle';
-  highlight();describe();render();
+  highlight();describe();syncURL();render();
 });
 document.addEventListener('keydown',e=>{
   if((e.ctrlKey||e.metaKey)&&e.key==='Enter'&&!e.isComposing&&!dialog.open){
@@ -637,7 +664,6 @@ document.addEventListener('click',e=>{
     $('dialog-body').scrollTop=0;
     return;
   }
-  if(b.dataset.switch){goToExample(b.dataset.switch);return;}
   if(b.dataset.engine){choose(b.dataset.engine);return;}
   if(b.dataset.size){choose(b.dataset.method||backend,Number(b.dataset.size));return;}
   if(b.dataset.line){jumpToLine(+b.dataset.line);return;}
@@ -664,8 +690,8 @@ document.addEventListener('click',e=>{
   }
   if(b.dataset.action==='syntax')show('syntax');
   if(b.dataset.action==='retry'){dispose();explicitRun();}
-  if(b.dataset.action==='apply'&&source.value===file().code){
-    source.value=variation(file());
+  if(b.dataset.action==='apply'&&sameExample()&&!invalidSize()){
+    source.value=variation({...file(),code:source.value});
     source.dispatchEvent(new Event('input'));
     explicitRun();
   }
@@ -678,8 +704,8 @@ for(const [i,b] of tabs.entries()) b.onkeydown=e=>{
   if(!target.disabled){e.preventDefault();view(target.dataset.tab);}
 };
 $('scale-link').onclick=()=>{
-  const next=file().scale?paperIndex:samples.findIndex(s=>s.id==='loop-ghz');
-  if(!file().scale)setMethod('swta');
+  const next=file().proc?paperIndex:algorithmIndex;
+  if(!file().proc)setMethod('swta');
   change(next);
 };
 $('syntax').onclick=()=>show('syntax');
@@ -690,11 +716,15 @@ select.onchange=()=>change(select.selectedIndex);
 $('prev').onclick=()=>change(selected-1);
 $('next').onclick=()=>change(selected+1);
 $('run').onclick=()=>busy()?stop():explicitRun();
+$('run-size').onclick=explicitRun;
 $('restore').onclick=()=>{drafts.delete(file().id);change(selected);};
 $('copy').onclick=async()=>{if(await copy(source.value))toast('Formula copied');};
 $('share').onclick=async()=>{
-  const url=new URL(location.href);
-  url.hash=source.value===file().code?file().id:new URLSearchParams({q:source.value,e:file().id}).toString();
+  const url=selectionURL();
+  if(!sameExample()||invalidSize()){
+    url.searchParams.delete('n');
+    url.hash=new URLSearchParams({q:source.value,e:file().id}).toString();
+  }
   if (source.value.length>16384){toast('Too long for sharing. Download the QPF file instead.');return;}
   if(await copy(url.href))toast('Link copied with the current formula');
 };

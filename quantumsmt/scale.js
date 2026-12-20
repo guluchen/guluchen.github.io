@@ -1,11 +1,20 @@
-import {esc,icon,statusBadge} from './render.js?v=wp1';
+import {esc,icon,statusBadge} from './render.js?v=n1';
 
 const fmt=x=>Number(x).toLocaleString('en-US');
 const power=(b,n)=>b+'<sup>'+fmt(n)+'</sup>';
 const two=n=>power('2',n);
 const time=ms=>ms==null?'':ms>=1000?(ms/1000).toFixed(2)+' s':ms<1?'&lt;1 ms':Math.round(ms)+' ms';
-const header=/^((?:\s|#[^\n]*\n)*qubits(?:\s|#[^\n]*\n)+)(\d+)(?=\s*;)/;
-export const lengthOf=src=>Number(src.match(header)?.[2])||0;
+// All width controls, including comparisons, address the same literal.
+// Keep the field available while its digits are being replaced.
+const header=/^((?:\s|#[^\n]*\n)*qubits(?:\s|#[^\n]*\n)+)([-+\d.eE]*)(?=(?:\s|#[^\n]*\n)*;)/;
+export function register(src){
+  const m=src.match(header);
+  return m?{start:m[1].length,end:m[0].length,text:m[2]}:null;
+}
+export function lengthOf(src){
+  const text=register(src)?.text;
+  return text&&/^\d+$/.test(text)&&Number.isSafeInteger(+text)?+text:0;
+}
 export const resize=(src,n)=>src.replace(header,(_,a)=>a+n);
 export function sizes(n,compare){
   return [...new Set([...(compare||[]), n])].sort((a,b)=>a-b);

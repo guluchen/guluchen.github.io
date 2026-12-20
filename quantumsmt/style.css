@@ -45,6 +45,39 @@ select{min-width:0;width:330px;font-size:14.5px;font-weight:580;appearance:none;
 .stepper button+button{border-left:1px solid var(--line);border-radius:0 8px 8px 0}
 .stepper svg{width:16px}
 #question{font-size:14px;color:#475f5d;flex:1 1 320px;text-align:right;text-wrap:pretty}
+#register{display:flex;flex-direction:column;align-items:flex-start;gap:3px;max-width:100%}
+.size-field{display:flex;align-items:center;gap:5px;background:white;border:1px solid #aac9c0;border-radius:9px;padding:0 4px 0 12px;box-shadow:0 1px 2px #14313105}
+.size-field:focus-within{border-color:#147b67;box-shadow:0 0 0 3px #cdebe1}
+.size-field label{color:#355f56;white-space:nowrap;font-size:13px;font-weight:590;cursor:text}
+.size-field i{font:italic 18px var(--math);color:#075645;margin-left:2px}
+#n{font:16px/1.5 var(--mono);height:44px;width:107px;border:0;outline:none;background:none;color:#0e5147;padding:0 0 0 6px}
+#run-size{min-height:36px;gap:5px;padding:0 11px;background:#096956;color:white;font-size:13px;font-weight:590}
+#run-size svg{width:13px;height:13px}
+#run-size:hover{background:#075444}
+.size-field label:after{content:"";margin-left:11px;border-right:1px solid #d5deda}
+#size-hint{color:#536e68;font-size:11.5px;margin-left:3px}
+#register:has([aria-invalid=true]) .size-field{border-color:#b35b28}
+#register:has([aria-invalid=true]) #size-hint{color:#9c4018}
+@media(min-width:911px){
+  .example:has(#register:not([hidden])){gap:14px;align-items:flex-start}
+  #register:not([hidden])+#question{display:flex;align-items:center;justify-content:flex-end;min-height:46px}
+  .example:has(#register:not([hidden])) select{width:238px}
+  #register:not([hidden])+#question{flex:1 1 210px}
+}
+@media(max-width:910px){
+  #register{flex-direction:row;align-items:center;gap:12px}
+  #size-hint{line-height:1.35;margin:0}
+}
+@media(max-width:480px){
+  .size-field{gap:1px;padding-inline:10px 4px}
+  .size-field label:after{margin-left:8px}
+  #n{width:104px}
+  #size-hint{font-size:11px}
+}
+@media(max-width:366px){
+  #register{flex-direction:column;align-items:flex-start;gap:5px}
+  #size-hint{margin-left:3px}
+}
 .workbench{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:20px;align-items:stretch}
 .editor,.output{border-radius:15px;overflow:hidden;display:flex;flex-direction:column;min-width:0;box-shadow:0 2px 3px #12392b06,0 6px 15px -9px #253a3224}
 .editor{background:var(--dark);color:#eff8f4;border:1px solid #102827}

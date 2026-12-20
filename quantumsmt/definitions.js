@@ -1,28 +1,5 @@
-import {esc,icon} from './render.js?v=wp1';
+import {esc,icon} from './render.js?v=n1';
 
-// Only presentation metadata for the optional, separate small-QPF exercise.
-// Never infer a function from the source or attach a definition at run time.
-export function definition(file,samples){
-  const parent=file.parent||(['search','loss'].includes(file.id)?'grover':file.id);
-  const gate=samples.find(x=>x.parent===parent);
-  return gate?{name:gate.name,gate,parent,small:!!file.parent}:null;
-}
-const snippets={
-  grover:'At two qubits, the two parity bits are the input bits themselves. The marked word is 11. The test checks the same odd-parity property as the indexed Grover example.',
-  dj:'Three qubits with one Z gate per bit for the parity oracle. The event excludes 000.',
-  bv:'Three qubits and the string 101. Change either the Z gates or the target projector.',
-  qft:'Two qubits with s = t = 1. Controlled-S is built from T, its inverse and CNOT. The final SWAP is explicit.',
-  vqe:'Two sites at the single ansatz point a = b = 1/√2. The QPF defines the signed Hamiltonian in terms of projectors. Its bound is −1.',
-  hhl:'The data register is reduced to its two parity classes. Two work qubits implement the successful reciprocal filter. The check measures leakage out of the ideal solution direction. The success probability is checked separately.',
-  postselect:'The parity register and two work qubits implement the successful reciprocal filter, with denominators 1 and 2. The circuit tests the probability of success.',
-  ising:'Two sites and one XX bond at time π/4. The circuit uses H, CNOT and S to implement the evolution up to global phase.'
-};
-export function bodyHTML({gate,parent}){
-  return '<div class="docs definition"><h3>'+esc(gate.name)+'</h3><p>'+snippets[gate.parent]+'</p>'+
-    '<button class="secondary" data-switch="'+parent+'">Open the indexed example'+icon('right')+'</button>'+
-    '<h3>How this exercise runs</h3><p>A call U[q](P) represents U†PU. To check a circuit, start at the output predicate and apply gates in reverse order. When present, M0 on each input restricts the check to the all-zero branch.</p>'+
-    '<h4>Elementary gates in the WebAssembly solver</h4><p><a href="./gates.rs.txt?v=wp1" target="_blank" rel="noopener">src/qpf/normalize.rs'+icon('external')+'</a></p><div id="rust-body" aria-live="polite">Loading source…</div></div>';
-}
 export function procedureHelp(result){
   const title=result?.program?.loop?.rule;
   const qpf=result?.program?.loop?.qpf;
@@ -39,17 +16,16 @@ export function procedureHelp(result){
 // Display excerpts *after* a solve, based on evidence returned by the
 // worker. This module never contributes data to a query.
 export async function showSource(target,result){
-  if(result===undefined)return excerpt('gates.rs.txt',['adjoint_entries','local_action'],target);
   const matrix=result?.backend==='matrix';
   const file=matrix?'loop-dense':'loop-columns';
   const list=matrix?['adjoint','transfer','dot']:['adjoint','reduce','reduce_columns'];
   const fileNode=target.parentElement.querySelector('#rust-file');
-  if(fileNode)fileNode.innerHTML='<a href="./'+file+'.rs.txt?v=wp1" target="_blank" rel="noopener">'+file+'.rs '+icon('external')+'</a>';
+  if(fileNode)fileNode.innerHTML='<a href="./'+file+'.rs.txt?v=n1" target="_blank" rel="noopener">'+file+'.rs '+icon('external')+'</a>';
   return excerpt(file+'.rs.txt',list,target);
 }
 async function excerpt(file,list,target){
   try{
-    const res=await fetch('./'+file+'?v=wp1');
+    const res=await fetch('./'+file+'?v=n1');
     if(!res.ok)throw new Error();
     const lines=(await res.text()).split('\n');
     const entries=[];
