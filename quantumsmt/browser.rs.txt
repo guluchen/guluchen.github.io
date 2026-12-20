@@ -409,6 +409,17 @@ pub fn construction_json(source: &str) -> Value {
     .unwrap_or_else(|message| json!({"status":"ERROR","message":message}))
 }
 
+/// Inspect an additional window of an already solved indexed SWTA program.
+pub fn gate_window_json(source: &str, first: usize) -> Value {
+    z3::with_z3_config(&z3::Config::new(), || -> Result<Value, String> {
+        parser::check_browser_input(source)?;
+        let (length, query) = parser::parse_request(source)?;
+        let n = length.ok_or_else(|| "Gate sizes require an indexed register.".to_string())?;
+        super::program::loops::gate_window(n, &query, first)
+    })
+    .unwrap_or_else(|message| json!({"status":"ERROR","message":message}))
+}
+
 /// All syntactic and resource failures are distinct from UNSAT.
 pub fn solve_json(source: &str) -> Value {
     run(source, false)
@@ -453,7 +464,14 @@ mod ffi {
     pub unsafe extern "C" fn qsmt_construction(source: *const c_char) -> *mut c_char {
         unsafe { call(source, super::construction_json) }
     }
-    unsafe fn call(source: *const c_char, execute: fn(&str) -> serde_json::Value) -> *mut c_char {
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn qsmt_gate_window(source: *const c_char, first: usize) -> *mut c_char {
+        unsafe { call(source, |text| super::gate_window_json(text, first)) }
+    }
+    unsafe fn call(
+        source: *const c_char,
+        execute: impl FnOnce(&str) -> serde_json::Value,
+    ) -> *mut c_char {
         if source.is_null() {
             return std::ptr::null_mut();
         }

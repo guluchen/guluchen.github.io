@@ -1,4 +1,4 @@
-import {esc,icon} from './render.js?v=n1';
+import {esc,icon} from './render.js?v=gt1';
 
 export function procedureHelp(result){
   const title=result?.program?.loop?.rule;
@@ -20,12 +20,12 @@ export async function showSource(target,result){
   const file=matrix?'loop-dense':'loop-columns';
   const list=matrix?['adjoint','transfer','dot']:['adjoint','reduce','reduce_columns'];
   const fileNode=target.parentElement.querySelector('#rust-file');
-  if(fileNode)fileNode.innerHTML='<a href="./'+file+'.rs.txt?v=n1" target="_blank" rel="noopener">'+file+'.rs '+icon('external')+'</a>';
+  if(fileNode)fileNode.innerHTML='<a href="./'+file+'.rs.txt?v=gt1" target="_blank" rel="noopener">'+file+'.rs '+icon('external')+'</a>';
   return excerpt(file+'.rs.txt',list,target);
 }
 async function excerpt(file,list,target){
   try{
-    const res=await fetch('./'+file+'?v=n1');
+    const res=await fetch('./'+file+'?v=gt1');
     if(!res.ok)throw new Error();
     const lines=(await res.text()).split('\n');
     const entries=[];

@@ -1,0 +1,139 @@
+.gs-open{display:flex;width:100%;align-items:center;justify-content:flex-start;gap:12px;padding:11px 15px;margin:12px 0 16px;color:var(--green);border:1px solid #b2d8ce;border-radius:10px;font-size:14px;text-align:left;font-weight:620}
+.gs-open:hover{background:#eff8f5;border-color:#86c3b4}
+.gs-open small{display:block;margin-top:2px;font-size:12px;font-weight:450;color:#526f6a}
+.gs-open svg{height:20px;width:20px}
+.gs-open svg:last-child{margin-left:auto;width:16px}
+.gs-root{font-size:14px;line-height:1.45;font-variant-numeric:tabular-nums}
+.gs-root input{font:15px var(--mono);padding:7px 10px;border:1px solid #b3cbc5;border-radius:7px;background:white;color:var(--ink);min-width:0;accent-color:var(--green)}
+.gs-root input:focus-visible,.gs-timeline:focus-within{outline:2px solid #278778;outline-offset:1px}
+.gs-root p{margin:10px 0;color:#496464}
+.gs-root a{color:var(--green);font-weight:580}
+.gs-root .secondary,.gs-primary{min-height:35px;padding:5px 10px;gap:5px;font-size:13px}
+.gs-primary{background:var(--green);color:white;font-weight:580;padding-inline:15px}
+.gs-primary:enabled:hover{background:#004d3f}
+.gs-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.gs-stats{background:#102e30;border-radius:11px;padding:13px 17px;color:#f0fffb}
+.gs-stats span{font-size:12px;display:block;line-height:1.3}
+.gs-stats span{color:#b4d5ce}
+.gs-stats strong{display:block;font-size:18px;letter-spacing:-.2px;font-weight:610;margin-top:2px}
+.gs-top p{font-size:13px}
+.gs-controls,.gs-toolbar,.gs-foot,.gs-row-title,.gs-chart-note,.gs-links,#gs-jump,#gs-range{display:flex;align-items:center;gap:7px;flex-wrap:wrap;justify-content:space-between}
+.gs-controls{margin:15px 0}
+#gs-jump,#gs-range{font-size:13px;justify-content:flex-start}
+#gs-jump label{font-weight:600}
+#gs-step{width:116px}
+#gs-jump span{color:var(--muted);margin-right:4px}
+#gs-alert{color:#924212;background:#fff6e9;border-radius:8px;padding:8px 14px}
+.gs-current{background:#eff8f5;border:1px solid #c5dfd9;border-radius:10px;padding:10px 15px 0;color:#204f4b}
+.gs-stepper,.gs-change{display:flex;align-items:center;justify-content:space-between;gap:6px 10px}
+.gs-stepper{font-size:13px;font-weight:560;text-align:center}
+.gs-stepper .secondary{background:#fff;padding:6px;min-width:33px;min-height:31px}
+.gs-stepper .secondary:enabled:hover{border-color:#31997f}
+.gs-row-title{font-size:13px;gap:4px 12px;margin:9px 0 5px}
+.gs-row-title strong,.gs-change strong{font:600 14px var(--mono);color:#004b40}
+.gs-change{font-size:13px}
+.gs-change strong{white-space:nowrap}
+.gs-tally{margin:9px 0 4px;padding:5px 12px;background:#fff;border-radius:7px}
+.gs-tally>div{display:grid;grid-template-columns:1fr 1.25fr minmax(102px,auto);align-items:center;gap:10px;padding:5px 0;font-size:13px}
+.gs-tally small{font:12px var(--mono);color:#4d6762}
+.gs-tally strong{font:600 14px var(--mono);color:#063f35;text-align:right}
+.gs-tally>div:last-child{font-weight:620;border-top:1px solid #dce8e3}
+.gs-tally>div:last-child strong{color:#046954}
+.gs-work{margin:6px 0 0;font-size:13px;font-weight:540}
+.gs-root #gs-rule-help{padding:8px 0 10px;border:none}
+.gs-root #gs-rule-help summary{font-size:13px}
+.gs-root .gs-example{width:min(435px,100%);border-collapse:separate;border-spacing:3px}
+.gs-root .gs-example :is(td,th){font:13px var(--mono);border:0;text-align:center;padding:4px}
+.gs-root .gs-example td{background:white;border:1px solid #c4ddd6;border-radius:5px}
+.gs-root .gs-example th{font-weight:600;color:var(--green)}
+.gs-note,.gs-chart-note{font-size:12px;color:#446862}
+.gs-toolbar{margin:16px 0 8px;gap:10px}
+#gs-scope{display:flex;gap:3px;padding:3px;border:1px solid #d3e3de;background:#f4f8f6;border-radius:9px}
+#gs-scope button{min-height:32px;padding:4px 12px;font-size:13px;font-weight:550;color:#3d615b}
+#gs-scope [aria-pressed=true]{color:#fff;background:var(--green)}
+#gs-changes,.gs-foot{font-size:13px;font-weight:510;color:#375854}
+#gs-changes button{padding:5px;width:34px}
+#gs-chart{margin:12px 0 9px}
+.gs-timeline{position:relative;height:42px;background:#f5f9f7;border-radius:5px;margin-top:3px;overflow:hidden;border-bottom:1px solid #77beaa}
+.gs-timeline svg{width:100%;height:100%;display:block}
+#gs-position{position:absolute;inset:0;opacity:0;display:block;cursor:pointer;margin:0;width:100%;height:100%;padding:0}
+.gs-root table{width:100%;border-collapse:collapse;font-size:13px;color:#254543;white-space:nowrap}
+.gs-root th,.gs-root td{text-align:right;padding:7px 8px;border-bottom:1px solid #e7eeeb}
+.gs-root th{font-weight:570;font-size:12px;color:#4c6561}
+.gs-root td{font:12.5px var(--mono)}
+.gs-root th:nth-child(2),.gs-root td:nth-child(2){text-align:left}
+.gs-root td button{padding:3px 0 3px 4px;color:var(--green);font-weight:550}
+.gs-root tr[data-step]{cursor:pointer}
+.gs-root tr[data-step]:hover{background:#f3f8f5}
+.gs-root tr[aria-current="step"],.gs-root tr[aria-current="step"]:hover{background:#daf5eb;color:#0b493e;box-shadow:inset 3px 0 #12816c}
+.gs-root td code{font:inherit}
+.gs-root td small{display:none}
+.gs-v{display:inline-block;color:#59716c;font:italic 14px Georgia,serif;min-width:30px}
+.gs-foot{margin:12px 0 18px}
+.gs-root details{padding-block:12px;border-top:1px solid var(--line);font-size:13px}
+.gs-root details summary{color:var(--green);font-size:14px;cursor:pointer;font-weight:580}
+.gs-root summary svg{width:16px;height:16px;margin-right:6px;vertical-align:middle}
+#gs-range{gap:10px 14px}
+#gs-range label{display:inline-flex;align-items:center;gap:6px}
+#gs-range input:not([type=checkbox]){width:108px}
+#gs-range input[type=checkbox]{margin:0;height:17px;width:17px}
+.gs-export-note{min-height:20px}
+@media(max-width:870px){
+  .gs-root td,.gs-root th{padding:6px 5px}
+  .gs-edges{display:none}
+  .gs-root td code{white-space:normal;overflow-wrap:anywhere}
+  .gs-root td:nth-child(2){white-space:normal}
+}
+@media(max-width:690px){
+  .gate-view .dialog-head{padding:11px 14px}
+  .gate-view .dialog-head h2{font-size:17px}
+  .gate-view #dialog-body{padding:13px}
+  .gs-stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .gs-stats,.gs-current{padding:10px 12px}
+  .gs-stats strong{font-size:16px}
+  .gs-controls,#gs-jump,#gs-scope,#gs-changes,.gs-controls .gs-links{width:100%;justify-content:space-between;gap:5px}
+  .gs-root .secondary{padding-inline:8px}
+  #gs-step{flex:auto;width:60px;min-width:52px}
+  .gs-root input{font-size:16px;padding:6px}
+  #gs-jump{font-size:12px}
+  .gs-current{padding-bottom:0}
+  .gs-stepper{font-size:12px}
+  .gs-tally{padding:3px 9px}
+  .gs-tally>div{grid-template-columns:1fr auto;gap:0 6px;font-size:12px}
+  .gs-tally strong{font-size:13px;grid-area:1 / 2 / 3 / 3}
+  .gs-tally small{grid-area:2 / 1 / 3 / 2;font-size:11px}
+  .gs-row-title,.gs-change,.gs-work{font-size:12px}
+  .gs-row-title strong,.gs-change strong{font-size:13px}
+  .gs-root .gs-example :is(td,th){font-size:11px;padding:4px 0}
+  .gs-change{gap:8px;line-height:1.25}
+  .gs-note{font-size:11.5px}
+  #gs-scope button{flex:1 1 auto;padding-inline:4px}
+  #gs-changes{width:100%;gap:6px}
+  .gs-states,.gs-paths{display:none}
+  .gs-root td,.gs-root th{padding:6px 4px;font-size:12px}
+  .gs-v{min-width:20px}
+  .gs-root td small{display:block;font:11px/1.3 system-ui,sans-serif;color:#516661;margin-top:3px;white-space:normal}
+  .gs-root td:first-child,.gs-root th:first-child{padding-right:7px}
+  .gs-foot{font-size:12px;gap:4px}
+  .gs-foot .secondary{font-size:12px;padding-inline:6px;gap:1px}
+  #gs-range label{justify-content:space-between;min-width:47%}
+  #gs-range label:first-child,#gs-range label:nth-child(2){width:100%}
+  #gs-range input:not([type=checkbox]){width:64%}
+}
+@media(max-width:400px){
+  .gate-view #dialog-body{padding:10px}
+  .gs-root .secondary{font-size:12px;gap:2px}
+  .gs-stats{padding:10px}
+  .gs-current{padding:8px 9px 0}
+  .gs-tally>div{gap:0 3px}
+  .gs-tally small{font-size:10.5px}
+  .gs-stepper{font-size:11.5px;gap:5px}
+  #gs-jump span{margin:0}
+  #gs-jump .gs-primary{padding-inline:9px}
+  .gs-foot .secondary svg{display:none}
+  .gs-root table{letter-spacing:-.3px}
+  .gs-root td,.gs-root th{font-size:11.5px;padding:6px 3px}
+  .gs-foot{font-size:11px}
+  #gs-scope button{font-size:12px}
+  .gs-chart-note{font-size:11px}
+}

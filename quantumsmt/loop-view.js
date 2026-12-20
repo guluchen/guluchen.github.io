@@ -1,5 +1,5 @@
-import {esc,overview,matrices,infoLink,trialsHTML,num} from './render.js?v=n1';
-import {expandButton} from './predicate-view.js?v=n1';
+import {esc,icon,overview,matrices,infoLink,trialsHTML,num} from './render.js?v=gt1';
+import {expandButton} from './predicate-view.js?v=gt1';
 const fmt=n=>n.toLocaleString('en-US');
 const row=(k,v)=>`<div class="loop-kv"><span>${k}</span><strong>${v}</strong></div>`;
 const table=(head,rows)=>`<div class="ur-scroll" tabindex="0"><table class="machines"><thead><tr>${head.map(h=>'<th scope="col">'+h+'</th>').join('')}</tr></thead><tbody>${rows.map(c=>'<tr>'+c.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')}</tbody></table></div>`;
@@ -10,6 +10,11 @@ function tree(t){
     '|'+states[s]+'⟩'+(n>1?'<sup>⊗'+fmt(n)+'</sup>':'')).join(' ')}${t.truncated?' …':''}</span>`;
 }
 
+function sizesButton(t){
+  if(!t.history?.count)return '';
+  return '<button type="button" class="gs-open" data-action="gate-sizes">'+icon('scale')+
+    '<span>SWTA size after each gate<small>'+fmt(t.history.count)+' steps · View or export CSV</small></span>'+icon('right')+'</button>';
+}
 export function gateOverview(r){
   const {loop:t,details:d}=r.program;
   const slot=r.backend==='swta'?'tree rule slots':'explicit amplitude slots';
@@ -18,7 +23,7 @@ export function gateOverview(r){
       <span>Backward through ${fmt(t.logical)} gates</span>
       <b>${fmt(t.applied)} gate actions${t.transfers?' · '+fmt(t.transfers)+' transfers':''}</b>
       <span>${esc(t.rule)}</span><b>${fmt(d.cells)} ${slot}</b>
-    </section>`+expandButton(t);
+    </section>`+sizesButton(t)+expandButton(t);
 }
 export function gateTrace(r){
   const {loop:t,details:d}=r.program;
@@ -44,7 +49,8 @@ export function gateTrace(r){
     ${row('Gate actions across all terms',fmt(t.applied))}
     ${row('Transfer actions',fmt(t.transfers))}
     <p>${Object.entries(t.byGate).map(([g,n])=>esc(g)+' × '+fmt(n)).join(' · ')}</p>
-    ${samples.length?'<p>Showing '+fmt(samples.length)+' of '+fmt(count)+' actions in execution order.</p>'+
+    ${sizesButton(t)}
+    ${samples.length?'<p>Preview of '+fmt(samples.length)+' of '+fmt(count)+' actions in execution order.</p>'+
       table(['Step','Term','Action',sw?'Paths':'Coordinates'],samples):''}
     ${sw?`<p>After each action, compare affected rules. Share equal structure, add amplitudes of identical paths in the same vector and remove zero contributions. Different terms stay in separate columns.</p>
       ${row('Reduction passes',fmt(t.reductions))}

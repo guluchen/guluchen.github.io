@@ -1,4 +1,4 @@
-import {esc,icon,statusBadge} from './render.js?v=n1';
+import {esc,icon,statusBadge} from './render.js?v=gt1';
 
 const fmt=x=>Number(x).toLocaleString('en-US');
 const power=(b,n)=>b+'<sup>'+fmt(n)+'</sup>';

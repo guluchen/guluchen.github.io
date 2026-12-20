@@ -37,6 +37,9 @@ pub(super) trait Kernel: Sized {
         Ok(())
     }
     fn size(&self) -> usize;
+    fn footprint(&self) -> Option<history::Footprint> {
+        None
+    }
     fn dot(&self, other: &Self) -> Result<Number, String>;
     fn amplitude(&self, x: usize) -> Result<Number, String>;
     fn summary(&self) -> Value;
@@ -50,6 +53,7 @@ pub(super) struct Meter {
     gates: [u64; 12],
     seen: std::collections::BTreeSet<usize>,
     trace: Vec<Value>,
+    pub(super) history: history::History,
     peak: usize,
 }
 impl Meter {
@@ -64,6 +68,8 @@ impl Meter {
         meta["samples"] = json!(self.trace);
         if !dense {
             meta["reductions"] = json!(self.count + self.transfers);
+            meta["history"] = self.history.report();
+            debug_assert_eq!(meta["history"]["count"], self.count + self.transfers);
         }
         meta["byGate"] = json!(
             NAMES
@@ -77,6 +83,7 @@ impl Meter {
     pub fn factor<K: Kernel>(&mut self, n: usize, plan: &Plan, num: usize) -> Result<K, String> {
         let t = &plan.terms[num];
         let mut v = K::basis(n, t);
+        self.history.begin(num);
         self.peak = self.peak.max(v.size());
         for op in &t.steps {
             match op {
@@ -98,7 +105,16 @@ impl Meter {
                         self.budget()?;
                         let before = v.size();
                         v.transfer(i - 1, *to, *from)?;
+                        let raw = v.size();
                         v.reduce()?;
+                        if let Some(size) = v.footprint() {
+                            self.history.record(
+                                history::Action::transfer(i, *to, *from),
+                                0,
+                                [before, raw, v.size()],
+                                size,
+                            );
+                        }
                         self.transfers += 1;
                         self.peak = self.peak.max(v.size());
                         if self.trace.len() < 14 {
@@ -113,6 +129,9 @@ impl Meter {
                     }
                 }
             }
+        }
+        if let Some(size) = v.footprint() {
+            self.history.finish(size);
         }
         Ok(v)
     }
@@ -198,10 +217,19 @@ impl Meter {
                     }
                     let before = state.size();
                     state.adjoint(&gate)?;
+                    let raw = state.size();
                     state.reduce()?;
                     self.count += 1;
                     self.gates[key] += 1;
                     let after = state.size();
+                    if let Some(size) = state.footprint() {
+                        self.history.record(
+                            history::Action::gate(key, &gate),
+                            self.count as usize,
+                            [before, raw, after],
+                            size,
+                        );
+                    }
                     self.peak = self.peak.max(after);
                     if self.trace.len() < 14 || (before != after && self.trace.len() < 24) {
                         let name = if key == 9 {

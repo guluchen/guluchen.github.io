@@ -1,4 +1,4 @@
-import {gatePrograms} from "./loop-cases.js?v=n1";
+import {gatePrograms} from "./loop-cases.js?v=gt1";
 // The numbered problems are adaptations of Mingsheng Ying, arXiv:2612.00595v1.
 const bell = 'let Eplus = CNOT[q,r](H[q](0[q]) @ 0[r]);';
 const minus = 'let Eminus = CNOT[q,r](H[q](1[q]) @ 0[r]);';
@@ -113,60 +113,7 @@ let C = Eplus - 1/2 * I[q,r];
 
 check C;`
   },
-  ...gatePrograms,
-  {
-    id:'rectangle',name:'Two parameters on a rectangle',
-    question:'Does limiting y to 0.5 keep the entire rectangle inside the unit disk?',
-    try:'Tighten the other bound to',edit:'x <= 0.8',effect:'and test the smaller rectangle.',
-    code:problem52('x >= 0 && y >= 0 && x <= 1 && y <= 0.5')
-  },
-  {
-    id:'phase',name:'Bell with a phase error',
-    question:'A Z error occurs on q after CNOT with probability p. Is the success guarantee at least 3/4?',
-    try:'Tighten the error bound to',edit:'p <= 1/4',effect:'and solve again.',
-    code:`assume p >= 0 && p <= 3/10;
-
-${bell}
-let P00 = 0[q] @ 0[r];
-let ok = H[q](CNOT[q,r](Eplus));
-let err = H[q](CNOT[q,r](Z[q](Eplus)));
-
-check 3/4 * P00 <= {1-p} * ok + p * err;`
-  },
-  {
-    id:'pivot',name:'A negative pivot',
-    question:'All diagonal entries are nonpositive. Can the off-diagonal terms still give a counterexample?',
-    try:'Change the second constraint to',edit:'y == 3/4',effect:'and compare the pivots.',
-    code:problem52('x == 1/2 && y == 7/8')
-  },
-  {
-    id:'nonorthogonal',name:'Nonorthogonal columns',
-    question:'How does the overlap of |0⟩ and |+⟩ enter the Gram matrix?',
-    try:'Compare with the orthogonal case using',edit:'let Pplus = 1[q];',effect:'and inspect G.',
-    code:`let Pzero = 0[q];
-let Pplus = H[q](0[q]);
-
-check Pzero <= Pplus;`
-  },
-  {
-    id:'ten',name:'Ten qubits, two columns',
-    question:'Can two columns suffice to test an operator on a space of dimension 1,024?',
-    try:'Replace the second predicate with',edit:'0[a] @ tail',effect:'to make the columns identical.',
-    code:`let tail = 0[b] @ 0[c] @ 0[d] @ 0[e] @ 0[f]
-         @ 0[g] @ 0[h] @ 0[i] @ 0[j];
-let A = 0[a] @ tail;
-let B = H[a](0[a]) @ tail;
-
-check A <= B;`
-  },
-  {
-    id:'complex',name:'Complex phases',
-    question:'Does one S gate give an upper bound for two T gates on the plus-state predicate?',
-    try:'Replace the left side with',edit:'T[q](P)',effect:'to see a complex witness.',
-    code:`let P = H[q](0[q]);
-
-check T[q](T[q](P)) <= S[q](P);`
-  }
+  ...gatePrograms
 ];
 
 // These edits change the source, never the answer. The WASM engine is
@@ -177,8 +124,7 @@ export function variation(s) {
   const target={
     triangle:'x + y <= 1', point:'y == 1', bell:'<= before', addition:'+', parity:'check Eplus <= D;',
     correction:'M1[q](X[r](B))', measurement:'check Eplus <= measured;', flag:'I[s] @ D',
-    signed:'check A <= 1[q];', entangled:'1/2 * I[q,r]', rectangle:'x <= 1', phase:'p <= 3/10', pivot:'y == 7/8',
-    nonorthogonal:'let Pplus = H[q](0[q]);', ten:'H[a](0[a]) @ tail', complex:'T[q](T[q](P))'
+    signed:'check A <= 1[q];', entangled:'1/2 * I[q,r]'
   };
   const edit=s.id==='bell'?'<= '+s.edit:s.id==='flag'?'I[s] @ '+s.edit:s.edit;
   return s.code.replace(target[s.id],edit);

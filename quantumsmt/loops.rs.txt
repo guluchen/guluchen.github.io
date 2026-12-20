@@ -2,6 +2,7 @@
 use serde_json::{Value, json};
 mod columns;
 mod dense;
+mod history;
 pub(in crate::qpf) mod predicate;
 mod procedures;
 mod solve;
@@ -10,7 +11,7 @@ mod syntax;
 #[cfg(test)]
 mod tests;
 pub(in crate::qpf) use procedures::Library;
-pub(in crate::qpf) use solve::solve;
+pub(in crate::qpf) use solve::{gate_window, solve};
 pub(in crate::qpf) use syntax::{has_operand, read_prefix};
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Index {

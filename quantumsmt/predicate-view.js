@@ -1,4 +1,4 @@
-import {esc,icon} from './render.js?v=n1';
+import {esc,icon} from './render.js?v=gt1';
 
 export function expandButton(t){
   return t?.qpf?.inline?'<button type="button" class="textbtn macro-open" data-action="show-expansion">'+icon('code')+'View expanded QPF'+icon('right')+'</button>':'';

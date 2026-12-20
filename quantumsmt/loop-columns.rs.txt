@@ -88,6 +88,7 @@ fn dot(a: u8, b: u8) -> Option<Factor> {
 #[derive(Clone)]
 struct Column {
     rules: Vec<u8>,
+    branching: usize,
     root: Number,
     phase: u8,
 }
@@ -95,14 +96,23 @@ impl Column {
     fn initial(n: usize) -> Self {
         Self {
             rules: vec![0; n],
+            branching: 0,
             root: Number::one(),
             phase: 0,
         }
     }
     #[inline]
+    fn set_rule(&mut self, i: usize, rule: u8) {
+        // Rules 0,1 have one nonzero edge. Rules 2 through 5 have two.
+        // Incremental accounting avoids scanning all n levels per gate.
+        self.branching -= usize::from(self.rules[i] >= 2);
+        self.branching += usize::from(rule >= 2);
+        self.rules[i] = rule;
+    }
+    #[inline]
     fn local(&mut self, i: usize, table: &[(u8, u8); 6]) {
         let (s, t) = table[self.rules[i] as usize];
-        self.rules[i] = s;
+        self.set_rule(i, s);
         self.phase = (self.phase + t) & 7;
     }
     fn amplitude(&self) -> Number {
@@ -120,7 +130,7 @@ impl Column {
             self.root = &self.root * &h()
         }
         self.phase = (self.phase + f.phase) & 7;
-        self.rules[i] = want;
+        self.set_rule(i, want);
         true
     }
     fn split(&mut self, i: usize, basis: u8) -> Self {
@@ -233,6 +243,7 @@ impl Trees {
             self.room()?;
             self.cols.push(Column {
                 rules: vec![1; self.n],
+                branching: 0,
                 root: &delta * &exact(-2),
                 phase: 0,
             });
@@ -276,13 +287,22 @@ impl Kernel for Trees {
     fn size(&self) -> usize {
         self.cols.len()
     }
+    #[inline]
+    fn footprint(&self) -> Option<history::Footprint> {
+        let mut size = history::Footprint::default();
+        for path in &self.cols {
+            size.slots += path.rules.len();
+            size.branches += path.branching;
+        }
+        Some(size)
+    }
     fn transfer(&mut self, i: usize, to: bool, from: bool) -> Result<(), String> {
         let old = self.cols.len();
         self.cols.retain_mut(|v| {
             if !v.project(i, u8::from(from)) {
                 return false;
             }
-            v.rules[i] = u8::from(to);
+            v.set_rule(i, u8::from(to));
             true
         });
         self.cancelled += old - self.cols.len();
@@ -320,6 +340,7 @@ impl Kernel for Trees {
         let mut used = 0u8;
         let mut examples = vec![];
         for c in &self.cols {
+            debug_assert_eq!(c.branching, c.rules.iter().filter(|r| **r >= 2).count());
             let mut runs: Vec<(u8, usize)> = vec![];
             let mut truncated = false;
             for &r in &c.rules {

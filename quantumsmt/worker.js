@@ -22,7 +22,9 @@ onmessage = async ({data}) => {
   postMessage({type:"started", id});
   const start = performance.now();
   try {
-    const ptr = engine.ccall(backend==="construction"?"qsmt_construction":backend==="matrix"?"qsmt_matrix":"qsmt_solve","number",["string"],[source]);
+    const ptr = backend==="gate-window"?
+      engine.ccall("qsmt_gate_window","number",["string","number"],[source,data.first]):
+      engine.ccall(backend==="construction"?"qsmt_construction":backend==="matrix"?"qsmt_matrix":"qsmt_solve","number",["string"],[source]);
     if (!ptr) throw new Error("Missing result");
     let result;
     try { result = JSON.parse(engine.UTF8ToString(ptr)); }

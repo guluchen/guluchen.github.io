@@ -1,12 +1,13 @@
-import {expansionHTML} from './predicate-view.js?v=n1';
-import {loopGuide,loopSourceLinks} from './loop-docs.js?v=n1';
-import {gateOverview,gateTrace,gateMatrices} from './loop-view.js?v=n1';
-import {mountWalkthrough} from './construction.js?v=n1';
-import {showSource,procedureHelp} from './definitions.js?v=n1';
-import {samples,variation} from './cases.js?v=n1';
-import {esc,icon,overview,trace,matrices,syntax,credits} from './render.js?v=n1';
+import {expansionHTML} from './predicate-view.js?v=gt1';
+import {loopGuide,loopSourceLinks} from './loop-docs.js?v=gt1';
+import {gateOverview,gateTrace,gateMatrices} from './loop-view.js?v=gt1';
+import {mountGateSizes} from './gate-sizes.js?v=gt1';
+import {mountWalkthrough} from './construction.js?v=gt1';
+import {showSource,procedureHelp} from './definitions.js?v=gt1';
+import {samples,variation} from './cases.js?v=gt1';
+import {esc,icon,overview,trace,matrices,syntax,credits} from './render.js?v=gt1';
 
-import {register,lengthOf,resize,sizes,timeoutView,sweepHTML,capacity} from './scale.js?v=n1';
+import {register,lengthOf,resize,sizes,timeoutView,sweepHTML,capacity} from './scale.js?v=gt1';
 
 const $=id=>document.getElementById(id);
 const source=$('source'), select=$('examples'), panel=$('panel'), dialog=$('dialog');
@@ -216,7 +217,7 @@ function labels() {
   select.replaceChildren();
   let group;
   samples.forEach(s=>{
-    const label=s.ref?'From Mingsheng Ying’s paper':s.proc?'Quantum algorithms':'QPF exercises';
+    const label=s.ref?'From Mingsheng Ying’s paper':'Quantum algorithms';
     if(group?.label!==label){
       group=document.createElement('optgroup');
       group.label=label;
@@ -353,6 +354,7 @@ function populate(noRun=false){
   if(!noRun) run(); else render();
 }
 function change(i,writeURL=true,noRun=false){
+  if(closeGateSizes)dialog.close();
   if(dialog.classList.contains('construction')){stopBuild();dialog.close();}
   if(busy()) stop();
   if(benchmark)dispose();
@@ -382,6 +384,9 @@ function sampleIndex(id){
   // formula always keeps its own text, including all local edits.
   const direct=samples.findIndex(s=>s.id===id);
   if(direct>=0)return direct;
+  if(['rectangle','phase','pivot','nonorthogonal','ten','complex'].includes(id)){
+    return samples.findIndex(s=>s.id===(id==='phase'?'bell':'square'));
+  }
   const base=id?.replace(/^(?:gate|loop)-/,'');
   const alias=['search','loss','unique','unique-find'].includes(base)?'grover':
     base==='postselect'?'hhl':base==='ghz'?'loop-ghz':base;
@@ -450,6 +455,16 @@ function recover(reason){
 let building=null;
 const queryView=new URLSearchParams(location.search);
 let startBuild=queryView.get('view')==='build';
+let startGates=queryView.get('view')==='gates', closeGateSizes=null;
+function showGateSizes(initial){
+  if(!last?.program?.loop?.history?.count||tested!==source.value||stage!=='done'||dialog.open)return;
+  $('dialog-title').textContent='SWTA size after each gate';
+  dialog.classList.add('wide','gate-view');
+  const body=$('dialog-body');
+  closeGateSizes=mountGateSizes(body,last,tested,initial);
+  dialog.showModal();
+  body.scrollTop=0;
+}
 
 function finishBuild(result){
   if(!building)return;
@@ -493,6 +508,17 @@ function showBuild(initial=''){
   }catch{buildError();}
 }
 dialog.addEventListener('close',()=>{
+  if(closeGateSizes){
+    closeGateSizes();
+    closeGateSizes=null;
+    dialog.classList.remove('gate-view');
+    const url=new URL(location.href);
+    if(url.searchParams.get('view')==='gates'){
+      url.searchParams.delete('view');
+      url.searchParams.delete('step');
+      history.replaceState(null,'',url);
+    }
+  }
   stopBuild();
   if(dialog.classList.contains('construction')){
     dialog.classList.remove('construction');
@@ -501,7 +527,7 @@ dialog.addEventListener('close',()=>{
 });
 
 function initWorker(){
-  const instance=new Worker('./worker.js?v=n1');
+  const instance=new Worker('./worker.js?v=gt1');
   worker=instance;
   const connectionError=()=>recover(engineReady?'The browser stopped the worker.':'WebAssembly could not load. Check your connection or browser support.');
   instance.onerror=()=>{ if(instance===worker) building?buildError():connectionError(); };
@@ -539,6 +565,10 @@ function initWorker(){
       const match=last.message?.match(/^(\d+):(\d+):/);
       highlight(match?Number(match[1]):undefined);
       render();
+      if(startGates){
+        startGates=false;
+        showGateSizes(queryView.get('step'));
+      }
       if(startBuild){
         startBuild=false;
         if(last.automata)showBuild(queryView.get('step'));
@@ -667,6 +697,7 @@ document.addEventListener('click',e=>{
   if(b.dataset.engine){choose(b.dataset.engine);return;}
   if(b.dataset.size){choose(b.dataset.method||backend,Number(b.dataset.size));return;}
   if(b.dataset.line){jumpToLine(+b.dataset.line);return;}
+  if(b.dataset.action==='gate-sizes'){showGateSizes();return;}
   if(b.dataset.action==='construction'){showBuild();return;}
   if(b.hasAttribute('data-ac-trace')){dialog.close();view('trace');return;}
   if(b.dataset.action==='switch-swta'){choose('swta');return;}

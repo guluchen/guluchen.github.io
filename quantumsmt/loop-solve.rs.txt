@@ -8,22 +8,43 @@ use stream::{Kernel, Meter};
 const MAX_CELLS: usize = 16_777_216;
 const TREE_CELLS: usize = 48_000_000;
 const MAX_WIDTH: usize = 2_000_000;
-pub(in crate::qpf) fn solve(n: usize, q: &Query, dense: bool) -> Result<Value, String> {
+fn plan(n: usize, q: &Query, dense: bool) -> Result<predicate::Plan, String> {
     if n > MAX_WIDTH {
         return Err(
             "Execution limit: The level storage budget permits up to 2,000,000 sites.".into(),
         );
     }
     let p = predicate::plan(n, q)?;
+    if !dense && n * p.terms.len() > TREE_CELLS {
+        return Err("Execution limit: The factored tree register exceeds the rule budget.".into());
+    }
+    Ok(p)
+}
+
+// Only needed when irregular programs exceed a compressed transport window.
+// Use the same validated term plan, reverse iterator and reduction kernel.
+// The existing SAT/UNSAT result and its measured time are never replaced.
+pub(in crate::qpf) fn gate_window(n: usize, q: &Query, first: usize) -> Result<Value, String> {
+    if !(1..=stream::GATES as usize).contains(&first) {
+        return Err("Invalid action number.".into());
+    }
+    let p = plan(n, q, false)?;
+    let mut meter = Meter::default();
+    meter.history = history::History::start_at(first);
+    for i in 0..p.terms.len() {
+        let _column = meter.factor::<columns::Trees>(n, &p, i)?;
+    }
+    Ok(meter.history.report())
+}
+
+pub(in crate::qpf) fn solve(n: usize, q: &Query, dense: bool) -> Result<Value, String> {
+    let p = plan(n, q, dense)?;
     let cap = (MAX_CELLS / p.terms.len()).ilog2() as usize;
     if dense && n > cap {
         return Ok(
             json!({"status":"LIMIT","programLimit":true,"maxN":cap,"n":n,"terms":p.terms.len(),
             "message":"The explicit J array exceeds the coordinate budget."}),
         );
-    }
-    if !dense && n * p.terms.len() > TREE_CELLS {
-        return Err("Execution limit: The factored tree register exceeds the rule budget.".into());
     }
     if dense {
         reduce::<dense::State>(n, q, p, true, cap)
@@ -112,6 +133,9 @@ fn reduce<K: Kernel>(
     out["qubits"] = json!((1..=n.min(8)).map(|i| i.to_string()).collect::<Vec<_>>());
     out["encoded"] = json!(basis.is_empty());
     meter.report(&mut plan.meta, dense);
+    if !dense {
+        debug_assert_eq!(plan.meta["history"]["final"], cells);
+    }
     plan.meta["maxN"] = json!(cap);
     plan.meta["rule"] = json!(if dense {
         "Explicit QPF columns"

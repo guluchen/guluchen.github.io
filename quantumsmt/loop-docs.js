@@ -26,14 +26,18 @@ def Bell() {
 <p>Both backends distribute gates over additive terms. Each term keeps a vector vᵢ and a weight λᵢ. A gate changes vᵢ to U†vᵢ. In an indexed circuit the SWTA stores the vector as a coherent sum of product trees. The weight automaton stores one signed coefficient per term. Matrix stores every computational-basis coordinate of each vector.</p>
 <p>After each gate or transfer the SWTA canonicalizes affected rules and combines identical paths inside a vector. Local invertible gates can update a rule in place. The reduction preserves amplitudes, including phases. A column of J stays a single column when its path count changes.</p>
 <p>Both backends form G = J†J and T = GDG, then use TracePos with Z3. The final matrices are explicit in the number of terms. Many independent terms or many product paths can make a circuit expensive even when it has few qubits.</p>
+<h4>SWTA size after each gate</h4>
+<p>Open <strong>SWTA size after each gate</strong> from Result or Solver trace. Use Step to select an action, or the path change arrows to find a split or a merge. A transfer is shown separately and has no gate number. The plot shows the maximum number of stored binary rules per interval. The table and CSV give the exact values at each step.</p>
+<p>Each vector is stored as a sum of product paths. Each path stores one binary rule per qubit. For example, four paths on a million qubits use four million one-byte rule positions. H on one qubit updates just four positions. A split can copy an entire path. <strong>This vector</strong> counts the vector being updated in each row. <strong>All vectors so far</strong> adds the ones already built.</p>
+<p>Each gate is executed before its size is recorded. The Rust worker packs sequences of observations with matching fields and constant increments. The solve time includes recording. Opening the table and exporting CSV are separate. An irregular trace that exceeds one window can be inspected by replaying the same program in a separate worker.</p>
 <h4>Checking times</h4>
 <p>Open <strong>Compare sizes</strong> to benchmark the same program. Each row changes only the <code>qubits</code> declaration. Select Run all to start the comparison. Each measured time covers one solve and result conversion in a browser worker. Module loading is excluded. Each backend reports its own verdict. Memory marks a skipped dense allocation. A limit or timeout does not establish a verdict.</p>`;
 
 const files=[
  ['parser','QPF parser'],['loop-procedures','Macro expansion'],['loop-syntax','Gates and loops'],
- ['loop-predicate','Additive normal form'],['loop-stream','Reverse traversal'],['loop-columns','SWTA rules and reduction'],
+ ['loop-predicate','Additive normal form'],['loop-stream','Reverse traversal'],['loop-history','Gate sizes'],['loop-columns','SWTA rules and reduction'],
  ['loop-dense','Matrix gate operations'],['product','Two-tape product'],['automata','SWTA level'],['loop-solve','J, D and G'],['tree','Weight automaton and GDG'],
  ['qsmt','PosDir, TracePos and Lift'],['simplify','Z3 simplification'],['browser','WebAssembly entry points']
 ];
 export const loopSourceLinks=`<h4>Rust sources in this build</h4><p class="loop-sources">${files.map(([file,label])=>
-  '<a href="./'+file+'.rs.txt?v=n1" target="_blank" rel="noopener">'+label+'</a>').join('')}</p>`;
+  '<a href="./'+file+'.rs.txt?v=gt1" target="_blank" rel="noopener">'+label+'</a>').join('')}</p>`;
