@@ -1,0 +1,183 @@
+//! Sparse fixed-length two-tape WFA. Each edge carries (row symbol, column
+//! symbol). A matrix product synchronizes and sums out the middle symbol.
+use crate::swta::{automata::Level, numbers::Number};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+// State IDs are local to one depth. The initial and final states are 0.
+// Keys are [source, row symbol, column symbol, target].
+type Edges = BTreeMap<[usize; 4], Number>;
+
+fn emit<K: Ord>(edges: &mut BTreeMap<K, Number>, key: K, weight: Number) {
+    if weight.is_zero() {
+        return;
+    }
+    let sum = if let Some(previous) = edges.get(&key) {
+        previous + &weight
+    } else {
+        weight
+    };
+    if sum.is_zero() {
+        edges.remove(&key);
+    } else {
+        edges.insert(key, sum);
+    }
+}
+
+#[derive(Clone)]
+pub struct Wfa(Vec<Edges>);
+
+/// One column per root color. The suffix color is forced at every level.
+pub fn columns(levels: &[Level]) -> Option<Wfa> {
+    let mut j = Vec::new();
+    for level in levels {
+        let mut je = Edges::new();
+        for (s, row) in level.swta.iter().enumerate() {
+            for (color, rule) in row.iter().enumerate() {
+                for (bit, form) in rule.as_ref()?.iter().enumerate() {
+                    for (t, weight) in form {
+                        emit(&mut je, [s, bit, color, *t], weight.clone());
+                    }
+                }
+            }
+        }
+        j.push(je);
+    }
+    Some(Wfa(j))
+}
+
+impl Wfa {
+    /// For root-colored SWTA every suffix label is (0,0). Contract all
+    /// such paths bottom up, then read the two root colors. In particular
+    /// this sums interfering paths instead of picking one accepting run.
+    pub(crate) fn root_table(&self, colors: usize) -> Vec<Vec<Number>> {
+        let mut tail = BTreeMap::from([(0, Number::one())]);
+        for layer in self.0[1..].iter().rev() {
+            let mut next = BTreeMap::new();
+            for (&[s, i, j, t], w) in layer {
+                debug_assert_eq!((i, j), (0, 0));
+                if let Some(z) = tail.get(&t) {
+                    emit(&mut next, s, w * z);
+                }
+            }
+            tail = next;
+        }
+        let mut data = vec![vec![Number::zero(); colors]; colors];
+        for (&[s, i, j, t], w) in &self.0[0] {
+            debug_assert_eq!(s, 0);
+            if let Some(z) = tail.get(&t) {
+                data[i][j] = &data[i][j] + &(w * z);
+            }
+        }
+        data
+    }
+
+    pub fn adjoint(&self) -> Self {
+        Self(
+            self.0
+                .iter()
+                .map(|layer| {
+                    layer
+                        .iter()
+                        .map(|(&[s, x, w, t], a)| ([s, w, x, t], a.conj()))
+                        .collect()
+                })
+                .collect(),
+        )
+    }
+
+    /// The count records contributions before projecting the middle symbol.
+    pub fn product(&self, other: &Self) -> (Self, usize) {
+        assert_eq!(self.0.len(), other.0.len());
+        let mut states = BTreeMap::from([((0, 0), 0)]);
+        let mut layers = vec![];
+        let mut contributions = 0;
+        for (left, right) in self.0.iter().zip(&other.0) {
+            let mut next = BTreeMap::new();
+            let mut edges = Edges::new();
+            let max = usize::MAX;
+            for (&(l, r), &src) in &states {
+                for (&[_, u, k, lt], a) in left.range([l, 0, 0, 0]..=[l, max, max, max]) {
+                    for (&[_, _, v, rt], b) in right.range([r, k, 0, 0]..=[r, k, max, max]) {
+                        let id = next.len();
+                        let dst = *next.entry((lt, rt)).or_insert(id);
+                        emit(&mut edges, [src, u, v, dst], a * b);
+                        contributions += 1;
+                    }
+                }
+            }
+            let live: BTreeSet<_> = edges.keys().map(|e| e[3]).collect();
+            next.retain(|_, id| live.contains(id));
+            states = next;
+            layers.push(edges);
+        }
+        debug_assert!(states.is_empty() || states == BTreeMap::from([((0, 0), 0)]));
+        (Self(layers), contributions)
+    }
+
+    /// Merge exactly identical suffix behaviors. This is not general rank
+    /// minimization. Parallel edges with the same full key are added.
+    pub fn share_suffixes(&self) -> Self {
+        self.merge_suffixes().prune_unreachable()
+    }
+
+    // After incoming edges cancel, a merged suffix may still be stored.
+    fn merge_suffixes(&self) -> Self {
+        let mut redirect = BTreeMap::from([(0, 0)]);
+        let mut out = vec![];
+        for layer in self.0.iter().rev() {
+            let mut grouped: BTreeMap<usize, Edges> = BTreeMap::new();
+            for (&[src, i, j, dst], w) in layer {
+                if let Some(&t) = redirect.get(&dst) {
+                    emit(grouped.entry(src).or_default(), [0, i, j, t], w.clone());
+                }
+            }
+            let mut distinct = HashMap::new();
+            let mut merged = Edges::new();
+            redirect.clear();
+            for (s, row) in grouped {
+                if row.is_empty() {
+                    continue;
+                }
+                let id = distinct.len();
+                let group = *distinct.entry(row.clone()).or_insert_with(|| {
+                    for ([_, i, j, t], w) in row {
+                        merged.insert([id, i, j, t], w);
+                    }
+                    id
+                });
+                redirect.insert(s, group);
+            }
+            out.push(merged);
+        }
+        out.reverse();
+        Self(out)
+    }
+
+    fn prune_unreachable(mut self) -> Self {
+        let mut reachable = BTreeSet::from([0]);
+        for layer in &mut self.0 {
+            layer.retain(|key, _| reachable.contains(&key[0]));
+            reachable = layer.keys().map(|key| key[3]).collect();
+        }
+        self
+    }
+
+    /// Reachable states and nonzero edges, counting the start even if no
+    /// path reaches the final layer. The input length is always self.0.len().
+    pub fn size(&self) -> (usize, usize) {
+        let mut active = BTreeSet::from([0]);
+        let (mut states, mut transitions) = (1, 0);
+        for level in &self.0 {
+            let mut next = BTreeSet::new();
+            for [s, _, _, t] in level.keys() {
+                if active.contains(s) {
+                    transitions += 1;
+                    next.insert(*t);
+                }
+            }
+            states += next.len();
+            active = next;
+        }
+        (states, transitions)
+    }
+}

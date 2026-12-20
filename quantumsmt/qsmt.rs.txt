@@ -1,0 +1,565 @@
+//! Exact QSMT for a sum of weighted, full-register rank-one terms.
+//!
+//! Give Z3 real parameters and quantifier-free polynomial constraints.
+//! Weights and the real and imaginary parts of amplitudes are real
+//! polynomials, with all free variables included in the parameter list.
+
+pub mod qpf;
+mod simplify;
+pub mod swta;
+
+use z3::{
+    Model, SatResult, Solver,
+    ast::{Ast, Bool, Real},
+};
+
+fn integer(value: i64) -> Real {
+    Real::from_rational(value, 1)
+}
+
+#[derive(Clone, Debug)]
+pub struct Complex {
+    pub re: Real,
+    pub im: Real,
+}
+
+impl Complex {
+    fn simplified(self) -> Self {
+        Self {
+            re: self.re.simplify(),
+            im: self.im.simplify(),
+        }
+    }
+
+    pub fn real(re: Real) -> Self {
+        Self { re, im: integer(0) }
+    }
+
+    fn zero() -> Self {
+        Self::real(integer(0))
+    }
+
+    fn conj(&self) -> Self {
+        Self {
+            re: self.re.clone(),
+            im: -&self.im,
+        }
+    }
+
+    fn add(&self, other: &Self) -> Self {
+        Self {
+            re: &self.re + &other.re,
+            im: &self.im + &other.im,
+        }
+    }
+
+    fn mul(&self, other: &Self) -> Self {
+        Self {
+            re: &self.re * &other.re - &self.im * &other.im,
+            im: &self.re * &other.im + &self.im * &other.re,
+        }
+    }
+
+    fn scale(&self, scale: &Real) -> Self {
+        Self {
+            re: &self.re * scale,
+            im: &self.im * scale,
+        }
+    }
+
+    fn abs_squared(&self) -> Real {
+        &self.re * &self.re + &self.im * &self.im
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Nomial {
+    pub weight: Real,
+    pub amplitudes: Vec<Complex>,
+}
+
+#[derive(Debug)]
+pub struct Witness {
+    pub valuation: Vec<Real>,
+    /// Divide these amplitudes by the square root of norm_squared.
+    pub amplitudes: Vec<Complex>,
+    pub norm_squared: Real,
+    pub expectation: Real,
+}
+
+#[derive(Debug)]
+pub enum Outcome {
+    Sat(Witness),
+    Unsat,
+    Unknown(String),
+}
+
+#[derive(Debug)]
+pub struct Report {
+    pub outcome: Outcome,
+    pub blocked_regions: usize,
+}
+
+fn inner(left: &[Complex], right: &[Complex]) -> Complex {
+    let zero = integer(0);
+    left.iter()
+        .zip(right)
+        .filter(|(a, b)| (a.re != zero || a.im != zero) && (b.re != zero || b.im != zero))
+        .fold(Complex::zero(), |sum, (a, b)| sum.add(&a.conj().mul(b)))
+}
+
+type Matrix = Vec<Vec<Complex>>;
+
+fn hermitian(size: usize, entry: impl Fn(usize, usize) -> Complex) -> Matrix {
+    let mut matrix = vec![vec![Complex::zero(); size]; size];
+    for i in 0..size {
+        let (row, below) = matrix[i..].split_first_mut().unwrap();
+        row[i] = entry(i, i);
+        for (j, other) in (i + 1..).zip(below) {
+            row[j] = entry(i, j);
+            other[i] = row[j].conj();
+        }
+    }
+    matrix
+}
+
+fn gram_matrix(terms: &[Nomial]) -> Matrix {
+    hermitian(terms.len(), |i, j| {
+        inner(&terms[i].amplitudes, &terms[j].amplitudes)
+    })
+}
+
+fn form_from_gram(terms: &[Nomial], gram: &Matrix) -> Matrix {
+    // T = G diag(weights) G, where G is the Gram matrix of the term vectors.
+    hermitian(terms.len(), |i, j| {
+        terms
+            .iter()
+            .enumerate()
+            .fold(Complex::zero(), |sum, (k, term)| {
+                sum.add(&gram[i][k].mul(&gram[k][j]).scale(&term.weight))
+            })
+    })
+}
+
+fn reduced_form(terms: &[Nomial]) -> Matrix {
+    form_from_gram(terms, &gram_matrix(terms))
+}
+
+fn basis(size: usize, index: usize) -> Vec<Complex> {
+    let mut result = vec![Complex::zero(); size];
+    result[index] = Complex::real(integer(1));
+    result
+}
+
+// Indices refer to the remaining coordinates at that depth. The web trace
+// maps them back to the original columns of J.
+enum Step {
+    Diagonal(usize, Real),
+    Pivot(usize, Real),
+    Pair(usize, usize, Complex),
+    Zero,
+}
+
+// Fig. 4, with each entry stored as an exact numerator and a denominator
+// known positive on the current trace. Initially every denominator is 1.
+// At a negative pivot a, multiplying denominators by -num(a) preserves
+// that invariant. Sign tests on numerators are the polynomial guards of
+// Figs. 5–6. The earlier pivot tests are retained, even after cancellation.
+#[derive(Clone)]
+struct Entry {
+    num: Complex,
+    den: Real,
+}
+impl Entry {
+    fn value(&self) -> Complex {
+        if self.den.as_rational() == Some((1, 1)) {
+            return self.num.clone();
+        }
+        Complex {
+            re: (&self.num.re / &self.den).simplify(),
+            im: (&self.num.im / &self.den).simplify(),
+        }
+    }
+    fn zero(&self) -> bool {
+        self.num.re.as_rational() == Some((0, 1)) && self.num.im.as_rational() == Some((0, 1))
+    }
+    fn schur(&self, x: &Self, y: &Self, p: &Self, simp: &simplify::Simplifier) -> Self {
+        // S_ij = E_ij - R_ik R_kj / R_kk. A structurally zero
+        // product leaves the original expression and denominator intact.
+        if x.zero() || y.zero() {
+            return self.clone();
+        }
+        let a = (-&p.num.re).simplify();
+        let product = x.num.mul(&y.num);
+        let (num, den) = if x.den == self.den && y.den == p.den {
+            (
+                self.num.scale(&a).add(&product),
+                (&self.den * &a).simplify(),
+            )
+        } else {
+            let left = (&a * &x.den * &y.den).simplify();
+            let right = (&self.den * &p.den).simplify();
+            (
+                self.num.scale(&left).add(&product.scale(&right)),
+                (&self.den * &left).simplify(),
+            )
+        };
+        let mut result = Self {
+            num: simp.complex(num),
+            den,
+        };
+        if result.den.as_rational().is_some() || result.zero() {
+            if !result.zero() {
+                result.num = result.value();
+            }
+            result.den = integer(1);
+        }
+        result
+    }
+}
+
+fn positive_direction(
+    form: &Matrix,
+    observe: &mut impl FnMut(Bool) -> Result<bool, String>,
+    steps: &mut Vec<Step>,
+) -> Result<Option<Vec<Complex>>, String> {
+    let size = form.len();
+    let simp = simplify::Simplifier::new();
+    let mut r: Vec<Vec<Entry>> = form
+        .iter()
+        .map(|row| {
+            row.iter()
+                .map(|z| Entry {
+                    num: simp.complex(z.clone()),
+                    den: integer(1),
+                })
+                .collect()
+        })
+        .collect();
+    let mut live: Vec<usize> = (0..size).collect();
+    let mut pivots = vec![];
+    let mut c = vec![Complex::zero(); size];
+    'reduce: loop {
+        for (i, &k) in live.iter().enumerate() {
+            if observe(r[k][k].num.re.gt(integer(0)))? {
+                steps.push(Step::Diagonal(i, r[k][k].value().re));
+                c[k] = Complex::real(integer(1));
+                break 'reduce;
+            }
+        }
+        for (i, &k) in live.iter().enumerate() {
+            if !observe(r[k][k].num.re.lt(integer(0)))? {
+                continue;
+            }
+            steps.push(Step::Pivot(i, r[k][k].value().re));
+            live.remove(i);
+            // Keep the pivot row unchanged for the return step.
+            for (pos, &u) in live.iter().enumerate() {
+                if r[u][k].zero() {
+                    continue;
+                }
+                for &v in &live[pos..] {
+                    if r[k][v].zero() {
+                        continue;
+                    }
+                    let z = r[u][v].schur(&r[u][k], &r[k][v], &r[k][k], &simp);
+                    if u != v {
+                        r[v][u] = Entry {
+                            num: z.num.conj().simplified(),
+                            den: z.den.clone(),
+                        };
+                    }
+                    r[u][v] = z;
+                }
+            }
+            pivots.push(k);
+            continue 'reduce;
+        }
+        for (i, &u) in live.iter().enumerate() {
+            for (j, &v) in live.iter().enumerate().skip(i + 1) {
+                if observe(r[u][v].num.abs_squared().gt(integer(0)))? {
+                    let z = r[u][v].value();
+                    steps.push(Step::Pair(i, j, z.clone()));
+                    c[u] = Complex::real(integer(1));
+                    c[v] = z.conj();
+                    break 'reduce;
+                }
+            }
+        }
+        steps.push(Step::Zero);
+        return Ok(None);
+    }
+    for k in pivots.into_iter().rev() {
+        let mut z = Complex::zero();
+        for &i in &live {
+            if !r[k][i].zero() {
+                z = z.add(&r[k][i].value().mul(&c[i]));
+            }
+        }
+        let pivot = r[k][k].value().re;
+        c[k] = Complex {
+            re: (-&z.re / &pivot).simplify(),
+            im: (-&z.im / &pivot).simplify(),
+        };
+        live.push(k);
+    }
+    Ok(Some(c))
+}
+
+fn evaluate<T: Ast + std::fmt::Display>(model: &Model, expression: &T) -> Result<T, String> {
+    model
+        .eval(expression, true)
+        .ok_or_else(|| format!("Z3 could not evaluate {expression}"))
+}
+
+fn truth(model: &Model, condition: &Bool) -> Result<bool, String> {
+    evaluate(model, condition)?
+        .as_bool()
+        .ok_or_else(|| format!("Z3 could not decide {condition} in its model"))
+}
+
+fn lift(
+    model: &Model,
+    parameters: &[Real],
+    terms: &[Nomial],
+    direction: &[Complex],
+) -> Result<Witness, String> {
+    let mut state = vec![Complex::zero(); terms[0].amplitudes.len()];
+    let zero = integer(0);
+    for (term, coordinate) in terms.iter().zip(direction) {
+        if coordinate.re == zero && coordinate.im == zero {
+            continue;
+        }
+        for (amplitude, entry) in state.iter_mut().zip(&term.amplitudes) {
+            *amplitude = amplitude.add(&entry.mul(coordinate));
+        }
+    }
+    let state: Vec<_> = state.into_iter().map(Complex::simplified).collect();
+    let norm_squared = evaluate(model, &inner(&state, &state).re.simplify())?;
+    let score = terms.iter().fold(integer(0), |sum, term| {
+        sum + &term.weight * inner(&term.amplitudes, &state).abs_squared()
+    });
+    let score = evaluate(model, &score.simplify())?;
+    if !truth(model, &norm_squared.gt(integer(0)))? || !truth(model, &score.gt(integer(0)))? {
+        return Err("The reconstructed state did not satisfy the query".into());
+    }
+    let expectation = evaluate(model, &(score / &norm_squared))?;
+    let amplitudes = state
+        .iter()
+        .map(|c| {
+            Ok(Complex {
+                re: evaluate(model, &c.re)?,
+                im: evaluate(model, &c.im)?,
+            })
+        })
+        .collect::<Result<_, String>>()?;
+    let valuation = parameters
+        .iter()
+        .map(|x| evaluate(model, x))
+        .collect::<Result<_, String>>()?;
+    Ok(Witness {
+        valuation,
+        amplitudes,
+        norm_squared,
+        expectation,
+    })
+}
+
+pub fn solve(
+    parameters: &[Real],
+    constraints: &[Bool],
+    terms: &[Nomial],
+) -> Result<Report, String> {
+    prepare(terms)?.solve(parameters, constraints)
+}
+
+/// A reduced quadratic form with the original factors needed to lift a witness.
+pub struct PreparedPredicate<'a> {
+    form: Matrix,
+    terms: &'a [Nomial],
+}
+
+/// Build the Gram reduction before entering the solver loop.
+pub fn prepare(terms: &[Nomial]) -> Result<PreparedPredicate<'_>, String> {
+    if let Some(first) = terms.first() {
+        let size = first.amplitudes.len();
+        if !size.is_power_of_two() || terms.iter().any(|t| t.amplitudes.len() != size) {
+            return Err("Term vectors must share a nonzero power-of-two dimension".into());
+        }
+    }
+    Ok(PreparedPredicate {
+        form: reduced_form(terms),
+        terms,
+    })
+}
+
+impl PreparedPredicate<'_> {
+    pub fn solve(&self, parameters: &[Real], constraints: &[Bool]) -> Result<Report, String> {
+        solve_reduced(&self.form, parameters, constraints, self.terms)
+    }
+}
+
+// Eq. (20) with an automaton-backed J. The returned direction and
+// the input columns encode Jc. Compute its normalization and expectation
+// in reduced coordinates without listing the 2^n entries of the state.
+fn lift_encoded(
+    model: &Model,
+    parameters: &[Real],
+    gram: &Matrix,
+    form: &Matrix,
+    c: &[Complex],
+) -> Result<Witness, String> {
+    let quadratic = |m: &Matrix| -> Result<Real, String> {
+        let mut s = Complex::zero();
+        for (i, x) in c.iter().enumerate() {
+            for (j, y) in c.iter().enumerate() {
+                s = s.add(&x.conj().mul(&m[i][j]).mul(y));
+            }
+        }
+        evaluate(model, &s.simplified().re)
+    };
+    let norm_squared = quadratic(gram)?;
+    let score = quadratic(form)?;
+    if !truth(model, &norm_squared.gt(integer(0)))? || !truth(model, &score.gt(integer(0)))? {
+        return Err("Invalid reconstructed direction in the encoded column space.".into());
+    }
+    let expectation = evaluate(model, &(score / &norm_squared))?;
+    let valuation = parameters
+        .iter()
+        .map(|v| evaluate(model, v))
+        .collect::<Result<_, _>>()?;
+    Ok(Witness {
+        valuation,
+        amplitudes: vec![],
+        norm_squared,
+        expectation,
+    })
+}
+
+fn solve_reduced(
+    form: &Matrix,
+    parameters: &[Real],
+    constraints: &[Bool],
+    terms: &[Nomial],
+) -> Result<Report, String> {
+    solve_traced(form, parameters, constraints, terms, None, |_, _, _, _| {
+        Ok(())
+    })
+}
+
+fn solve_traced(
+    form: &Matrix,
+    parameters: &[Real],
+    constraints: &[Bool],
+    terms: &[Nomial],
+    encoded_gram: Option<&Matrix>,
+    mut trial: impl FnMut(&Model, &[Bool], &[Step], Option<&[Complex]>) -> Result<(), String>,
+) -> Result<Report, String> {
+    let solver = Solver::new_for_logic("QF_NRA").expect("Z3 supports QF_NRA");
+    for constraint in constraints {
+        solver.assert(constraint);
+    }
+    let mut blocked_regions = 0;
+    let outcome = loop {
+        match solver.check() {
+            SatResult::Unsat => break Outcome::Unsat,
+            SatResult::Unknown => {
+                break Outcome::Unknown(solver.get_reason_unknown().unwrap_or_default());
+            }
+            SatResult::Sat => {
+                let model = solver
+                    .get_model()
+                    .ok_or("Z3 returned SAT without a model")?;
+                let mut trace = Vec::new();
+                let mut steps = Vec::new();
+                let direction = positive_direction(
+                    form,
+                    &mut |condition| {
+                        let condition = condition.simplify();
+                        let answer = truth(&model, &condition)?;
+                        trace.push(if answer { condition } else { condition.not() });
+                        Ok(answer)
+                    },
+                    &mut steps,
+                )?;
+                trial(&model, &trace, &steps, direction.as_deref())?;
+                if let Some(direction) = direction {
+                    let witness = if let Some(gram) = encoded_gram {
+                        lift_encoded(&model, parameters, gram, form, &direction)?
+                    } else {
+                        lift(&model, parameters, terms, &direction)?
+                    };
+                    break Outcome::Sat(witness);
+                }
+                solver.assert(Bool::and(&trace).not());
+                blocked_regions += 1;
+            }
+        }
+    };
+    Ok(Report {
+        outcome,
+        blocked_regions,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn check_positive_direction(form: Matrix) {
+        let direction = positive_direction(
+            &form,
+            &mut |test| Ok(test.simplify().as_bool().unwrap()),
+            &mut vec![],
+        )
+        .unwrap()
+        .unwrap();
+        let product: Vec<_> = form
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .zip(&direction)
+                    .fold(Complex::zero(), |sum, (entry, c)| sum.add(&entry.mul(c)))
+            })
+            .collect();
+        assert_eq!(
+            inner(&direction, &product)
+                .re
+                .gt(integer(0))
+                .simplify()
+                .as_bool(),
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn lifts_a_witness_through_a_negative_pivot() {
+        check_positive_direction(hermitian(2, |i, j| {
+            Complex::real(integer(if i == j { -1 } else { 2 }))
+        }));
+    }
+
+    #[test]
+    fn conjugates_an_imaginary_off_diagonal_entry() {
+        check_positive_direction(hermitian(2, |i, j| Complex {
+            re: integer(0),
+            im: integer(i64::from(i != j)),
+        }));
+    }
+
+    #[test]
+    fn blocks_both_nonpositive_regions_of_a_real_interval() {
+        let x = Real::new_const("x");
+        let report = solve(
+            std::slice::from_ref(&x),
+            &[x.ge(integer(0)), x.le(integer(1))],
+            &[Nomial {
+                weight: &x - integer(1),
+                amplitudes: vec![Complex::real(integer(1)), Complex::zero()],
+            }],
+        )
+        .unwrap();
+        assert!(matches!(report.outcome, Outcome::Unsat));
+        assert_eq!(report.blocked_regions, 2);
+    }
+}

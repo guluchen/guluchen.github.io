@@ -104,13 +104,8 @@ pub(super) fn parse_request(source: &str) -> Result<(Option<usize>, Query), Stri
             if parser.library.contains(name) {
                 return Err(parser.error(&format!("'{name}' is already a procedure name")));
             }
-            if parser.length.is_some()
-                && matches!(
-                    name,
-                    "EvenZ" | "EvenX" | "I" | "RingZ" | "ModZ" | "Input" | "circuit" | "def"
-                )
-            {
-                return Err(parser.error("reserved collective predicate"));
+            if parser.length.is_some() && matches!(name, "I" | "circuit" | "def") {
+                return Err(parser.error("reserved indexed predicate"));
             }
             parser.expect("=")?;
             let formula = parser.sum()?;
@@ -320,15 +315,13 @@ impl<'a> Parser<'a> {
             self.expect("*")?;
             return Ok(Formula::Scale(weight, self.prefix()?).into());
         }
-        if let (Some(value), Some(next)) = (self.peek(), self.tokens.get(self.position + 1)) {
-            if (is_integer(value) && matches!(next.text, "*" | "/"))
-                || (is_decimal(value) && next.text == "*")
-                || (is_name(value) && next.text == "*")
-            {
-                let weight = self.scalar_atom()?;
-                self.expect("*")?;
-                return Ok(Formula::Scale(weight, self.prefix()?).into());
-            }
+        if let (Some(value), Some(next)) = (self.peek(), self.tokens.get(self.position + 1))
+            && ((is_integer(value) && matches!(next.text, "*" | "/"))
+                || ((is_decimal(value) || is_name(value)) && next.text == "*"))
+        {
+            let weight = self.scalar_atom()?;
+            self.expect("*")?;
+            return Ok(Formula::Scale(weight, self.prefix()?).into());
         }
         self.primary()
     }
@@ -373,8 +366,6 @@ impl<'a> Parser<'a> {
             return Ok(expr);
         }
         if let Some(n) = self.length {
-            use super::collective::{Pattern, Predicate as P};
-            use super::program::Experiment as E;
             use loops::predicate::Indexed;
             let start = self.position;
             if self.tokens.get(start + 1).is_some_and(|t| t.text == "[") {
@@ -399,16 +390,12 @@ impl<'a> Parser<'a> {
                             bit: (symbol != "I").then_some(symbol == "1"),
                         },
                     };
-                    return Ok(Formula::Experiment(E::Indexed(qpf)).into());
+                    return Ok(Formula::Indexed(qpf).into());
                 }
                 let (ops, used) =
                     loops::read_prefix(self.source, &self.tokens[start..], &self.library, false)?;
                 self.position += used;
-                return Ok(Formula::Experiment(E::Indexed(Indexed::Pull(
-                    ops.into(),
-                    self.operand()?,
-                )))
-                .into());
+                return Ok(Formula::Indexed(Indexed::Pull(ops.into(), self.operand()?)).into());
             }
             let name = self.name()?;
             if (name == "circuit" || self.library.contains(name))
@@ -425,51 +412,21 @@ impl<'a> Parser<'a> {
                         text,
                     );
                 }
-                return Ok(Formula::Experiment(E::Indexed(Indexed::Pull(
-                    ops.into(),
-                    self.operand()?,
-                )))
-                .into());
+                return Ok(Formula::Indexed(Indexed::Pull(ops.into(), self.operand()?)).into());
             }
             if name == "circuit" || self.library.contains(name) {
-                self.library.legacy_result();
-                let (c, used) = loops::read(self.source, &self.tokens[start..], &self.library)?;
-                self.position = start + used;
-                return Ok(Formula::Experiment(E::Circuit(c.into())).into());
+                return Err(self.error("A gate sequence needs an explicit postcondition. Use F(args)(post) or circuit { ... }(post)"));
             }
-            if name == "Input" {
-                return Ok(Formula::Experiment(E::Input).into());
+            if self.peek() == Some("(") {
+                return Err(self.error(&format!(
+                    "unknown procedure '{name}'. Add def {name}(...) to this program"
+                )));
             }
-            let predicate = match name {
-                "I" => P::Identity,
-                "EvenX" => P::X,
-                "EvenZ" => P::Z(Pattern::Modulo(2, 0)),
-                "RingZ" => P::Z(Pattern::Ring),
-                "ModZ" => {
-                    self.expect("(")?;
-                    let m = self.natural()?.parse::<usize>().unwrap_or(usize::MAX);
-                    self.expect(",")?;
-                    let r = self.natural()?.parse::<usize>().unwrap_or(usize::MAX);
-                    if !(2..=8).contains(&m) || r >= m {
-                        return Err(self.error("ModZ(m,r) needs 2 ≤ m ≤ 8 and 0 ≤ r < m"));
-                    }
-                    self.expect(")")?;
-                    P::Z(Pattern::Modulo(m, r))
-                }
-                _ => {
-                    if self.peek() == Some("(") {
-                        return Err(self.error(&format!(
-                            "unknown procedure '{name}'. Add def {name}(...) to this program"
-                        )));
-                    }
-                    return self.definitions.get(name).cloned().ok_or_else(|| {
-                        self.error(
-                        "use EvenZ, ModZ(m,r), RingZ, EvenX, I or a defined predicate after qubits",
-                    )
-                    });
-                }
-            };
-            return Ok(Formula::Collective(predicate).into());
+            return self.definitions.get(name).cloned().ok_or_else(|| {
+                self.error(&format!(
+                    "unknown predicate '{name}'. Use an explicit QPF predicate"
+                ))
+            });
         }
         if matches!(self.peek(), Some("0" | "1")) {
             let bit = self.bit()?;

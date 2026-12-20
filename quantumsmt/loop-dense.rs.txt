@@ -1,0 +1,209 @@
+//! Explicit 2^n state vector. Each slot is an ID for an exact complex
+//! amplitude. Interning repeated numbers does not omit any coordinates,
+//! iterations or gates. This kernel does not call the tree executor.
+use super::stream::{Instruction, Kernel};
+use super::*;
+use crate::swta::numbers::{Number, h, integer as exact};
+use std::collections::HashMap;
+
+type Id = u32;
+const MAX_VALUES: usize = 32_768;
+struct Table {
+    values: Vec<Number>,
+    map: HashMap<Number, Id>,
+    twists: Vec<[Id; 8]>,
+    // Direct-mapped cache for a single 2x2 butterfly on a pair of
+    // amplitudes. Verify both IDs before using the cached answer.
+    pairs: Vec<([Id; 2], [Id; 2])>,
+}
+impl Table {
+    fn new() -> Self {
+        Self {
+            values: vec![Number::zero(), Number::one()],
+            map: HashMap::from([(Number::zero(), 0), (Number::one(), 1)]),
+            twists: vec![[0; 8], [0; 8]],
+            pairs: vec![([0; 2], [0; 2]); 512],
+        }
+    }
+    fn put(&mut self, x: Number) -> Result<Id, String> {
+        if let Some(&i) = self.map.get(&x) {
+            return Ok(i);
+        }
+        let k = self.values.len();
+        if k >= MAX_VALUES {
+            return Err(
+                "Demo limit: more than 32,768 distinct exact amplitude values in the explicit run."
+                    .into(),
+            );
+        }
+        self.values.push(x.clone());
+        self.map.insert(x, k as Id);
+        self.twists.push([0; 8]);
+        Ok(k as Id)
+    }
+    #[inline]
+    fn had(&mut self, a: Id, b: Id) -> Result<[Id; 2], String> {
+        let k = (a.wrapping_mul(71) ^ b) & 511;
+        let (args, res) = self.pairs[k as usize];
+        if args == [a, b] {
+            return Ok(res);
+        }
+        let v = &self.values[a as usize];
+        let w = &self.values[b as usize];
+        let left = &(v + w) * &h();
+        let right = &(v + &(w * &exact(-1))) * &h();
+        let result = [self.put(left)?, self.put(right)?];
+        self.pairs[k as usize] = ([a, b], result);
+        Ok(result)
+    }
+    #[inline]
+    fn phase(&mut self, x: Id, t: u8) -> Result<Id, String> {
+        if x == 0 || t == 0 {
+            return Ok(x);
+        }
+        let id = self.twists[x as usize][t as usize];
+        if id != 0 {
+            return Ok(id);
+        }
+        let z = match t {
+            1 => &h() * &(&Number::one() + &Number::i()),
+            2 => Number::i(),
+            3 => &h() * &(&exact(-1) + &Number::i()),
+            4 => exact(-1),
+            5 => &h() * &(&exact(-1) + &Number::i().conj()),
+            6 => Number::i().conj(),
+            7 => &h() * &(&Number::one() + &Number::i().conj()),
+            _ => return Err("Unexpected phase.".into()),
+        };
+        let out = self.put(&self.values[x as usize] * &z)?;
+        self.twists[x as usize][t as usize] = out;
+        self.twists[out as usize][(8 - t) as usize] = x;
+        Ok(out)
+    }
+}
+pub(super) struct State {
+    width: usize,
+    v: Vec<Id>,
+    t: Table,
+}
+impl Kernel for State {
+    fn size(&self) -> usize {
+        self.v.len()
+    }
+    fn basis(n: usize, term: &predicate::Term) -> Self {
+        let mut v = vec![0; 1 << n];
+        let mut k = 0;
+        for &(i, j, bit) in &term.seed {
+            if bit {
+                for pos in i..=j {
+                    k |= 1 << (n - pos);
+                }
+            }
+        }
+        v[k] = 1;
+        Self {
+            width: n,
+            v,
+            t: Table::new(),
+        }
+    }
+    fn transfer(&mut self, i: usize, to: bool, from: bool) -> Result<(), String> {
+        let stride = 1 << (self.width - 1 - i);
+        for pair in self.v.chunks_exact_mut(2 * stride) {
+            let (l, r) = pair.split_at_mut(stride);
+            for (a, b) in l.iter_mut().zip(r) {
+                let x = if from { *b } else { *a };
+                [*a, *b] = if to { [0, x] } else { [x, 0] };
+            }
+        }
+        Ok(())
+    }
+    fn dot(&self, other: &Self) -> Result<Number, String> {
+        let mut pairs = HashMap::new();
+        for (&a, &b) in self.v.iter().zip(&other.v) {
+            if a != 0 && b != 0 {
+                *pairs.entry((a, b)).or_insert(0i64) += 1;
+            }
+        }
+        let mut out = Number::zero();
+        for ((a, b), k) in pairs {
+            out = &out
+                + &(&(&self.t.values[a as usize].conj() * &other.t.values[b as usize]) * &exact(k));
+        }
+        Ok(out)
+    }
+    fn amplitude(&self, word: usize) -> Result<Number, String> {
+        Ok(self.t.values[self.v[word] as usize].clone())
+    }
+    fn summary(&self) -> Value {
+        json!({"cells":self.v.len(),"values":self.t.values.len()})
+    }
+    fn adjoint(&mut self, g: &Instruction<'_>) -> Result<(), String> {
+        let [i, j] = g.at;
+        let a = 1usize << (self.width - 1 - i);
+        let b = 1usize << (self.width - 1 - j);
+        match g.op {
+            H | X | Y => {
+                for pair in self.v.chunks_exact_mut(a * 2) {
+                    let (l, r) = pair.split_at_mut(a);
+                    for (x, y) in l.iter_mut().zip(r) {
+                        match g.op {
+                            H => [*x, *y] = self.t.had(*x, *y)?,
+                            X => std::mem::swap(x, y),
+                            _ => [*x, *y] = [self.t.phase(*y, 6)?, self.t.phase(*x, 2)?],
+                        }
+                    }
+                }
+            }
+            Rz(k) => {
+                let u = k.rem_euclid(8) as u8;
+                for pair in self.v.chunks_exact_mut(a * 2) {
+                    let (l, r) = pair.split_at_mut(a);
+                    for x in l {
+                        *x = self.t.phase(*x, u)?;
+                    }
+                    for y in r {
+                        *y = self.t.phase(*y, (8 - u) & 7)?;
+                    }
+                }
+            }
+            S | T | Z => {
+                let t = match g.op {
+                    S => 6,
+                    T => 7,
+                    _ => 4,
+                };
+                for pair in self.v.chunks_exact_mut(a * 2) {
+                    for x in &mut pair[a..] {
+                        *x = self.t.phase(*x, t)?;
+                    }
+                }
+            }
+            Cnot | Swap => {
+                let to = if matches!(g.op, Cnot) { b } else { a | b };
+                for k in 0..self.v.len() {
+                    if k & (a | b) == a {
+                        self.v.swap(k, k ^ to);
+                    }
+                }
+            }
+            Cz | Cp(..) => {
+                let mask = a | b;
+                let mut t = if matches!(g.op, Cz) { 4 } else { 0 };
+                for (k, x) in self.v.iter_mut().enumerate() {
+                    if k & mask == mask && *x != 0 {
+                        if t == 0 {
+                            t = g.adjoint_phase()?;
+                        }
+                        *x = self.t.phase(*x, t)?;
+                    }
+                }
+            }
+            Mcz => {
+                let x = self.v.last_mut().unwrap();
+                *x = self.t.phase(*x, 4)?;
+            }
+        }
+        Ok(())
+    }
+}

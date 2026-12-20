@@ -1,0 +1,13 @@
+//! At each level a color selects a column prefix. A bit selects an
+//! amplitude prefix. Thus a colored SWTA is already a representation of J.
+//! The WFA reads just the colors and represents the diagonal of D.
+use crate::swta::numbers::Number;
+
+pub type Form = Vec<(usize, Number)>;
+pub type Rule = [Form; 2];
+
+#[derive(Clone)]
+pub struct Level {
+    // transitions[state][color], with explicit zero-weight successors.
+    pub swta: Vec<Vec<Option<Rule>>>,
+}

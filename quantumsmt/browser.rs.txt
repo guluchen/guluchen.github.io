@@ -1,0 +1,535 @@
+//! Bounded, traceable browser entrypoint for Prof. Mingsheng Ying's QSMT
+//! (arXiv:2612.00595, §6.2). Shares parsing, reduction, PosDir, Z3 and Lift
+//! with the command-line implementation. Only presentation rounds values.
+use super::{Formula, normalize, parser, tree};
+use crate::{Complex, Matrix, Nomial, Outcome, Step, evaluate, hermitian, integer, solve_traced};
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use z3::{
+    Model,
+    ast::{Ast, Bool, Real},
+};
+
+const QUBITS: usize = 19;
+const COLUMNS: usize = 1024;
+const TRIALS: usize = 48;
+pub(super) const MATRIX_PREVIEW: usize = 12;
+const STATE_PREVIEW: usize = 256;
+
+type Support<'a> = BTreeSet<&'a str>;
+
+// Bound the *expanded* expression, including padding and repeated aliases,
+// before allocating any full-register identity or tensor product.
+fn budget<'a>(
+    formula: &'a Formula,
+    left: &mut usize,
+    depth: usize,
+) -> Result<(Support<'a>, usize), String> {
+    if depth > 100 || *left == 0 {
+        return Err("Demo limit: formula is too deep or has too many expanded definitions.".into());
+    }
+    *left -= 1;
+    let (qubits, size) = match formula {
+        Formula::Indexed(_) => {
+            return Err("An indexed predicate needs a qubits declaration.".into());
+        }
+        Formula::Atom(_, q) => (BTreeSet::from([q.as_str()]), 1),
+        Formula::Identity(q) => {
+            if q.len() > QUBITS {
+                return Err(format!("Demo limit: {QUBITS} qubits."));
+            }
+            (q.iter().map(String::as_str).collect(), 1 << q.len())
+        }
+        Formula::Scale(_, expr) | Formula::Apply(_, _, expr) => budget(expr, left, depth + 1)?,
+        Formula::Complement(expr) => {
+            let (s, n) = budget(expr, left, depth + 1)?;
+            let m = n + (1 << s.len());
+            (s, m)
+        }
+        Formula::Add(a, b) | Formula::Tensor(a, b) => {
+            let (sa, na) = budget(a, left, depth + 1)?;
+            let (sb, nb) = budget(b, left, depth + 1)?;
+            let all: Support = sa.union(&sb).copied().collect();
+            let n = if matches!(formula, Formula::Tensor(..)) {
+                na * nb
+            } else {
+                (na << (all.len() - sa.len())) + (nb << (all.len() - sb.len()))
+            };
+            (all, n)
+        }
+    };
+    if qubits.len() > QUBITS {
+        return Err(format!("Demo limit: {QUBITS} qubits."));
+    }
+    if size > COLUMNS || size > (1usize << 19) >> qubits.len() {
+        return Err(format!(
+            "Demo limit: {COLUMNS} columns and 524,288 amplitude slots after identity expansion."
+        ));
+    }
+    Ok((qubits, size))
+}
+
+pub(super) fn scalar(x: &Real) -> String {
+    match x.as_rational() {
+        Some((n, 1)) => n.to_string(),
+        Some((n, d)) => format!("{n}/{d}"),
+        None => x.to_string(),
+    }
+}
+
+fn pair(value: &Complex) -> [String; 2] {
+    [scalar(&value.re), scalar(&value.im)]
+}
+fn eval_pair(model: &Model, value: &Complex) -> Result<[String; 2], String> {
+    Ok([
+        scalar(&evaluate(model, &value.re)?),
+        scalar(&evaluate(model, &value.im)?),
+    ])
+}
+
+fn matrix(model: &Model, values: &Matrix) -> Result<Value, String> {
+    let preview = values
+        .iter()
+        .take(MATRIX_PREVIEW)
+        .map(|row| {
+            row.iter()
+                .take(MATRIX_PREVIEW)
+                .map(|z| eval_pair(model, z))
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(json!(preview))
+}
+
+pub(super) fn inputs(model: &Model, params: &[(String, Real)]) -> Result<Value, String> {
+    let pairs = params
+        .iter()
+        .map(|(name, r)| Ok((name, scalar(&evaluate(model, r)?))))
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok(json!(pairs))
+}
+
+fn sparse(model: &Model, v: &[Complex], basis: Option<&[usize]>) -> Result<Value, String> {
+    let mut out = Vec::new();
+    let zero = integer(0);
+    for (i, z) in v.iter().enumerate() {
+        if basis.is_some() && out.len() == STATE_PREVIEW {
+            break;
+        }
+        if z.re == zero && z.im == zero {
+            continue;
+        }
+        let a = eval_pair(model, z)?;
+        if a[0] != "0" || a[1] != "0" {
+            out.push((basis.map_or(i, |b| b[i]), a));
+        }
+    }
+    Ok(json!(out))
+}
+
+fn steps_json(model: &Model, steps: &[Step], size: usize) -> Result<Value, String> {
+    let mut indices: Vec<usize> = (1..=size).collect();
+    let mut out = Vec::new();
+    for step in steps {
+        out.push(match step {
+            Step::Pivot(i, a) => json!(["pivot", indices.remove(*i), scalar(&evaluate(model, a)?)]),
+            Step::Diagonal(i, a) => json!(["positive", indices[*i], scalar(&evaluate(model, a)?)]),
+            Step::Pair(i, j, z) => json!(["pair", indices[*i], indices[*j], eval_pair(model, z)?]),
+            Step::Zero => json!(["zero", indices.len()]),
+        });
+    }
+    Ok(json!(out))
+}
+
+fn guard(trace: &[Bool]) -> String {
+    let gamma = Bool::and(trace).simplify().to_string();
+    if gamma.len() > 4096 {
+        format!("{}…", gamma.chars().take(4096).collect::<String>())
+    } else {
+        gamma
+    }
+}
+
+fn simplify_entries(mut input: Matrix) -> Matrix {
+    for z in input.iter_mut().flatten() {
+        z.re = z.re.simplify();
+        z.im = z.im.simplify();
+    }
+    input
+}
+
+// A teaching aid for tiny registers. This operator is never used by the
+// decision procedure, which works entirely in column coordinates.
+fn small_operator(terms: &[Nomial]) -> Option<Matrix> {
+    let n = terms.first()?.amplitudes.len();
+    (n <= 8).then(|| {
+        simplify_entries(hermitian(n, |i, j| {
+            terms.iter().fold(Complex::zero(), |sum, t| {
+                sum.add(
+                    &t.amplitudes[i]
+                        .mul(&t.amplitudes[j].conj())
+                        .scale(&t.weight),
+                )
+            })
+        }))
+    })
+}
+
+// Independent dense reference. The finite vector adapter is also used by
+// the original QPF command line. No tree, automaton or prefix quotient.
+// Both J and the two square matrices are actual dense arrays. Skip
+// products involving literal zero entries to keep sparse inputs usable
+// without constructing a Z3 expression for every multiplication by zero.
+fn explicit_matrices(terms: &[Nomial]) -> (Matrix, Matrix) {
+    let n = terms.len();
+    let d = terms[0].amplitudes.len();
+    let mut rows = vec![vec![]; d];
+    let zero = integer(0);
+    let nonzero = |z: &Complex| z.re != zero || z.im != zero;
+    for (i, term) in terms.iter().enumerate() {
+        for (k, x) in term.amplitudes.iter().enumerate() {
+            if nonzero(x) {
+                rows[k].push((i, x));
+            }
+        }
+    }
+    let mut g = vec![vec![Complex::zero(); n]; n];
+    for row in &rows {
+        for &(i, x) in row {
+            for &(j, y) in row {
+                g[i][j] = g[i][j].add(&x.conj().mul(y));
+            }
+        }
+    }
+    let mut t = vec![vec![Complex::zero(); n]; n];
+    for (k, row) in g.iter_mut().enumerate() {
+        let mut live = vec![];
+        for (i, x) in row.iter_mut().enumerate() {
+            if nonzero(x) {
+                *x = x.clone().simplified();
+            }
+            if nonzero(x) {
+                live.push(i);
+            }
+        }
+        if terms[k].weight == zero {
+            continue;
+        }
+        for &i in &live {
+            for &j in &live {
+                t[i][j] = t[i][j].add(&row[i].conj().mul(&row[j]).scale(&terms[k].weight));
+            }
+        }
+    }
+    for x in t.iter_mut().flatten() {
+        if nonzero(x) {
+            *x = x.clone().simplified();
+        }
+    }
+    (g, t)
+}
+fn dense(
+    query: &super::Query,
+    names: Vec<String>,
+    terms: Vec<Nomial>,
+    assumptions: &[Bool],
+    count: usize,
+    expanded: usize,
+) -> Result<Value, String> {
+    let basis: Vec<_> = (0..1usize << names.len()).collect();
+    let (gram, form) = explicit_matrices(&terms);
+    let mut report = solve_block(
+        &query.parameters,
+        assumptions,
+        &terms,
+        &gram,
+        &form,
+        &basis,
+        names.len() <= 3,
+    )?;
+    report["kind"] = json!(if query.order_check {
+        "order"
+    } else {
+        "positive"
+    });
+    report["qubits"] = json!(names);
+    report["terms"] = json!(count);
+    report["expanded"] = json!(expanded);
+    Ok(report)
+}
+
+fn solve_inner(source: &str, matrix: bool) -> Result<Value, String> {
+    parser::check_browser_input(source)?;
+    let (length, query) = parser::parse_request(source)?;
+    if let Some(n) = length {
+        return super::program::solve(n, &query, matrix);
+    }
+    let (_, expanded) = budget(&query.formula, &mut 4096, 0)?;
+    if matrix {
+        let normal = query.normalize()?;
+        let terms = normalize::full_terms(&normal)?;
+        if expanded != terms.len() {
+            return Err("Dense column count differs from input budget.".into());
+        }
+        let mut report = dense(
+            &query,
+            normal.qubits,
+            terms,
+            &normal.assumptions,
+            normal.terms.len(),
+            expanded,
+        )?;
+        report["gates"] = normal.gate_stats.report();
+        return Ok(report);
+    }
+    let compiled = tree::compile(&query, expanded)?;
+    let mut report = solve_block(
+        &query.parameters,
+        &compiled.assumptions,
+        &compiled.terms,
+        &compiled.gram,
+        &compiled.form,
+        &compiled.basis,
+        compiled.names.len() <= 3,
+    )?;
+    report["kind"] = json!(if query.order_check {
+        "order"
+    } else {
+        "positive"
+    });
+    report["qubits"] = json!(compiled.names);
+    report["terms"] = json!(compiled.count);
+    report["expanded"] = json!(expanded);
+    report["automata"] = compiled.stats;
+    report["gates"] = compiled.gates;
+    Ok(report)
+}
+
+pub(super) fn solve_block(
+    parameters: &[(String, Real)],
+    assumptions: &[Bool],
+    terms: &[Nomial],
+    gram: &Matrix,
+    form: &Matrix,
+    basis: &[usize],
+    show_operator: bool,
+) -> Result<Value, String> {
+    let size = terms.len();
+    let params: Vec<_> = parameters.iter().map(|(_, p)| p.clone()).collect();
+    let preview = if show_operator {
+        small_operator(terms)
+    } else {
+        None
+    };
+    let mut trials = Vec::new();
+    let mut last = Value::Null;
+    let mut direction_json = Value::Null;
+    let report = solve_traced(
+        form,
+        &params,
+        assumptions,
+        terms,
+        basis.is_empty().then_some(gram),
+        |model, trace, steps, direction| {
+            if trials.len() >= TRIALS {
+                return Err(format!("Demo limit: {TRIALS} classical candidates."));
+            }
+            let values = inputs(model, parameters)?;
+            trials.push(json!({
+                "values":values, "tests":trace.len(), "found":direction.is_some(),
+                "steps":steps_json(model,steps,size)?, "gamma":guard(trace),
+            }));
+            if let Some(c) = direction {
+                direction_json = sparse(model, c, None)?;
+            }
+            // Retain the final sampled model, including the last rejected one
+            // when Z3 subsequently proves the rest of the search space empty.
+            last = json!({
+                "C":preview.as_ref().map(|m|matrix(model,m)).transpose()?,
+                "G":matrix(model,gram)?,
+                "D":terms.iter().map(|term| evaluate(model,&term.weight).map(|r|scalar(&r))).collect::<Result<Vec<_>,_>>()?,
+                "T":matrix(model,form)?,
+                "J":terms.iter().take(MATRIX_PREVIEW).map(|term| sparse(model,&term.amplitudes,Some(basis))).collect::<Result<Vec<_>,_>>()?,
+                "values":values,
+            });
+            Ok(())
+        },
+    )?;
+    let mut output = json!({
+        "columns": size,
+        "blocked":report.blocked_regions, "trials":trials, "matrices":last,
+        "direction":direction_json,
+    });
+    match report.outcome {
+        Outcome::Unsat => output["status"] = json!("UNSAT"),
+        Outcome::Unknown(reason) => {
+            output["status"] = json!("UNKNOWN");
+            output["message"] = json!(reason);
+        }
+        Outcome::Sat(w) => {
+            let mut entries = Vec::new();
+            let mut support = 0;
+            for (index, z) in w.amplitudes.iter().enumerate() {
+                let value = pair(z);
+                if value[0] == "0" && value[1] == "0" {
+                    continue;
+                }
+                support += 1;
+                if entries.len() == STATE_PREVIEW {
+                    continue;
+                }
+                let p = (z.abs_squared() / &w.norm_squared).simplify();
+                let decimal = p.approx(12).parse::<f64>().ok();
+                entries.push(json!([basis[index], value, scalar(&p), decimal]));
+            }
+            output["status"] = json!("SAT");
+            output["witness"] = json!({
+                "amplitudes":entries, "support":(!basis.is_empty()).then_some(support),"encoded":basis.is_empty(),"norm2":scalar(&w.norm_squared),
+                "gap":scalar(&w.expectation), "decimal":w.expectation.approx(12),
+                "values":parameters.iter().zip(&w.valuation)
+                    .map(|((n,_),v)|(n, scalar(v))).collect::<Vec<_>>(),
+            });
+        }
+    }
+    Ok(output)
+}
+
+/// Recompile a small QPF for teaching. The timed solve never computes
+/// intermediate matrices or waits for these optional snapshots.
+pub fn construction_json(source: &str) -> Value {
+    z3::with_z3_config(&z3::Config::new(), || -> Result<Value, String> {
+        parser::check_browser_input(source)?;
+        let (length, query) = parser::parse_request(source)?;
+        if length.is_some() {
+            return Err("Open a gate-level QPF to inspect its SWTA and WFA.".into());
+        }
+        let (names, expanded) = budget(&query.formula, &mut 4096, 0)?;
+        tree::construction::build(&query, names.len(), expanded)
+    })
+    .unwrap_or_else(|message| json!({"status":"ERROR","message":message}))
+}
+
+/// All syntactic and resource failures are distinct from UNSAT.
+pub fn solve_json(source: &str) -> Value {
+    run(source, false)
+}
+pub fn solve_json_matrix(source: &str) -> Value {
+    run(source, true)
+}
+fn run(source: &str, matrix: bool) -> Value {
+    // A long-lived worker must not share Z3 state between separate runs.
+    let mut result = z3::with_z3_config(&z3::Config::new(), || solve_inner(source, matrix))
+        .unwrap_or_else(|error| {
+            if let Some(msg) = error.strip_prefix("Execution limit: ") {
+                return json!({"status":"LIMIT","runLimit":true,"message":msg});
+            }
+            let status = if error.starts_with("Demo limit:") || error.starts_with("Z3 ") {
+                "UNKNOWN"
+            } else {
+                "ERROR"
+            };
+            json!({"status":status,"message":error})
+        });
+    result["backend"] = json!(if matrix { "matrix" } else { "swta" });
+    result
+}
+
+#[cfg(target_os = "emscripten")]
+mod ffi {
+    use std::ffi::{CStr, CString, c_char};
+
+    /// The host owns the input until this call returns. Release the result
+    /// via qsmt_free, even if the host's JSON decoder throws.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn qsmt_solve(source: *const c_char) -> *mut c_char {
+        unsafe { call(source, super::solve_json) }
+    }
+
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn qsmt_matrix(source: *const c_char) -> *mut c_char {
+        unsafe { call(source, super::solve_json_matrix) }
+    }
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn qsmt_construction(source: *const c_char) -> *mut c_char {
+        unsafe { call(source, super::construction_json) }
+    }
+    unsafe fn call(source: *const c_char, execute: fn(&str) -> serde_json::Value) -> *mut c_char {
+        if source.is_null() {
+            return std::ptr::null_mut();
+        }
+        let text = unsafe { CStr::from_ptr(source) }.to_string_lossy();
+        CString::new(execute(&text).to_string()).unwrap().into_raw()
+    }
+
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn qsmt_free(value: *mut c_char) {
+        if !value.is_null() {
+            drop(unsafe { CString::from_raw(value) });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn exact_decimal_weights_and_bounds() {
+        let src = "assume p >= 0 && p <= 0.25; check p * 0[q] <= 1/4 * 0[q];";
+        assert_eq!(solve_json(src)["status"], "UNSAT");
+        let point = "assume p == 0.3; check p * 0[q] <= 0.25 * 0[q];";
+        assert_eq!(solve_json(point)["witness"]["gap"], "1/20");
+        assert_eq!(
+            solve_json("assume p^0.5 == 1; check I[q];")["status"],
+            "ERROR"
+        );
+    }
+
+    #[test]
+    fn order_and_standalone_have_different_semantics() {
+        let a = solve_json("check 0[q] <= H[q](0[q]);");
+        assert_eq!(a["status"], "SAT");
+        assert_eq!(a["kind"], "order");
+        assert_eq!(a["witness"]["gap"], "1/2");
+        assert!(
+            a["matrices"]["G"][0][1][0]
+                .as_str()
+                .unwrap()
+                .contains("root-obj")
+        );
+        let b = solve_json("check H[q](0[q]) - H[q](1[q]);");
+        assert_eq!(b["status"], "SAT");
+        assert_eq!(b["kind"], "positive");
+        assert_eq!(b["witness"]["amplitudes"][0][2], "1/2");
+    }
+    #[test]
+    fn browser_trace_matches_the_paper() {
+        let triangle = solve_json(include_str!("../../examples/paper/5-2-triangle.qpf"));
+        assert_eq!(triangle["status"], "UNSAT");
+        assert!(triangle["blocked"].as_u64().unwrap() > 0);
+        let square = solve_json(include_str!("../../examples/paper/5-2-square.qpf"));
+        assert_eq!(square["status"], "SAT");
+        assert_eq!(square["expanded"], 12);
+        assert_eq!(square["columns"], 12);
+        assert_eq!(square["matrices"]["C"].as_array().unwrap().len(), 4);
+        let pivot = solve_json(include_str!("../../examples/paper/5-2-pivot.qpf"));
+        assert_eq!(pivot["witness"]["gap"], "1/520");
+        assert_eq!(pivot["trials"][0]["steps"][0][0], "pivot");
+    }
+    #[test]
+    fn errors_limits_and_contradictions_are_distinct() {
+        assert_eq!(solve_json("check X[q](0[r])")["status"], "ERROR");
+        assert_eq!(solve_json("check I[a,b,c,d,e,f]")["status"], "SAT");
+        assert_eq!(
+            solve_json("check I[a,b,c,d,e,f,g,h,i,j,k]")["status"],
+            "UNKNOWN"
+        );
+        assert_eq!(
+            solve_json("assume x < 0 && x > 0; check I[q]")["trials"],
+            json!([])
+        );
+        assert_eq!(
+            solve_json("assume x^2 == 2 && x>0; check x * 0[q]")["status"],
+            "SAT"
+        );
+    }
+}

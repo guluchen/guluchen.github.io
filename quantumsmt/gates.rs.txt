@@ -14,14 +14,11 @@ struct PartialForm {
 
 pub(super) fn normal_form(query: &Query) -> Result<NormalForm, String> {
     let mut phase = None;
-    let PartialForm { qubits, terms } = normalize(&query.formula, &mut phase)?;
-    let mut assumptions = query.assumptions.clone();
-    if let Some(phase) = phase {
-        // T uses the unique positive solution of t² = 1/2.
-        assumptions.push(phase.gt(integer(0)));
-        assumptions.push((&phase * &phase).eq(Real::from_rational(1, 2)));
-    }
+    let mut gate_stats = super::GateStats::default();
+    let PartialForm { qubits, terms } = normalize(&query.formula, &mut phase, &mut gate_stats)?;
+    let assumptions = query.assumptions.clone();
     Ok(NormalForm {
+        gate_stats,
         qubits,
         terms,
         parameters: query.parameters.clone(),
@@ -29,11 +26,13 @@ pub(super) fn normal_form(query: &Query) -> Result<NormalForm, String> {
     })
 }
 
-fn normalize(formula: &Formula, phase: &mut Option<Real>) -> Result<PartialForm, String> {
+fn normalize(
+    formula: &Formula,
+    phase: &mut Option<Real>,
+    stats: &mut super::GateStats,
+) -> Result<PartialForm, String> {
     match formula {
-        Formula::Collective(_) | Formula::Experiment(_) => {
-            return Err("Expected a gate-level formula.".into());
-        }
+        Formula::Indexed(_) => Err("Expected a gate-level formula.".into()),
         Formula::Atom(bit, qubit) => {
             let qubits = vec![qubit.clone()];
             let terms = vec![Term {
@@ -49,22 +48,22 @@ fn normalize(formula: &Formula, phase: &mut Option<Real>) -> Result<PartialForm,
             Ok(PartialForm { qubits, terms })
         }
         Formula::Scale(weight, operand) => {
-            let mut form = normalize(operand, phase)?;
+            let mut form = normalize(operand, phase, stats)?;
             for term in &mut form.terms {
                 term.weight = (&term.weight * weight).simplify();
             }
             Ok(form)
         }
         Formula::Add(left, right) => {
-            let mut left = normalize(left, phase)?;
-            let right = normalize(right, phase)?;
+            let mut left = normalize(left, phase, stats)?;
+            let right = normalize(right, phase, stats)?;
             left.qubits = union(&left.qubits, &right.qubits);
             left.terms.extend(right.terms);
             Ok(left)
         }
         Formula::Tensor(left, right) => {
-            let left = normalize(left, phase)?;
-            let right = normalize(right, phase)?;
+            let left = normalize(left, phase, stats)?;
+            let right = normalize(right, phase, stats)?;
             if let Some(qubit) = left
                 .qubits
                 .iter()
@@ -82,7 +81,7 @@ fn normalize(formula: &Formula, phase: &mut Option<Real>) -> Result<PartialForm,
             Ok(PartialForm { qubits, terms })
         }
         Formula::Complement(operand) => {
-            let PartialForm { qubits, mut terms } = normalize(operand, phase)?;
+            let PartialForm { qubits, mut terms } = normalize(operand, phase, stats)?;
             let mut result = identity(&qubits)?;
             for term in &mut terms {
                 term.weight = (-&term.weight).simplify();
@@ -102,7 +101,7 @@ fn normalize(formula: &Formula, phase: &mut Option<Real>) -> Result<PartialForm,
                 ));
             }
             distinct_sorted(qubits)?;
-            let form = normalize(operand, phase)?;
+            let form = normalize(operand, phase, stats)?;
             if let Some(qubit) = qubits
                 .iter()
                 .find(|q| form.qubits.binary_search(q).is_err())
@@ -119,6 +118,7 @@ fn normalize(formula: &Formula, phase: &mut Option<Real>) -> Result<PartialForm,
                     terms.push(apply(term, qubits, &matrix)?);
                 }
             }
+            stats.record(*operation, terms.len());
             Ok(PartialForm {
                 qubits: form.qubits,
                 terms,
@@ -297,7 +297,6 @@ fn simplify(value: Complex) -> Complex {
 }
 
 struct LocalAction {
-    weight: Real,
     /// Matrix entries (destination, source, coefficient) of the adjoint action.
     entries: Vec<(usize, usize, Complex)>,
 }
@@ -305,10 +304,11 @@ struct LocalAction {
 // One source of truth for both the reference vector normalizer and SWTA.
 pub(super) enum Coefficient {
     Real(i64),
+    Had(i64),
     Imaginary(i64),
     PhaseT,
 }
-pub(super) fn adjoint_entries(operation: Operation) -> (i64, Vec<(usize, usize, Coefficient)>) {
+pub(super) fn adjoint_entries(operation: Operation) -> Vec<(usize, usize, Coefficient)> {
     use Coefficient::{Imaginary as imag, PhaseT, Real as real};
     let permutation = |order: &[usize]| {
         order
@@ -317,16 +317,14 @@ pub(super) fn adjoint_entries(operation: Operation) -> (i64, Vec<(usize, usize, 
             .map(|(from, &to)| (to, from, real(1)))
             .collect()
     };
-    let mut divisor = 1;
-    let entries = match operation {
+    match operation {
         Operation::H => {
-            // Store the squared normalization factor in D.
-            divisor = 2;
+            use Coefficient::Had;
             vec![
-                (0, 0, real(1)),
-                (0, 1, real(1)),
-                (1, 0, real(1)),
-                (1, 1, real(-1)),
+                (0, 0, Had(1)),
+                (0, 1, Had(1)),
+                (1, 0, Had(1)),
+                (1, 1, Had(-1)),
             ]
         }
         Operation::X => permutation(&[1, 0]),
@@ -343,12 +341,11 @@ pub(super) fn adjoint_entries(operation: Operation) -> (i64, Vec<(usize, usize, 
         ],
         Operation::Swap => permutation(&[0, 2, 1, 3]),
         Operation::Transfer { to, from } => vec![(to, from, real(1))],
-    };
-    (divisor, entries)
+    }
 }
 
 fn local_action(operation: Operation, phase: &mut Option<Real>) -> LocalAction {
-    let (divisor, entries) = adjoint_entries(operation);
+    let entries = adjoint_entries(operation);
     let entries = entries
         .into_iter()
         .map(|(to, from, value)| {
@@ -358,8 +355,12 @@ fn local_action(operation: Operation, phase: &mut Option<Real>) -> LocalAction {
                     re: integer(0),
                     im: integer(v),
                 },
+                Coefficient::Had(k) => {
+                    let t = phase.get_or_insert_with(super::sqrt_half);
+                    Complex::real(&*t * integer(k))
+                }
                 Coefficient::PhaseT => {
-                    let t = phase.get_or_insert_with(|| Real::fresh_const("qpf_sqrt_half"));
+                    let t = phase.get_or_insert_with(super::sqrt_half);
                     Complex {
                         re: t.clone(),
                         im: -&*t,
@@ -369,10 +370,7 @@ fn local_action(operation: Operation, phase: &mut Option<Real>) -> LocalAction {
             (to, from, z)
         })
         .collect();
-    LocalAction {
-        weight: Real::from_rational(1, divisor),
-        entries,
-    }
+    LocalAction { entries }
 }
 
 fn apply(term: Term, qubits: &[String], action: &LocalAction) -> Result<Term, String> {
@@ -391,7 +389,7 @@ fn apply(term: Term, qubits: &[String], action: &LocalAction) -> Result<Term, St
         }
     }
     Ok(Term {
-        weight: (&term.weight * &action.weight).simplify(),
+        weight: term.weight,
         qubits: term.qubits,
         amplitudes,
     })

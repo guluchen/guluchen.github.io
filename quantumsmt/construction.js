@@ -1,6 +1,6 @@
 // All coefficients, branch weights, color assignments and Gram entries
 // come from Rust. These functions only select paths and typeset the data.
-import {esc, icon, num, compact, complex, fraction, vector, assignments, machineTable} from './render.js?v=qpf1';
+import {esc, icon, num, compact, complex, fraction, vector, assignments, machineTable} from './render.js?v=wp1';
 
 const word=(x,n)=>x.toString(2).padStart(n,'0');
 const ket=(x,n)=>'|'+word(x,n)+'⟩';
@@ -107,9 +107,9 @@ function describe(f){
     case 'scale':return 'Keep every tree branch. Multiply each outer-product weight by '+math(poly(f.factor))+'.';
     case 'complement':return 'Start with an identity on this register. Append the input columns with their weights negated.';
     case 'tensor':return 'Pair each left term with each right term. Interleave their trees in qubit order '+code(f.qubits.join(', '))+'. Multiply their two outer-product weights.';
-    case 'add':return 'Take the terms from both operands. Give identical vectors one color and add their signed weights.';
+    case 'add':return 'Append the terms from both operands. Each term keeps its own color and signed weight, including equal columns.';
     case 'apply':
-      if(f.gate==='H')return 'Replace the two branches '+math('(a, b)')+' by '+math('(a + b, a − b)')+'. The factor '+math(fraction('1','√2'))+' occurs on both sides of the outer product, so divide its weight by 2.';
+      if(f.gate==='H')return 'Replace the branch amplitudes '+math('(a, b)')+' by '+math(fraction('(a + b, a − b)','√2'))+'. This factor stays in the vector. Its outer-product weight is unchanged.';
       if(f.gate==='CNOT')return 'Swap the 0 and 1 branches of '+code(f.targets[1])+' when '+code(f.targets[0])+' is 1. Keep the outer-product weight.';
       if(f.gate==='Z')return 'Negate amplitudes with '+code(f.targets[0])+' = 1. The weight stays fixed. A probability factor enters through a separate scaling step.';
       if(/^M[01]$/.test(f.gate))return 'Keep the '+f.gate[1]+' branch of '+code(f.targets[0])+' and set the other amplitudes to zero. Leave the weight unchanged.';
@@ -125,7 +125,7 @@ function gateMap(f){
     return math(ket(b,n)+' ↦ '+vector(amps,n));
   });
   return summary('Local action on '+esc(f.targets.join(', ')),`<div class="ac-actions">${actions.join('')}</div>
-    <p>Each map acts on the column. ${f.divisor!==1?'The normalization is already accounted for in the weight.':'Qubits outside this gate keep their values.'}</p>`,'action');
+    <p>Each map acts on the column. Qubits outside this gate keep their values.</p>`,'action');
 }
 function originLink(data,[i,row],showInput){
   const f=data.frames[i], [, ,c,w]=f.origins[row];
@@ -136,7 +136,6 @@ function origins(data,f,c){
   const selected=f.origins.filter(o=>o[2]===c);
   const source=selected[0][4];
   const padding=f.missing.some(m=>m.length);
-  const merged=f.origins.length>f.vectors.length;
   const row=([term,mask,k,w,refs])=>{
     const missing=f.missing[term];
     const left=refs.length?refs.map(link=>originLink(data,link,false)).join(' ⊗ '):f.op==='basis'?code(f.label):'Identity '+(term+1);
@@ -148,16 +147,11 @@ function origins(data,f,c){
     text=`<div class="ac-inputs"><span>${source.length===1?'Input':'Inputs'}</span>
       ${source.map(link=>originLink(data,link,true)).join(' ⊗ ')}</div>`;
   }
-  if(selected.length>1){
-    const sum=selected.map(o=>poly(o[3])).map((x,j)=>j&&neg(x)?' − '+x.slice(1):(j?' + ':'')+x).join('');
-    text=`<p class="ac-merged">${selected.length} terms give the same vector. ${math('W('+color(c)+') = '+sum+' = '+poly(f.wfa[0][c]))}</p>`;
-  }
   const explanation=(padding?'<p>For each missing qubit, expand '+math('I = '+kernel(0,0)+' + '+kernel(1,1))+'. Each entry below fixes the added bits.</p>':'')+
-    (merged?'<p>Rows with the same output color contribute to one weight. A zero sum keeps its color slot.</p>':'')+
-    '<p>Colors are local to each step. The input links follow the corresponding vector. Weights here are contributions before merging.</p>';
+    '<p>Colors are local to each step. The input links follow the corresponding vector. Every row has its own entry on the diagonal of D.</p>';
   const table=tabulate(['Term','From',...(padding?['Added bits']:[]),'Weight','Output'],f.origins.map(row),'ac-sources');
   const info=count(f.terms,'term')+' → '+f.origins.length+' expanded → '+count(f.vectors.length,'color');
-  return {text,details:summary(info,explanation+table,'origins',padding||selected.length>1)};
+  return {text,details:summary(info,explanation+table,'origins',padding)};
 }
 
 
@@ -254,7 +248,7 @@ function machines(f,c,x){
   const p=path(f,c,x), n=f.rules.length;
   const factors=p.trace.map(({z})=>neg(val(z))?wrap(val(z)):val(z,true));
   const w=f.wfa[0][c];
-  const small=n<=2&&f.rules.every(level=>level.every(row=>row.every(rule=>rule.every(([,z])=>z[1]==='0'&&/^-?\d$/.test(z[0])))));
+  const small=n<=2&&f.rules.every((level,d)=>level.every(row=>row.every(rule=>rule.every(([,z])=>z[1]==='0'&&(/^-?\d$/.test(z[0])||(d===0&&/^-?√2\/2$/.test(z[0])))))));
   const wfact=n===1?'':n===2?' × 1':' × 1<sup>'+(n-1)+'</sup>';
   return `<div class="ac-machines ${small?'':'long'}">
       <section class="ac-swta">

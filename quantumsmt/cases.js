@@ -1,4 +1,4 @@
-import {program,procedures,basics} from "./loop-cases.js?v=qpf1";
+import {gatePrograms} from "./loop-cases.js?v=wp1";
 // The numbered problems are adaptations of Mingsheng Ying, arXiv:2612.00595v1.
 const bell = 'let Eplus = CNOT[q,r](H[q](0[q]) @ 0[r]);';
 const minus = 'let Eminus = CNOT[q,r](H[q](1[q]) @ 0[r]);';
@@ -17,11 +17,6 @@ let B = 3/4 * I[q,r];
 
 check A <= B;`;
 }
-
-const collective=(n,projector,biased=false)=>
-  'qubits '+n+';\n'+(biased?'assume p >= 1/3 && p <= 2/3;\n':'')+
-  '\nlet A = '+(biased?'p * '+projector+' + {1-p}':'1/2 * '+projector+' + 1/2')+
-  ' * EvenX;\nlet B = 7/8 * I;\n\ncheck A <= B;';
 
 export const samples = [
   {
@@ -369,207 +364,8 @@ let hit = M0[a](M0[b](evolve));
 
 check init <= hit;`
   },
-  {
-    id:'grover', scale:true, circuit:true, name:'Grover · split parity, 1M qubits',
-    question:'Starting from all zeros, does one Grover iteration guarantee odd parity on both the odd and the even sites?',
-    try:'Run one more round with',edit:'Grover(2)',effect:'to see the success probability drop.',
-    proc:true,
-    code:program(`qubits 1000000;
-let pre = 0[1..n];
-
-# Both parities must be odd.
-let flags = 1[1] @ 1[2] @ I[3..n];
-let post = Parities()(flags);
-
-check pre <= Grover(1)(post);`,procedures.grover)
-  },
-  {
-    id:"unique",
-    name:"Grover · one target, symbolic k",
-    question:"Does every integer k from 0.75√N to 0.8√N give at least 99% success for one marked word?",
-    try:"Widen the range with",
-    target:"k >= 3/4 * sqrtN",
-    edit:"k >= 7/10 * sqrtN",
-    effect:"and find a counterexample.",
-    proc:true,
-    code:program(`qubits 1000000;
-assume k >= 3/4 * sqrtN && k <= 4/5 * sqrtN;
-let pre = 99/100 * I[1..n];
-let post = 1[1..n];
-
-# Init0 resets each qubit before the gates.
-check pre <= Init0[1..n](Grover(k)(post));`,procedures.unique),
-    scale:true,
-    circuit:true
-  },
-  {
-    id:"unique-find",
-    name:"Grover · find a round count",
-    question:"Can any integer k up to √N give strictly more than 99.99% success for the all-ones target?",
-    try:"Lower the budget to",
-    target:"k <= sqrtN",
-    edit:"k <= 3/4 * sqrtN",
-    effect:"to exclude the first peak.",
-    proc:true,
-    code:program(`qubits 1000000;
-assume 0 <= k && k <= sqrtN;
-# A violation means failure is below 0.01%.
-let pre = 1/10000 * I[1..n];
-let post = !1[1..n];
-
-# Init0 resets each qubit before the gates.
-check pre <= Init0[1..n](Grover(k)(post));`,procedures.unique),
-    scale:true,
-    circuit:true
-  },
-  {
-    id:"qft",
-    name:"QFT · frequency peaks",
-    question:"After the QFT of a uniform sum of multiples of 8, are all nonzero amplitudes confined to eight frequencies?",
-    try:"Allow four frequencies with",
-    edit:"QFT(3, 2)",
-    effect:"to miss half the probability.",
-    target:"QFT(3, 3)",
-    scale:true,
-    circuit:true,
-    proc:true,
-    code:program(`qubits 1000000;
-let peaks = QFT(3, 3);
-check Input <= peaks;`,procedures.qft)
-  },
-  {
-    id:"vqe",
-    name:"VQE · energy bound",
-    question:"Can any normalized real product state in this ansatz have energy per site below −5/4?",
-    try:"Raise the lower bound to",
-    edit:"-6/5",
-    effect:"to find a state below it.",
-    target:"-5/4",
-    scale:true,
-    circuit:true,
-    proc:true,
-    code:program(`qubits 1000000;
-assume a^2 + b^2 == 1;
-let E = VQE(a, b);
-check -5/4 * Input <= E;`,procedures.vqe)
-  },
-  {
-    id:"hhl",
-    name:"HHL · conditional fidelity",
-    question:"After postselection, does the output match the normalized solution of the two-eigenvalue linear system?",
-    try:"Change the reciprocal rotation with",
-    edit:"HHL(1, 3, Fidelity)",
-    effect:"to test a miscalibrated circuit.",
-    target:"HHL(1, 2, Fidelity)",
-    scale:true,
-    circuit:true,
-    proc:true,
-    code:program(`qubits 1000000;
-let solution = HHL(1, 2, Fidelity);
-check Input <= solution;`,procedures.hhl)
-  },
-  {
-    id:"postselect",
-    name:"HHL · success probability",
-    question:"Does the HHL flag indicate success in at least five out of eight runs on average?",
-    try:"Increase the success target to",
-    edit:"3/4",
-    effect:"and compare it with the conditional fidelity.",
-    target:"5/8",
-    scale:true,
-    circuit:true,
-    proc:true,
-    code:program(`qubits 1000000;
-let success = HHL(1, 2, Success);
-check 5/8 * Input <= success;`,procedures.hhl)
-  },
-  {
-    id:"ising",
-    name:"Hamiltonian simulation · XX chain",
-    question:"Does the open XX chain conserve even parity under evolution for time π/4?",
-    try:"Measure only odd-numbered sites with",
-    edit:"Ising(1, OddSites)",
-    effect:"to see the even probability fall to 1/2.",
-    target:"Ising(1, All)",
-    scale:true,
-    circuit:true,
-    proc:true,
-    code:program(`qubits 1000000;
-let even = Ising(1, All);
-check Input <= even;`,procedures.ising)
-  },
-  {
-    id:'search', scale:true, circuit:true, name:'Grover · one marked string',
-    question:'Among 1,024 strings, only the all-ones string is marked. Are 25 rounds enough for 99% success?',
-    try:'Double the iterations with',edit:'Grover(50)',effect:'to go past the peak.',
-    proc:true,
-    code:program(`qubits 10;
-let pre = 0.99 * I[1..n];
-let post = 1[1..n];
-
-# Init0 resets each qubit before the gates.
-check pre <= Init0[1..n](Grover(25)(post));`,procedures.unique)
-  },
-  {
-    id:'dj', scale:true, circuit:true, name:'Deutsch–Jozsa · parity',
-    question:'Does the Deutsch–Jozsa circuit always identify the parity oracle as balanced?',
-    try:'Replace the Z sweep in Oracle with',target:'for i = 1 to n { Z[i]; }',edit:'# No phase gates',effect:'and test the constant oracle.',
-    proc:true,
-    code:program(`qubits 1000000;
-let balanced = DeutschJozsa();
-check Input <= balanced;`,procedures.dj)
-  },
-  {
-    id:'bv', scale:true, circuit:true, name:'Bernstein–Vazirani · hidden string',
-    question:'Does the output equal the hidden bit pattern repeated to the full register length?',
-    try:'Change the expected readout with',edit:'BernsteinVazirani(100)',effect:'to check a wrong bit.',
-    proc:true,
-    code:program(`qubits 1000000;
-let hit = BernsteinVazirani(101);
-check Input <= hit;`,procedures.bv)
-  },
-  {
-    id:'loss',scale:true,circuit:true,name:'Grover · symbolic loss',
-    question:'A detector drops a successful readout with probability p. Can the observed success rate fall below 3/4?',
-    try:'Tighten the loss bound to',edit:'p <= 1/4',effect:'and let Z3 check all allowed rates.',
-    proc:true,
-    code:program(`qubits 1000000;
-assume p >= 0 && p <= 0.30;
-let pre = 3/4 * I[1..n];
-let flags = 1[1] @ 1[2] @ I[3..n];
-let post = {1-p} * Parities()(flags);
-
-# Init0 resets each qubit before the gates.
-check pre <= Init0[1..n](Grover(1)(post));`,procedures.grover)
-  },
-  ...basics,
-  {
-    id:'automata',scale:true,name:'Global parity in Z and X',
-    question:'Choose Z or X with equal probability. Is even parity guaranteed to occur at most 7/8 of the time?',
-    try:'Add one qubit with',edit:'qubits 1000001;',effect:'and see why the same bound now holds.',
-    code:collective(1000000,'EvenZ')
-  },
-  {
-    id:'ring',scale:true,name:'No adjacent ones on a ring',
-    question:'Can a state pass both the no-adjacent-ones test on a ring and the X parity test often enough?',
-    try:'Close an even ring with',edit:'qubits 1000000;',effect:'to find a pair of alternating strings.',
-    code:collective(1000001,'RingZ')
-  },
-  {
-    id:'bias',scale:true,name:'A symbolic measurement bias',
-    question:'Z3 chooses the probability p of measuring in Z. Can any allowed bias violate the bound?',
-    try:'Widen the range to',edit:'p <= 3/4',effect:'to find a bias and a quantum state together.',
-    code:collective(1000001,'EvenZ',true)
-  },
-  {
-    id:'modulo',scale:true,name:'Counting ones modulo three',
-    question:'The Z test accepts bit strings whose number of ones is 1 modulo 3. Does the joint bound hold?',
-    try:'Change the length to',edit:'qubits 1000001;',effect:'and inspect the new accepting block.',
-    code:collective(1000000,'ModZ(3,1)')
-  }
+  ...gatePrograms
 ];
-
-
 
 // These edits change the source, never the answer. The WASM engine is
 // called on the new text in exactly the same way as a manual edit.
@@ -577,9 +373,6 @@ export function variation(s) {
   if(s.target)return s.code.replace(s.target,s.replacement||s.edit);
   if (s.id === 'square') return s.code.replace(';',';\n'+s.edit);
   const target={
-    grover:'Grover(1)', search:'Grover(25)',
-    bv:'BernsteinVazirani(101)', loss:'p <= 0.30',
-    automata:'qubits 1000000;', ring:'qubits 1000001;', bias:'p <= 2/3', modulo:'qubits 1000000;',
     triangle:'x + y <= 1', point:'y == 1', bell:'<= before', addition:'+', parity:'check Eplus <= D;',
     correction:'M1[q](X[r](B))', measurement:'check Eplus <= measured;', flag:'I[s] @ D',
     signed:'check A <= 1[q];', entangled:'1/2 * I[q,r]', rectangle:'x <= 1', phase:'p <= 3/10', pivot:'y == 7/8',

@@ -17,7 +17,6 @@ pub(in crate::qpf) struct Library<'a> {
     tokens: Cell<usize>,
     edits: Vec<(usize, usize, String)>,
     expanded_calls: bool,
-    legacy: bool,
 }
 pub(super) fn location(src: &str, pos: usize) -> (usize, usize) {
     let prefix = &src[..pos];
@@ -48,7 +47,6 @@ fn reserved(s: &str) -> bool {
             | "assume"
             | "check"
             | "qubits"
-            | "Input"
             | "circuit"
             | "return"
             | "for"
@@ -56,7 +54,6 @@ fn reserved(s: &str) -> bool {
             | "downto"
             | "step"
             | "pi"
-            | "sqrtN"
             | "n"
     )
 }
@@ -79,11 +76,8 @@ impl<'a> Library<'a> {
         self.expanded_calls = true;
         self.edits.push((start, end, body));
     }
-    pub(in crate::qpf) fn legacy_result(&mut self) {
-        self.legacy = true;
-    }
     pub(in crate::qpf) fn inline(mut self, source: &str) -> Option<String> {
-        if self.legacy || !self.expanded_calls {
+        if !self.expanded_calls {
             return None;
         }
         self.edits.sort_by_key(|s| s.0);
@@ -126,11 +120,7 @@ impl<'a> Library<'a> {
                 || reserved(name)
                 || matches!(
                     name,
-                    "I" | "EvenZ"
-                        | "EvenX"
-                        | "ModZ"
-                        | "RingZ"
-                        | "Init0"
+                    "I" | "Init0"
                         | "M0"
                         | "M1"
                         | "H"
@@ -144,9 +134,7 @@ impl<'a> Library<'a> {
                         | "SWAP"
                         | "MCZ"
                         | "Rz"
-                        | "Ry"
                         | "CP"
-                        | "CRy"
                 )
             {
                 return Err(err(
@@ -193,6 +181,12 @@ impl<'a> Library<'a> {
             let mut open = 1;
             while i < ts.len() {
                 match at(i) {
+                    "return" => {
+                        return Err(err(
+                            pos,
+                            "Gate definitions have no return value. Put the postcondition in the calling QPF.",
+                        ));
+                    }
                     "def" => return Err(err(i, "Declare each procedure at the top level.")),
                     "{" => open += 1,
                     "}" => {

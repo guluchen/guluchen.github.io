@@ -1,0 +1,151 @@
+//! Exact a + b sqrt(2), a,b in Q(i). In particular h = sqrt(2)/2.
+use num::{BigRational, Complex, One, Zero};
+use std::{
+    fmt,
+    ops::{Add, Div, Mul},
+};
+
+type Gaussian = Complex<BigRational>;
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct Number(Gaussian, Gaussian);
+
+pub fn integer(n: i64) -> Number {
+    Number(
+        Gaussian::from(BigRational::from_integer(n.into())),
+        Gaussian::zero(),
+    )
+}
+
+pub fn h() -> Number {
+    Number(
+        Gaussian::zero(),
+        Gaussian::from(BigRational::new(1.into(), 2.into())),
+    )
+}
+
+impl Number {
+    // a + b sqrt(2), with Gaussian rational a and b. The browser translates
+    // only these exact coefficients to Z3, never a float approximation.
+    pub(crate) fn parts(&self) -> (&Gaussian, &Gaussian) {
+        (&self.0, &self.1)
+    }
+
+    pub fn real(q: BigRational) -> Self {
+        Self(Gaussian::from(q), Gaussian::zero())
+    }
+
+    pub fn i() -> Self {
+        Self(Gaussian::i(), Gaussian::zero())
+    }
+    pub fn zero() -> Self {
+        integer(0)
+    }
+    pub fn one() -> Self {
+        integer(1)
+    }
+    pub fn is_zero(&self) -> bool {
+        self.0.is_zero() && self.1.is_zero()
+    }
+    pub fn is_one(&self) -> bool {
+        self.0.is_one() && self.1.is_zero()
+    }
+    pub fn conj(&self) -> Self {
+        Self(self.0.conj(), self.1.conj())
+    }
+    pub fn positive_real(&self) -> bool {
+        if !self.0.im.is_zero() || !self.1.im.is_zero() {
+            return false;
+        }
+        let (a, b) = (&self.0.re, &self.1.re);
+        let zero = BigRational::zero();
+        if b.is_zero() {
+            return *a > zero;
+        }
+        if *a >= zero && *b > zero {
+            return true;
+        }
+        if *a <= zero && *b < zero {
+            return false;
+        }
+        let b2 = b * b;
+        let twice_b2 = &b2 + &b2;
+        if *a > zero {
+            a * a > twice_b2
+        } else {
+            a * a < twice_b2
+        }
+    }
+    fn reciprocal(&self) -> Self {
+        assert!(!self.is_zero());
+        if self.is_one() {
+            return self.clone();
+        }
+        let b2 = &self.1 * &self.1;
+        let det = &self.0 * &self.0 - (&b2 + &b2);
+        Self(&self.0 / &det, -(&self.1 / &det))
+    }
+}
+
+impl Add for &Number {
+    type Output = Number;
+    fn add(self, rhs: Self) -> Number {
+        Number(&self.0 + &rhs.0, &self.1 + &rhs.1)
+    }
+}
+
+impl Mul for &Number {
+    type Output = Number;
+    fn mul(self, rhs: Self) -> Number {
+        if self.is_one() {
+            return rhs.clone();
+        }
+        if rhs.is_one() {
+            return self.clone();
+        }
+        if self.1.is_zero() && rhs.1.is_zero() {
+            return Number(&self.0 * &rhs.0, Gaussian::zero());
+        }
+        let d = &self.1 * &rhs.1;
+        Number(
+            &self.0 * &rhs.0 + (&d + &d),
+            &self.1 * &rhs.0 + &self.0 * &rhs.1,
+        )
+    }
+}
+
+impl Div for &Number {
+    type Output = Number;
+    fn div(self, rhs: Self) -> Number {
+        self.mul(&rhs.reciprocal())
+    }
+}
+
+impl fmt::Display for Number {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.1.is_zero() && self.0.im.is_zero() {
+            write!(f, "{}", self.0.re)
+        } else if *self == h() {
+            write!(f, "h")
+        } else {
+            write!(f, "({}) + ({})sqrt(2)", self.0, self.1)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn exact_complex_division_and_signs() {
+        let i = Number(Gaussian::i(), Gaussian::zero());
+        let x = &i + &h();
+        assert_eq!(&x / &x, integer(1));
+        assert_eq!(&i.conj() * &i, integer(1));
+        assert_eq!(&h() * &h(), &integer(1) / &integer(2));
+        assert!((&integer(1) + &(&h() * &integer(-1))).positive_real());
+        assert!(!(&integer(1) + &(&h() * &integer(-2))).positive_real());
+        assert!((&integer(-1) + &(&h() * &integer(2))).positive_real());
+        assert!(!(&integer(-1) + &h()).positive_real());
+    }
+}

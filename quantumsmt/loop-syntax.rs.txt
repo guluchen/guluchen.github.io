@@ -1,4 +1,4 @@
-//! A circuit or result procedure is checked in the scope where it is
+//! A gate-only definition is checked in the scope where it is
 //! defined. A gate procedure contributes a sequence of instructions.
 //! Passing an index binds its already-resolved slot in the caller.
 use super::procedures::{Call, Library, error, location};
@@ -69,9 +69,7 @@ pub(in crate::qpf) fn read_prefix<'a>(
         s.expect("}").map_err(|e| s.diagnostic(&e))?;
         body
     } else if call {
-        s.invoke(0, false, &mut trace)
-            .map_err(|e| s.diagnostic(&e))?
-            .0
+        s.invoke(0, &mut trace).map_err(|e| s.diagnostic(&e))?
     } else {
         vec![Stmt::Gate(s.gate().map_err(|e| s.diagnostic(&e))?)]
     };
@@ -86,46 +84,6 @@ pub(in crate::qpf) fn read_prefix<'a>(
     ))
 }
 
-pub(in crate::qpf) fn read<'a>(
-    source: &'a str,
-    tokens: &'a [Token<'a>],
-    lib: &'a Library<'a>,
-) -> Result<(Circuit, usize), String> {
-    let mut s = reader(source, tokens, lib);
-    let mut trace = Trace::default();
-    let result = (|| {
-        if s.take("circuit") {
-            s.expect("{")?;
-            let body = s.block(0, &mut trace)?;
-            let event = s.readout()?;
-            s.expect("}")?;
-            Ok((body, event))
-        } else {
-            let (body, event) = s.invoke(0, true, &mut trace)?;
-            Ok((
-                body,
-                event.ok_or_else(|| "Missing return statement.".to_string())?,
-            ))
-        }
-    })();
-    let (body, event) = result.map_err(|e: String| s.diagnostic(&e))?;
-    let unused = lib
-        .defs
-        .keys()
-        .filter(|k| !trace.calls.iter().any(|c| c.name.as_str() == **k))
-        .map(|s| s.to_string())
-        .collect();
-    Ok((
-        Circuit {
-            body,
-            event,
-            calls: trace.calls,
-            unused,
-            qpf: None,
-        },
-        s.i,
-    ))
-}
 struct Reader<'a> {
     source: &'a str,
     tokens: &'a [Token<'a>],
@@ -184,16 +142,6 @@ impl<'a> Reader<'a> {
             None => Ok(token),
         }
     }
-    fn round_symbol(&self) -> Option<&'a str> {
-        let name_in_body = self.peek();
-        let value = match self.bound(name_in_body) {
-            Some(Argument::Site(_)) => return None,
-            Some(Argument::Atom(v)) => *v,
-            None if self.slot(name_in_body).is_some() => return None,
-            None => name_in_body,
-        };
-        (name(value) && value != "n").then_some(value)
-    }
     fn arguments(&mut self) -> Result<(Vec<Argument<'a>>, Vec<String>), String> {
         self.expect("(")?;
         let mut args = vec![];
@@ -235,12 +183,7 @@ impl<'a> Reader<'a> {
         }
         Ok((args, labels))
     }
-    fn invoke(
-        &mut self,
-        depth: usize,
-        needs_result: bool,
-        trace: &mut Trace,
-    ) -> Result<(Vec<Stmt>, Option<Event>), String> {
+    fn invoke(&mut self, depth: usize, trace: &mut Trace) -> Result<Vec<Stmt>, String> {
         let pos = self.i;
         let name = self.pop()?;
         let def = self.lib.defs.get(name).ok_or_else(|| {
@@ -286,27 +229,12 @@ impl<'a> Reader<'a> {
         };
         let res = (|| {
             let body = callee.block(depth, trace)?;
-            let event = if needs_result {
-                if callee.peek() != "return" {
-                    return Err(format!(
-                        "'{name}' contains gates only. Apply it to a predicate with {name}(...)(target)."
-                    ));
-                }
-                Some(callee.readout()?)
-            } else {
-                if callee.peek() == "return" {
-                    return Err(format!(
-                        "'{name}' returns a readout. Gate macros must contain only gates, loops and calls. Move the predicate outside the definition."
-                    ));
-                }
-                None
-            };
             if !callee.peek().is_empty() {
                 return Err(format!(
-                    "Unexpected text in '{name}'. Place the return statement at the end."
+                    "A gate macro such as '{name}' may contain only gates, loops and calls. Put the postcondition outside the definition."
                 ));
             }
-            Ok((body, event))
+            Ok(body)
         })();
         trace.active.pop();
         res.map_err(|e: String| {
@@ -349,10 +277,7 @@ impl<'a> Reader<'a> {
     fn variable(&mut self) -> Result<&'a str, String> {
         let t = self.atom()?;
         if !name(t)
-            || matches!(
-                t,
-                "n" | "pi" | "sqrtN" | "to" | "downto" | "step" | "for" | "return"
-            )
+            || matches!(t, "n" | "pi" | "to" | "downto" | "step" | "for" | "return")
             || self.scope.contains(&t)
         {
             return Err(format!("Choose a fresh identifier instead of '{t}'."));
@@ -369,7 +294,6 @@ impl<'a> Reader<'a> {
             match value {
                 Argument::Site(x) => x,
                 Argument::Atom("n") => N,
-                Argument::Atom(s @ ("r" | "h" | "l" | "flag")) => Index::Aux(s.into()),
                 Argument::Atom(s) => C(s
                     .parse::<i64>()
                     .ok()
@@ -385,9 +309,6 @@ impl<'a> Reader<'a> {
         } else if let Some(slot) = self.slot(t) {
             self.pop()?;
             V(slot)
-        } else if matches!(t, "r" | "h" | "l" | "flag") {
-            self.pop()?;
-            Index::Aux(t.to_owned())
         } else if name(t) {
             return Err(format!(
                 "Unknown index '{t}'. Declare it with for {t} = 1 to n."
@@ -427,62 +348,6 @@ impl<'a> Reader<'a> {
         }
         Err("Demo limit: use at most 16 terms per index.".into())
     }
-    fn readout(&mut self) -> Result<Event, String> {
-        self.expect("return")?;
-        let event = match self.atom()? {
-            "Zero" | "AllZeros" => Event::Zero,
-            "Nonzero" => Event::Nonzero,
-            "AllOnes" | "Unique" => Event::AllOnes,
-            "SplitParity" => Event::SplitParity,
-            "Energy" => Event::Energy,
-            "Fidelity" => Event::Fidelity,
-            "Success" => Event::Success,
-            "Even" => {
-                self.expect("(")?;
-                let odd = match self.atom()? {
-                    "All" => false,
-                    "OddSites" => true,
-                    _ => return Err("Use Even(All) or Even(OddSites).".into()),
-                };
-                self.expect(")")?;
-                Event::Even(odd)
-            }
-            "LowZero" => {
-                self.expect("(")?;
-                let t = self.number()? as usize;
-                self.expect(")")?;
-                Event::LowZero(t)
-            }
-            "Word" => {
-                self.expect("(")?;
-                let word = self.atom()?;
-                if word.len() > 64 || !word.bytes().all(|b| matches!(b, b'0' | b'1')) {
-                    return Err("Word takes a repeating string of 1 to 64 bits.".into());
-                }
-                self.expect(")")?;
-                Event::Word(word.to_string())
-            }
-            "Bit" => {
-                self.expect("(")?;
-                let i = self.number()? as usize;
-                self.expect(",")?;
-                let bit = match self.atom()? {
-                    "0" => false,
-                    "1" => true,
-                    _ => return Err("Use Bit(index, 0) or Bit(index, 1).".into()),
-                };
-                self.expect(")")?;
-                Event::Bit(i, bit)
-            }
-            t => {
-                return Err(format!(
-                    "Unknown readout '{t}'. Try Zero, Nonzero, AllOnes, Word(101), Bit(1, 1) or Even(All)."
-                ));
-            }
-        };
-        self.expect(";")?;
-        Ok(event)
-    }
     fn block(&mut self, depth: usize, trace: &mut Trace) -> Result<Vec<Stmt>, String> {
         if depth > 12 {
             return Err("Demo limit: at most 12 nested loops.".into());
@@ -508,22 +373,7 @@ impl<'a> Reader<'a> {
                 if !descending {
                     self.expect("to")?;
                 }
-                let last = if index.is_none()
-                    && first == C(1)
-                    && !descending
-                    && let Some(var) = self.round_symbol()
-                {
-                    if matches!(
-                        var,
-                        "sqrtN" | "pi" | "for" | "return" | "step" | "to" | "downto"
-                    ) {
-                        return Err("Choose an iteration variable such as k.".into());
-                    }
-                    self.pop()?;
-                    Index::Symbol(var.into())
-                } else {
-                    self.index(0)?
-                };
+                let last = self.index(0)?;
                 let step = if self.take("step") { self.number()? } else { 1 };
                 if step == 0 {
                     return Err(
@@ -558,7 +408,7 @@ impl<'a> Reader<'a> {
                 }
                 body.push(Stmt::For(range, inner));
             } else if self.tokens.get(self.i + 1).is_some_and(|t| t.text == "(") {
-                let (helper, _) = self.invoke(depth, false, trace)?;
+                let helper = self.invoke(depth, trace)?;
                 self.expect(";")?;
                 body.extend(helper);
             } else {
@@ -571,13 +421,12 @@ impl<'a> Reader<'a> {
     fn gate(&mut self) -> Result<Gate, String> {
         let op = self.pop()?;
         let arity = match op {
-            "H" | "X" | "Y" | "Z" | "S" | "T" | "Ry" | "Rz" => 1,
+            "H" | "X" | "Y" | "Z" | "S" | "T" | "Rz" => 1,
             "CNOT" | "CZ" | "SWAP" | "CP" => 2,
-            "CRy" => 3,
             "MCZ" => 0,
             t => {
                 return Err(format!(
-                    "Unknown gate '{t}'. Use a forward gate such as H[i] or CNOT[i,i+1]."
+                    "Unknown gate '{t}'. Use a unitary gate such as H[i] or CNOT[i,i+1]."
                 ));
             }
         };
@@ -637,33 +486,6 @@ impl<'a> Reader<'a> {
                 };
                 self.expect(")")?;
                 Cp(neg, power)
-            }
-            "Ry" => {
-                self.expect("(")?;
-                let a = self.variable()?.to_owned();
-                self.expect(",")?;
-                let b = self.variable()?.to_owned();
-                self.expect(")")?;
-                if a == b {
-                    return Err("Use different amplitude variables in Ry.".into());
-                }
-                Ry(a, b)
-            }
-            "CRy" => {
-                self.expect("(")?;
-                let label = self.atom()?;
-                if !matches!(label, "01" | "10") {
-                    return Err("Use phase label 01 or 10.".into());
-                }
-                for t in [",", "1", "/"] {
-                    self.expect(t)?
-                }
-                let d = self.number()? as usize;
-                if !(1..=64).contains(&d) {
-                    return Err("The reciprocal denominator must lie between 1 and 64.".into());
-                }
-                self.expect(")")?;
-                Filter(label.into(), d)
             }
             _ => unreachable!(),
         };

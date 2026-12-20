@@ -1,0 +1,236 @@
+//! Reverse the resolved sequence for each nomial in Fig. 2 (Factor).
+//! Each action returns before the next one starts. All operands are checked
+//! against the register of the original connective, even after extension.
+use super::predicate::{Plan, Sites, Step, Term};
+use super::*;
+use crate::swta::numbers::Number;
+pub(super) const GATES: u64 = 20_000_000;
+const VISITS: u64 = 40_000_000;
+const NAMES: [&str; 12] = [
+    "H", "X", "Y", "Z", "S", "T", "CNOT", "CZ", "SWAP", "MCZ", "Rz", "CP",
+];
+pub(super) struct Instruction<'a> {
+    pub op: &'a Op,
+    pub at: [usize; 2],
+    pub power: i64,
+}
+impl Instruction<'_> {
+    pub fn adjoint_phase(&self) -> Result<u8, String> {
+        let Cp(neg, _) = self.op else { unreachable!() };
+        match self.power {
+            0 => Ok(4),
+            1 => Ok(if *neg { 2 } else { 6 }),
+            2 => Ok(if *neg { 1 } else { 7 }),
+            _ => Err(
+                "Execution limit: CP angles in this exact implementation must be ±π, ±π/2 or ±π/4."
+                    .into(),
+            ),
+        }
+    }
+}
+
+pub(super) trait Kernel: Sized {
+    fn basis(n: usize, term: &Term) -> Self;
+    fn adjoint(&mut self, gate: &Instruction<'_>) -> Result<(), String>;
+    fn transfer(&mut self, site: usize, to: bool, from: bool) -> Result<(), String>;
+    fn reduce(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+    fn size(&self) -> usize;
+    fn dot(&self, other: &Self) -> Result<Number, String>;
+    fn amplitude(&self, x: usize) -> Result<Number, String>;
+    fn summary(&self) -> Value;
+}
+#[derive(Default)]
+pub(super) struct Meter {
+    count: u64,
+    transfers: u64,
+    written: u64,
+    visits: u64,
+    gates: [u64; 12],
+    seen: std::collections::BTreeSet<usize>,
+    trace: Vec<Value>,
+    peak: usize,
+}
+impl Meter {
+    pub fn report(&self, meta: &mut Value, dense: bool) {
+        meta["count"] = json!(self.count.to_string());
+        meta["applied"] = json!(self.count);
+        meta["logical"] = json!(self.written);
+        meta["transfers"] = json!(self.transfers);
+        meta["execution"] = json!("per-gate");
+        meta["direction"] = json!("backward");
+        meta["peak"] = json!(self.peak);
+        meta["samples"] = json!(self.trace);
+        if !dense {
+            meta["reductions"] = json!(self.count + self.transfers);
+        }
+        meta["byGate"] = json!(
+            NAMES
+                .iter()
+                .zip(self.gates)
+                .filter(|(_, k)| *k != 0)
+                .map(|(s, k)| (*s, k))
+                .collect::<std::collections::BTreeMap<_, _>>()
+        );
+    }
+    pub fn factor<K: Kernel>(&mut self, n: usize, plan: &Plan, num: usize) -> Result<K, String> {
+        let t = &plan.terms[num];
+        let mut v = K::basis(n, t);
+        self.peak = self.peak.max(v.size());
+        for op in &t.steps {
+            match op {
+                Step::Adjoint(id) => {
+                    let (tape, sites) = &plan.tapes[*id];
+                    let before = self.count;
+                    self.block(n, &tape.body, sites, &mut vec![], &mut v, num)?;
+                    if self.seen.insert(*id) {
+                        self.written += self.count - before;
+                    }
+                }
+                Step::Transfer {
+                    first,
+                    last,
+                    to,
+                    from,
+                } => {
+                    for i in (*first..=*last).rev() {
+                        self.budget()?;
+                        let before = v.size();
+                        v.transfer(i - 1, *to, *from)?;
+                        v.reduce()?;
+                        self.transfers += 1;
+                        self.peak = self.peak.max(v.size());
+                        if self.trace.len() < 14 {
+                            self.trace.push(json!([
+                                self.count + self.transfers,
+                                num + 1,
+                                format!("[{}▷{}][{i}]", u8::from(*to), u8::from(*from)),
+                                before,
+                                v.size()
+                            ]));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(v)
+    }
+    fn budget(&self) -> Result<(), String> {
+        if self.count + self.transfers >= GATES {
+            return Err("Execution limit: More than 20,000,000 term actions. No result was inferred from the partial run.".into());
+        }
+        Ok(())
+    }
+    fn block<K: Kernel>(
+        &mut self,
+        n: usize,
+        body: &[Stmt],
+        support: &Sites,
+        vars: &mut Vec<i64>,
+        state: &mut K,
+        num: usize,
+    ) -> Result<(), String> {
+        for s in body.iter().rev() {
+            self.visits += 1;
+            if self.visits > VISITS {
+                return Err("Execution limit: More than 40,000,000 loop and gate visits.".into());
+            }
+            match s {
+                Stmt::For(range, inner) => {
+                    let (start, k) = range.bounds(n, vars)?;
+                    if k > VISITS - self.visits {
+                        return Err(
+                            "Execution limit: The loop exceeds the available visit budget.".into(),
+                        );
+                    }
+                    let depth = vars.len();
+                    if range.indexed {
+                        vars.push(0);
+                    }
+                    for r in (0..k).rev() {
+                        if range.indexed {
+                            vars[depth] = start + r as i64 * range.step;
+                        }
+                        self.block(n, inner, support, vars, state, num)?;
+                    }
+                    vars.truncate(depth);
+                }
+                Stmt::Gate(g) => {
+                    self.budget()?;
+                    let mut at = [0; 2];
+                    for (j, x) in g.at.iter().enumerate() {
+                        let pos = x.qubit(n, vars)?;
+                        if !support.iter().any(|&(lo, hi)| (lo..=hi).contains(&pos)) {
+                            return Err(format!(
+                                "Qubit {pos} is absent from the predicate operand."
+                            ));
+                        }
+                        if at[..j].contains(&(pos - 1)) {
+                            return Err(format!("Qubit {pos} occurs twice in the same gate."));
+                        }
+                        at[j] = pos - 1;
+                    }
+                    if g.op == Mcz && support.as_slice() != [(1, n)] {
+                        return Err("MCZ[1..n] needs a full-register operand.".into());
+                    }
+                    let (key, power) = match &g.op {
+                        H => (0, 0),
+                        X => (1, 0),
+                        Y => (2, 0),
+                        Z => (3, 0),
+                        S => (4, 0),
+                        T => (5, 0),
+                        Cnot => (6, 0),
+                        Cz => (7, 0),
+                        Swap => (8, 0),
+                        Mcz => (9, 0),
+                        Rz(_) => (10, 0),
+                        Cp(_, p) => (11, p.eval(n, vars)?),
+                    };
+                    let gate = Instruction {
+                        op: &g.op,
+                        at,
+                        power,
+                    };
+                    if key == 11 {
+                        gate.adjoint_phase()?;
+                    }
+                    let before = state.size();
+                    state.adjoint(&gate)?;
+                    state.reduce()?;
+                    self.count += 1;
+                    self.gates[key] += 1;
+                    let after = state.size();
+                    self.peak = self.peak.max(after);
+                    if self.trace.len() < 14 || (before != after && self.trace.len() < 24) {
+                        let name = if key == 9 {
+                            "MCZ[1..n]".into()
+                        } else {
+                            let labels = at[..g.at.len()]
+                                .iter()
+                                .map(|i| (i + 1).to_string())
+                                .collect::<Vec<_>>();
+                            let arg = match &g.op {
+                                Rz(t) => format!("({t}π/2)"),
+                                Cp(neg, _) => {
+                                    format!("({}π/2^{power})", if *neg { "−" } else { "" })
+                                }
+                                _ => String::new(),
+                            };
+                            format!("{}[{}]{arg}†", NAMES[key], labels.join(","))
+                        };
+                        self.trace.push(json!([
+                            self.count + self.transfers,
+                            num + 1,
+                            name,
+                            before,
+                            after
+                        ]));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}

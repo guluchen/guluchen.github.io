@@ -9,7 +9,6 @@ impl Display for Index {
             C(v) => write!(f, "{v}"),
             N => f.write_str("n"),
             V(i) => write!(f, "i{}", i + 1),
-            Index::Aux(s) | Index::Symbol(s) => f.write_str(s),
             Index::Add(a, b) => write!(f, "({a}+{b})"),
             Index::Sub(a, b) => write!(f, "({a}-{b})"),
             Index::Div(a, b) => write!(f, "({a}/{b})"),
@@ -32,8 +31,6 @@ impl Display for Gate {
             Mcz => return f.write_str("MCZ[1..n]"),
             Rz(_) => "Rz",
             Cp(..) => "CP",
-            Ry(..) => "Ry",
-            Filter(..) => "CRy",
         };
         let at = self
             .at
@@ -45,8 +42,6 @@ impl Display for Gate {
         match &self.op {
             Rz(t) => write!(f, "({t}*pi/2)"),
             Cp(neg, p) => write!(f, "({}pi/2^{p})", if *neg { "-" } else { "" }),
-            Ry(a, b) => write!(f, "({a},{b})"),
-            Filter(s, k) => write!(f, "({s},1/{k})"),
             _ => Ok(()),
         }
     }

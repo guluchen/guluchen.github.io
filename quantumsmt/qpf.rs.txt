@@ -1,0 +1,215 @@
+//! Text frontend for the quantum predicate formulas in arXiv:2612.00595.
+
+pub mod browser;
+mod normalize;
+mod parser;
+mod program;
+mod tree;
+
+use std::rc::Rc;
+
+use z3::ast::{Bool, Real};
+
+use crate::{Complex, Report};
+
+pub use parser::parse;
+
+type Expr = Rc<Formula>;
+
+// A fixed, exact algebraic entry of H and T. Simplifying the algebraic
+// constant keeps powers of 1/√2 out of the arithmetic path conditions.
+pub(crate) fn sqrt_half() -> Real {
+    use z3::ast::Ast;
+    let q = Real::from_rational(1, 2);
+    q.power(&q).simplify()
+}
+
+enum Formula {
+    Indexed(program::loops::predicate::Indexed),
+    Atom(usize, String),
+    Identity(Vec<String>),
+    Scale(Real, Expr),
+    Add(Expr, Expr),
+    Tensor(Expr, Expr),
+    Complement(Expr),
+    Apply(Operation, Vec<String>, Expr),
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Operation {
+    H,
+    X,
+    Y,
+    Z,
+    S,
+    T,
+    Cnot,
+    Cz,
+    Swap,
+    Transfer { to: usize, from: usize },
+}
+
+impl Operation {
+    fn arity(self) -> usize {
+        match self {
+            Self::Cnot | Self::Cz | Self::Swap => 2,
+            _ => 1,
+        }
+    }
+}
+
+/// Count completed QPF pullbacks. Each application can act on several
+/// rank-one terms. Transfer clauses include projections and resets.
+#[derive(Default)]
+struct GateStats {
+    by_gate: std::collections::BTreeMap<String, usize>,
+    transfers: usize,
+    term_actions: usize,
+    transfer_actions: usize,
+}
+impl GateStats {
+    fn record(&mut self, op: Operation, terms: usize) {
+        if matches!(op, Operation::Transfer { .. }) {
+            self.transfers += 1;
+            self.transfer_actions += terms;
+        } else {
+            *self
+                .by_gate
+                .entry(format!("{op:?}").to_ascii_uppercase())
+                .or_default() += 1;
+        }
+        self.term_actions += terms;
+    }
+    fn report(&self) -> serde_json::Value {
+        serde_json::json!({"execution":"qpf","applied":self.by_gate.values().sum::<usize>(),"byGate":self.by_gate,
+        "transfers":self.transfers,"termActions":self.term_actions,
+            "gateActions":self.term_actions-self.transfer_actions,"transferActions":self.transfer_actions})
+    }
+}
+
+pub struct Query {
+    formula: Expr,
+    // Optional executable expansion for the editor. Never used to solve.
+    inlined: Option<String>,
+    // Retain the names of shared expression nodes for the construction view.
+    definitions: Vec<(String, Expr)>,
+    /// An order check asks for a counterexample. A plain QPF asks for a state.
+    order_check: bool,
+    parameters: Vec<(String, Real)>,
+    assumptions: Vec<Bool>,
+}
+
+/// A coefficient and a vector on its own support. Missing qubits have an implicit identity.
+#[derive(Clone, Debug)]
+pub struct Term {
+    pub weight: Real,
+    pub qubits: Vec<String>,
+    pub amplitudes: Vec<Complex>,
+}
+
+pub struct NormalForm {
+    gate_stats: GateStats,
+    pub qubits: Vec<String>,
+    pub terms: Vec<Term>,
+    pub parameters: Vec<(String, Real)>,
+    assumptions: Vec<Bool>,
+}
+
+impl Query {
+    pub fn normalize(&self) -> Result<NormalForm, String> {
+        normalize::normal_form(self)
+    }
+}
+
+impl NormalForm {
+    pub fn solve(&self) -> Result<Report, String> {
+        normalize::solve(self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Outcome;
+
+    fn run(source: &str) -> Outcome {
+        parse(source)
+            .unwrap()
+            .normalize()
+            .unwrap()
+            .solve()
+            .unwrap()
+            .outcome
+    }
+
+    #[test]
+    fn verifies_the_bell_files_and_detects_an_omitted_gate() {
+        let bell = include_str!("../../examples/bell.qpf");
+        assert!(matches!(run(bell), Outcome::Unsat));
+        let broken = bell.replace("H[q](CNOT[q,r](E))", "H[q](E)");
+        let Outcome::Sat(witness) = run(&broken) else {
+            panic!("expected a counterexample when the CNOT is omitted");
+        };
+        assert_eq!(witness.expectation.as_rational(), Some((3, 4)));
+        let Outcome::Sat(witness) = run(include_str!("../../examples/bell-optional.qpf")) else {
+            panic!("expected an optional-CNOT counterexample");
+        };
+        assert_eq!(witness.valuation[0].as_rational(), Some((0, 1)));
+        assert_eq!(witness.expectation.as_rational(), Some((3, 4)));
+    }
+
+    #[test]
+    fn extends_only_nomials_missing_an_operated_qubit() {
+        let normal = parse("H[q](0_q + 1_r)").unwrap().normalize().unwrap();
+        let supports: Vec<_> = normal.terms.iter().map(|t| t.qubits.as_slice()).collect();
+        assert_eq!(supports, [vec!["q"], vec!["q", "r"], vec!["q", "r"]]);
+        let lhs = "H[q](0[q] + 1[r])";
+        let rhs = "H[q](0[q]) + 1[r]";
+        for (left, right) in [(lhs, rhs), (rhs, lhs)] {
+            assert!(matches!(run(&format!("{left} ⪯ {right}")), Outcome::Unsat));
+        }
+    }
+
+    #[test]
+    fn preserves_gate_operand_order_and_rejects_invalid_supports() {
+        assert!(matches!(
+            run("1[r] ⊗ 1[q] <= CNOT[r,q](0[q] @ 1[r])"),
+            Outcome::Unsat
+        ));
+        for (text, problem) in [
+            ("0[q] @ 1[q]", "share qubit"),
+            ("H[q](0[r])", "absent"),
+            ("CNOT[q,q](0[q])", "more than once"),
+        ] {
+            let Err(message) = parse(text).unwrap().normalize() else {
+                panic!("expected ill-formed formula {text} to be rejected");
+            };
+            assert!(message.contains(problem), "{message}");
+        }
+    }
+
+    #[test]
+    fn uses_exact_complex_gate_and_measurement_actions() {
+        let mut checks = [
+            "T[q](T[q](H[q](0[q]))) <= S[q](H[q](0[q]))",
+            "[1▷0]_q(M0[q](I[q])) <= 1[q]",
+            "!(M1[q](I[q])) <= 0[q]",
+        ]
+        .into_iter();
+        assert!(checks.all(|text| matches!(run(text), Outcome::Unsat)));
+    }
+
+    #[test]
+    fn handles_polynomial_assumptions_and_syntax_errors() {
+        let text = "assume (x^2 == 2) && x > 0; check {x-1} * 0[q] <= 0 * 0[q]";
+        let Outcome::Sat(witness) = run(text) else {
+            panic!("expected a witness at the positive root of two");
+        };
+        assert!(witness.valuation[0].as_rational().is_none());
+        let Err(message) = parse("let E = H[q](0[q]);\ncheck E <= H[q](E;") else {
+            panic!("expected a missing closing parenthesis to be rejected");
+        };
+        assert!(message.starts_with("2:"));
+        assert!(message.contains("expected ')'"));
+    }
+}

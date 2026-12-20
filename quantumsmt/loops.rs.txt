@@ -1,39 +1,17 @@
-//! All execution engines consume resolved statements. The plan sees no
-//! sample ID, source text, procedure name, call history or cached score.
+//! Gate-only definitions and statically bounded loops.
 use serde_json::{Value, json};
-mod expand;
-mod packed;
-mod parity;
-mod power;
+mod columns;
+mod dense;
 pub(in crate::qpf) mod predicate;
 mod procedures;
-mod product;
-mod readout;
-mod reflection;
-pub(in crate::qpf) use procedures::Library;
-pub(in crate::qpf) use syntax::{has_operand, read, read_prefix};
+mod solve;
+mod stream;
 mod syntax;
 #[cfg(test)]
 mod tests;
-mod walk;
-
-#[derive(Clone, Debug)]
-pub(in crate::qpf) struct Circuit {
-    body: Vec<Stmt>,
-    event: Event,
-    calls: Vec<procedures::Call>,
-    unused: Vec<String>,
-    qpf: Option<Value>,
-}
-// Source locations and call-site labels are presentation data. Two
-// occurrences of the same circuit in a weighted sum still share its score.
-impl PartialEq for Circuit {
-    fn eq(&self, other: &Self) -> bool {
-        self.body == other.body && self.event == other.event
-    }
-}
-impl Eq for Circuit {}
-
+pub(in crate::qpf) use procedures::Library;
+pub(in crate::qpf) use solve::solve;
+pub(in crate::qpf) use syntax::{has_operand, read_prefix};
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Index {
     Const(i64),
@@ -43,8 +21,6 @@ enum Index {
     Sub(Box<Index>, Box<Index>),
     Div(Box<Index>, i64),
     Mod(Box<Index>, i64),
-    Aux(String),
-    Symbol(String),
 }
 use Index::{Const as C, N, Slot as V};
 impl Index {
@@ -63,17 +39,6 @@ impl Index {
                 .ok_or("Index overflow.")?,
             Self::Div(a, d) => a.eval(n, vars)?.div_euclid(*d),
             Self::Mod(a, d) => a.eval(n, vars)?.rem_euclid(*d),
-            Self::Aux(_) => {
-                return Err(
-                    "Work bits r, h, l and flag currently require an HHL phase-estimation circuit."
-                        .into(),
-                );
-            }
-            Self::Symbol(v) => {
-                return Err(format!(
-                    "A symbolic count ({v}) requires a certified pair of reflections. Use a numeric count for other gates."
-                ));
-            }
         })
     }
     fn qubit(&self, n: usize, vars: &[i64]) -> Result<usize, String> {
@@ -90,14 +55,6 @@ impl Index {
     }
     fn minus(self, b: Index) -> Index {
         Self::Sub(Box::new(self), Box::new(b))
-    }
-    fn fixed(&self) -> bool {
-        match self {
-            C(_) | N => true,
-            Index::Add(a, b) | Index::Sub(a, b) => a.fixed() && b.fixed(),
-            Index::Div(a, _) | Index::Mod(a, _) => a.fixed(),
-            _ => false,
-        }
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -139,10 +96,8 @@ enum Op {
     Cz,
     Swap,
     Mcz,
-    Rz(i64),               // integer multiples of π/2
-    Cp(bool, Index),       // sign, exponent e in π/(2^e)
-    Ry(String, String),    // amplitudes in a|0> + b|1>
-    Filter(String, usize), // phase label, reciprocal denominator
+    Rz(i64),         // integer multiples of π/2
+    Cp(bool, Index), // sign, exponent e in π/(2^e)
 }
 use Op::*;
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -155,37 +110,6 @@ enum Stmt {
     Gate(Gate),
     For(Range, Vec<Stmt>),
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Event {
-    Zero,
-    Nonzero,
-    AllOnes,
-    Word(String),
-    Bit(usize, bool),
-    Even(bool),
-    LowZero(usize),
-    SplitParity,
-    ParityMask(u8, u8),
-    Bits(Vec<(usize, usize, bool)>),
-    Energy,
-    Fidelity,
-    Success,
-}
-
-impl Event {
-    fn holds(&self, n: usize, word: usize) -> bool {
-        match self {
-            Event::Zero => word == 0,
-            Event::Nonzero => word != 0,
-            Event::AllOnes => word + 1 == 1usize << n,
-            Event::LowZero(t) => word & ((1usize << (n - *t)) - 1) == 0,
-            Event::Bit(i, b) => ((word >> (n - *i)) & 1 == 1) == *b,
-            Event::Even(false) => word.count_ones() & 1 == 0,
-            _ => self.accept((1..=n).fold(0, |s, i| self.step(s, i, (word >> (n - i)) & 1))),
-        }
-    }
-}
-
 fn stats(body: &[Stmt]) -> (usize, usize) {
     let mut counts = (0, 0);
     for stmt in body {
@@ -199,138 +123,4 @@ fn stats(body: &[Stmt]) -> (usize, usize) {
         }
     }
     counts
-}
-
-pub(super) fn solve(
-    n: usize,
-    query: &super::Query,
-    dense: bool,
-    expr: super::Expression,
-    c: &Circuit,
-) -> Result<Value, String> {
-    use Event::*;
-    if let Bit(i, _) = c.event
-        && !(1..=n).contains(&i)
-    {
-        return Err(format!("The measured bit must be in 1 to {n}."));
-    }
-    if let LowZero(t) = c.event
-        && t > n
-    {
-        return Err("LowZero(t) requires 0 ≤ t ≤ n.".into());
-    }
-    product::check_sites(n, &c.body)?;
-    let (loops, gates) = stats(&c.body);
-    let label = match &c.event {
-        ParityMask(mask, bits) => predicate::parity_label(*mask, *bits),
-        Bits(spans) => predicate::bits_label(n, spans),
-        Word(w) => format!("Word({w})"),
-        Bit(i, v) => format!("Bit({i}, {})", usize::from(*v)),
-        Even(true) => "Even(OddSites)".to_string(),
-        Even(false) => "Even(All)".to_string(),
-        other => format!("{other:?}"),
-    };
-    let mut meta = json!({"loops":loops,"gates":gates,"event":label,"maxN":expand::MAX_MATRIX});
-    if let Some(qpf) = &c.qpf {
-        meta["qpf"] = qpf.clone();
-        use crate::qpf::tree::construction::polynomial;
-        meta["qpf"]["a"] = json!(polynomial(
-            &expr.init.clone().unwrap_or_else(|| crate::integer(0))
-        ));
-        meta["qpf"]["b"] = json!(polynomial(expr.coefficient.as_ref().unwrap()));
-        if let Some(text) = &query.inlined {
-            meta["qpf"]["inline"] = json!(text);
-        }
-        meta["event"] = qpf["test"].clone();
-    }
-    if !c.calls.is_empty() || !c.unused.is_empty() {
-        meta["calls"] = json!(
-            c.calls
-                .iter()
-                .map(procedures::Call::json)
-                .collect::<Vec<_>>()
-        );
-        meta["unused"] = json!(c.unused);
-    }
-
-    // Deliberately strip all procedure metadata at this boundary.
-    let code = Code {
-        body: &c.body,
-        event: &c.event,
-    };
-    let mut out = execute(n, query, dense, expr, code, &mut meta)?;
-    if let Some(data) = out.get_mut("program") {
-        data["loop"] = meta;
-    }
-    Ok(out)
-}
-
-#[derive(Clone, Copy)]
-struct Code<'a> {
-    body: &'a [Stmt],
-    event: &'a Event,
-}
-fn execute(
-    n: usize,
-    query: &super::Query,
-    dense: bool,
-    expr: super::Expression,
-    code: Code,
-    meta: &mut Value,
-) -> Result<Value, String> {
-    use super::{BigInt, One, Rat, Real, Zero};
-    if let Some(pair) = reflection::reduce(n, code) {
-        return pair.solve(n, query, dense, expr, meta);
-    }
-    if query.parameters.iter().any(|(v, _)| v == "sqrtN") {
-        return Err("No single-word rotation was proved for these gates. Use a numeric count and remove the sqrtN bounds to run them individually.".into());
-    }
-    match code.event {
-        Event::Energy => return readout::energy(n, query, dense, expr, code.body, meta),
-        Event::Success | Event::Fidelity => {
-            return readout::postselect(n, query, dense, expr, code, meta);
-        }
-        _ => {}
-    }
-    if let Some(p) = product::run(n, code, dense, meta) {
-        let mut data = json!({"generic":true,"name":"Gate loop","details":p.details});
-        let q = match p.score {
-            product::Score::Exact(q) => q,
-            product::Score::Limit(max) => return Ok(super::limit(n, max)),
-            product::Score::Zero => Rat::zero(),
-            product::Score::Power(k, negative) => {
-                data["power"] = json!(k);
-                data["complement"] = json!(negative);
-                if k > 512 && matches!(expr.mode, Some(super::Mode::Unitary(_))) {
-                    return Err("Demo limit: this unitary check needs a very large exact coefficient. A probability check with explicit Init0 supports symbolic powers.".into());
-                }
-                if k > 512 {
-                    return super::rotation::tiny_product(query, expr, n, negative, data);
-                }
-                let value = Rat::new(BigInt::one(), BigInt::one() << k);
-                if negative { Rat::one() - value } else { value }
-            }
-        };
-        data["prob"] = json!(q.to_string());
-        data["decimal"] = json!(super::decimal(&q));
-        return super::finish(
-            n,
-            query,
-            expr,
-            &query.parameters,
-            &query.assumptions,
-            Real::from_big_rational(&q),
-            data,
-        );
-    }
-    if !dense
-        && !matches!(code.event, Event::Bits(_) | Event::ParityMask(..))
-        && let Some((p, details)) = walk::run(n, code, meta)
-    {
-        return expand::finish(n, query, expr, p, details);
-    }
-    if dense && let Some(x) = packed::apply(n, query, &expr, code, meta) {
-        return x;
-    }
-    expand::execute(n, query, dense, expr, code, meta)
 }

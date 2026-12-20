@@ -1,0 +1,386 @@
+//! Inspect the gate compiler on demand. Each frame is the normal form
+//! of one subexpression on its own register. Missing identities can be
+//! expanded for a frame without changing the lazy operands of its parent.
+use super::{
+    Edge, Expr, Forest, Formula, Level, Number, Query, Real, Register, Sum, adjoint_entries,
+    product,
+};
+use crate::qpf::Operation;
+use num::{BigRational, One, Signed, Zero};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, HashMap},
+    rc::Rc,
+};
+use z3::ast::Ast;
+
+// Bound teaching output independently of the solver. In particular a
+// compact Hadamard tree may have exponentially many nonzero leaves.
+const MAX_STEPS: usize = 256;
+const MAX_COLORS: usize = 64;
+const MAX_QUBITS: usize = 12;
+const MAX_DISPLAYED_ENTRIES: usize = 32768;
+const MAX_TOTAL_RULES: usize = 12288;
+const LIMIT: &str =
+    "The step view is too large. Try a smaller expression. The solver result is unchanged.";
+
+fn radical(a: &BigRational, b: &BigRational) -> String {
+    if b.is_zero() {
+        return a.to_string();
+    }
+    let neg = b.is_negative();
+    let b = b.abs();
+    let mut text = if a.is_zero() {
+        if neg { "-".to_string() } else { String::new() }
+    } else {
+        format!("{} {} ", a, if neg { "-" } else { "+" })
+    };
+    if !b.numer().is_one() {
+        text.push_str(&b.numer().to_string());
+    }
+    text.push_str("√2");
+    if !b.denom().is_one() {
+        text.push('/');
+        text.push_str(&b.denom().to_string());
+    }
+    text
+}
+fn number(z: &Number) -> [String; 2] {
+    let (a, b) = z.parts();
+    [radical(&a.re, &b.re), radical(&a.im, &b.im)]
+}
+
+// Keep arithmetic as data. The UI can typeset a signed fraction or a
+// polynomial without evaluating user input or sampling a Z3 model.
+pub(in crate::qpf) fn polynomial(x: &Real) -> Value {
+    fn tree(x: &Real, left: &mut usize) -> Value {
+        if let Some((n, d)) = x.as_rational() {
+            return json!(if d == 1 {
+                n.to_string()
+            } else {
+                format!("{n}/{d}")
+            });
+        }
+        if *left == 0 || x.num_children() == 0 {
+            return json!(x.to_string());
+        }
+        *left -= 1;
+        let mut out = vec![json!(x.decl().name())];
+        for child in x.children() {
+            out.push(
+                child
+                    .as_real()
+                    .map_or_else(|| json!(child.to_string()), |c| tree(&c, left)),
+            );
+        }
+        Value::Array(out)
+    }
+    tree(&x.simplify(), &mut 256)
+}
+
+fn gate_name(op: Operation) -> String {
+    match op {
+        Operation::Cnot => "CNOT".into(),
+        Operation::Cz => "CZ".into(),
+        Operation::Swap => "SWAP".into(),
+        Operation::Transfer { to, from } if to == from => format!("M{to}"),
+        Operation::Transfer { to, from } => format!("[{to}>{from}]"),
+        _ => format!("{op:?}"),
+    }
+}
+type ExprId = *const Formula;
+
+fn operation(f: &Expr, ids: &HashMap<ExprId, usize>) -> Value {
+    let reference = |e: &Expr| ids[&Rc::as_ptr(e)];
+    match f.as_ref() {
+        Formula::Atom(bit, q) => {
+            json!({"op":"basis","label":format!("{bit}[{q}]"),"bit":bit,"inputs":[]})
+        }
+        Formula::Identity(names) => {
+            json!({"op":"identity","label":format!("I[{}]",names.join(",")),"inputs":[]})
+        }
+        Formula::Scale(w, a) => {
+            json!({"op":"scale","label":"Scale","factor":polynomial(w),"inputs":[reference(a)]})
+        }
+        Formula::Complement(a) => {
+            json!({"op":"complement","label":"Complement","inputs":[reference(a)]})
+        }
+        Formula::Add(a, b) => {
+            json!({"op":"add","label":"Sum","inputs":[reference(a),reference(b)]})
+        }
+        Formula::Tensor(a, b) => {
+            json!({"op":"tensor","label":"Tensor","inputs":[reference(a),reference(b)]})
+        }
+        Formula::Apply(op, targets, a) => {
+            let actions = adjoint_entries(*op);
+            let entries: Vec<_> = actions
+                .into_iter()
+                .map(|(to, from, c)| {
+                    let z = super::coefficient(c);
+                    json!([to, from, number(&z)])
+                })
+                .collect();
+            let name = gate_name(*op);
+            json!({"op":"apply","label":format!("{name}[{}]",targets.join(",")),"gate":name,
+             "targets":targets,"entries":entries,"inputs":[reference(a)]})
+        }
+        Formula::Indexed(_) => {
+            unreachable!("Only gate QPFs are recorded")
+        }
+    }
+}
+
+// State indices here, like the actual transition tables, are local to
+// one depth. Every zero branch is present, even when J omits the edge.
+fn rules(levels: &[Level]) -> Vec<Value> {
+    levels
+        .iter()
+        .map(|level| {
+            let rows: Vec<_> = level
+                .swta
+                .iter()
+                .map(|row| {
+                    row.iter()
+                        .map(|entry| {
+                            let edge = |bit: usize| {
+                                let form = &entry.as_ref().expect("total rules")[bit];
+                                assert_eq!(form.len(), 1);
+                                let (next, weight) = &form[0];
+                                json!([next, number(weight)])
+                            };
+                            json!([edge(0), edge(1)])
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+            json!(rows)
+        })
+        .collect()
+}
+
+fn column(forest: &Forest, root: &Edge, remaining: &mut usize) -> Result<Value, String> {
+    let mut support = BTreeMap::new();
+    forest.amplitudes(root, 0, &mut support);
+    *remaining = remaining.checked_sub(support.len()).ok_or(LIMIT)?;
+    Ok(Value::Array(
+        support
+            .into_iter()
+            .map(|(i, z)| json!([i, number(&z)]))
+            .collect(),
+    ))
+}
+
+fn missing(register: &Register, sum: &Sum) -> Vec<Vec<String>> {
+    sum.terms
+        .iter()
+        .map(|t| register.difference(&t.support).cloned().collect())
+        .collect()
+}
+
+// Link each fully padded summand to its operand summands. Identity bits
+// are indexed in sorted register order. A gate may consume only some
+// of those bits before the remaining identities are materialized.
+#[derive(Default)]
+struct OriginMap {
+    missing: Vec<Vec<String>>,
+    rows: Vec<Vec<usize>>,
+}
+
+fn bits(names: &[String], mask: usize) -> BTreeMap<&str, usize> {
+    names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| (name.as_str(), (mask >> (names.len() - 1 - i)) & 1))
+        .collect()
+}
+
+impl OriginMap {
+    fn row(&self, term: usize, fixed: &BTreeMap<&str, usize>) -> usize {
+        let mask = self.missing[term]
+            .iter()
+            .fold(0, |mask, q| 2 * mask + fixed[q.as_str()]);
+        self.rows[term][mask]
+    }
+}
+
+// The indices in a link refer to an earlier frame and a row of its
+// origins table. Every expanded term retains its own color.
+fn inputs(
+    expr: &Expr,
+    ids: &HashMap<ExprId, usize>,
+    previous: &[OriginMap],
+    output: &OriginMap,
+    term: usize,
+    mask: usize,
+) -> Vec<[usize; 2]> {
+    let id = |e: &Expr| ids[&Rc::as_ptr(e)];
+    let mut fixed = bits(&output.missing[term], mask);
+    let link = |e: &Expr, t, assignment: &BTreeMap<&str, usize>| {
+        let i = id(e);
+        [i, previous[i].row(t, assignment)]
+    };
+    match expr.as_ref() {
+        Formula::Atom(..) | Formula::Identity(_) => vec![],
+        Formula::Scale(_, a) => vec![link(a, term, &fixed)],
+        Formula::Complement(a) => {
+            let count = output.rows.len() - previous[id(a)].rows.len();
+            if term < count {
+                vec![]
+            } else {
+                vec![link(a, term - count, &fixed)]
+            }
+        }
+        Formula::Add(a, b) => {
+            let count = previous[id(a)].rows.len();
+            if term < count {
+                vec![link(a, term, &fixed)]
+            } else {
+                vec![link(b, term - count, &fixed)]
+            }
+        }
+        Formula::Tensor(a, b) => {
+            let n = previous[id(b)].rows.len();
+            vec![link(a, term / n, &fixed), link(b, term % n, &fixed)]
+        }
+        Formula::Apply(_, targets, a) => {
+            let mut k = term;
+            for (i, names) in previous[id(a)].missing.iter().enumerate() {
+                let touched: Vec<_> = names
+                    .iter()
+                    .filter(|q| targets.contains(q))
+                    .cloned()
+                    .collect();
+                let count = 1 << touched.len();
+                if k < count {
+                    fixed.extend(bits(&touched, k));
+                    return vec![link(a, i, &fixed)];
+                }
+                k -= count;
+            }
+            unreachable!("A gate has one input per expanded term")
+        }
+        _ => unreachable!("Only gate QPFs are recorded"),
+    }
+}
+
+pub(in crate::qpf) fn build(query: &Query, depth: usize, expanded: usize) -> Result<Value, String> {
+    if depth > MAX_QUBITS || expanded > MAX_COLORS {
+        return Err(format!(
+            "The walkthrough supports up to {MAX_QUBITS} qubits and {MAX_COLORS} expanded terms. The solver result is unchanged."
+        ));
+    }
+    let mut forest = Forest::default();
+    let mut nodes = vec![];
+    let mut ids = HashMap::new();
+    let mut left = 4096usize;
+    forest.compile(&query.formula, &mut |expr, sum| {
+        let id = Rc::as_ptr(expr);
+        if ids.contains_key(&id) {
+            return Ok(());
+        }
+        if nodes.len() >= MAX_STEPS {
+            return Err(LIMIT.into());
+        }
+        left = left.checked_sub(sum.terms.len()).ok_or(LIMIT)?;
+        ids.insert(id, nodes.len());
+        nodes.push((expr.clone(), sum.clone()));
+        Ok(())
+    })?;
+    let mut frames = vec![];
+    let mut previous = vec![];
+    let mut remaining = MAX_DISPLAYED_ENTRIES;
+    let mut rule_budget = MAX_TOTAL_RULES;
+    let mut result = json!({"status":"BUILT","order":query.order_check});
+    for (expr, sum) in nodes {
+        let last = Rc::ptr_eq(&expr, &query.formula);
+        let mut frame = operation(&expr, &ids);
+        let names: Vec<_> = query
+            .definitions
+            .iter()
+            .filter(|(_, e)| Rc::ptr_eq(e, &expr))
+            .map(|(name, _)| name)
+            .collect();
+        frame["names"] = json!(names);
+        frame["terms"] = json!(sum.terms.len());
+        let mut map = OriginMap {
+            missing: missing(&sum.register, &sum),
+            rows: vec![vec![]; sum.terms.len()],
+        };
+        frame["missing"] = json!(&map.missing);
+        let mut origins = Vec::new();
+        let (register, roots, weights, count) = forest.columns(sum, |term, mask, color, w| {
+            let links = inputs(&expr, &ids, &previous, &map, term, mask);
+            map.rows[term].push(origins.len());
+            origins.push(json!([term, mask, color, polynomial(w), links]));
+        });
+        if last && count != expanded {
+            return Err("Unexpected number of expanded QPF terms.".into());
+        }
+        let n = register.len();
+        let levels = forest.levels(&roots, n);
+        let states = levels.iter().map(|l| l.swta.len()).sum::<usize>() + 1;
+        let binary = levels
+            .iter()
+            .flat_map(|l| &l.swta)
+            .map(Vec::len)
+            .sum::<usize>();
+        rule_budget = rule_budget.checked_sub(binary).ok_or(LIMIT)?;
+        frame["qubits"] = json!(register);
+        frame["origins"] = Value::Array(origins);
+        frame["swta"] = json!([states, binary]);
+        frame["rules"] = Value::Array(rules(&levels));
+        frame["vectors"] = Value::Array(
+            roots
+                .iter()
+                .map(|root| column(&forest, root, &mut remaining))
+                .collect::<Result<Vec<_>, _>>()?,
+        );
+        // W has a single state at every level. Expose the unit suffix
+        // explicitly for teaching, while the solver stores just the root.
+        let mut wfa = vec![Value::Array(weights.0.iter().map(polynomial).collect())];
+        wfa.extend((1..n).map(|_| json!(["1"])));
+        frame["wfa"] = Value::Array(wfa);
+        frame["W"] = json!([n + 1, roots.len() + n - 1]);
+        if last {
+            let j = product::columns(&levels).ok_or("Undefined column rule.")?;
+            let (raw, paths) = j.adjoint().product(&j);
+            let gram = raw.share_suffixes();
+            let g = gram.root_table(roots.len());
+            result["J"] = json!(j.size());
+            result["G_raw"] = json!(raw.size());
+            result["G"] = json!(gram.size());
+            result["gram_products"] = json!(paths);
+            result["gram"] = json!(
+                g.iter()
+                    .map(|row| row.iter().map(number).collect::<Vec<_>>())
+                    .collect::<Vec<_>>()
+            );
+            // Show T before substituting a Z3 valuation. All radicals
+            // in the Gram matrix are exact numeric constants.
+            if roots.len() <= crate::qpf::browser::MATRIX_PREVIEW {
+                let mut phase = None;
+                let exact: crate::Matrix = g
+                    .iter()
+                    .map(|row| {
+                        row.iter()
+                            .map(|z| super::real_number(z, &mut phase))
+                            .collect()
+                    })
+                    .collect();
+                let (form, _) = weights.gdg(&exact);
+                result["form"] = json!(
+                    form.iter()
+                        .map(|row| row
+                            .iter()
+                            .map(|z| [polynomial(&z.re), polynomial(&z.im)])
+                            .collect::<Vec<_>>())
+                        .collect::<Vec<_>>()
+                );
+            }
+        }
+        previous.push(map);
+        frames.push(frame);
+    }
+    result["frames"] = Value::Array(frames);
+    Ok(result)
+}

@@ -1,0 +1,622 @@
+//! Bounded gate-level QPF compiler. A term starts as an edge to a shared
+//! binary tree. Tensor interleaves variables. A local matrix unit reroutes
+//! selected branches. Neither operation needs a 2^n array of amplitudes.
+//! Root colors select columns and a separate scalar automaton supplies D.
+pub(super) mod construction;
+use super::{
+    Expr, Formula, Query,
+    normalize::{Coefficient, adjoint_entries},
+};
+use crate::{
+    Complex, Matrix, Nomial, integer,
+    swta::{
+        automata::Level,
+        numbers::{Number, h, integer as exact},
+        product, rule,
+    },
+};
+use num::{BigRational, Zero};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use z3::ast::{Ast, Bool, Real};
+
+#[derive(Clone, Debug, Hash, Eq, PartialEq)]
+struct Edge {
+    target: usize, // 0 denotes the unit leaf
+    weight: Number,
+}
+impl Edge {
+    fn zero() -> Self {
+        Self {
+            target: 0,
+            weight: Number::zero(),
+        }
+    }
+    fn one() -> Self {
+        Self {
+            target: 0,
+            weight: Number::one(),
+        }
+    }
+    fn scaled(&self, a: &Number) -> Self {
+        if self.weight.is_zero() || a.is_zero() {
+            return Self::zero();
+        }
+        Self {
+            target: self.target,
+            weight: &self.weight * a,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+struct Node {
+    qubit: String,
+    child: [Edge; 2],
+}
+
+#[derive(Default)]
+struct Forest {
+    reused: usize,
+    zeroed: usize,
+    nodes: Vec<Node>,
+    ids: HashMap<Node, usize>,
+    sums: HashMap<(Edge, Edge), Edge>,
+    tensors: HashMap<(usize, usize), Edge>,
+}
+type Register = BTreeSet<String>;
+#[derive(Clone)]
+struct Term {
+    edge: Edge,
+    support: Register,
+    weight: Real,
+}
+#[derive(Clone)]
+struct Sum {
+    terms: Vec<Term>,
+    register: Register,
+}
+
+fn coefficient(c: Coefficient) -> Number {
+    match c {
+        Coefficient::Real(n) => exact(n),
+        Coefficient::Had(k) => &h() * &exact(k),
+        Coefficient::Imaginary(n) => &Number::i() * &exact(n),
+        Coefficient::PhaseT => &h() * &(&exact(1) + &(&Number::i() * &exact(-1))),
+    }
+}
+
+impl Forest {
+    fn node(&self, id: usize) -> &Node {
+        &self.nodes[id - 1]
+    }
+    // Factor a common scalar out of both child edges. This shares e.g.
+    // the same |1> suffix in |11>, |00>+|11>, and |00>-|11>.
+    fn make(&mut self, qubit: &str, mut child: [Edge; 2]) -> Edge {
+        let Some(first) = child.iter().find(|e| !e.weight.is_zero()) else {
+            self.zeroed += 1;
+            return Edge::zero();
+        };
+        let weight = first.weight.clone();
+        if !weight.is_one() {
+            for edge in &mut child {
+                if !edge.weight.is_zero() {
+                    edge.weight = &edge.weight / &weight;
+                }
+            }
+        }
+        let node = Node {
+            qubit: qubit.to_owned(),
+            child,
+        };
+        let prev = self.nodes.len();
+        let target = *self.ids.entry(node.clone()).or_insert_with(|| {
+            self.nodes.push(node);
+            self.nodes.len()
+        });
+        if self.nodes.len() == prev {
+            self.reused += 1;
+        }
+        Edge { target, weight }
+    }
+    fn add(&mut self, a: &Edge, b: &Edge) -> Edge {
+        if a.weight.is_zero() {
+            return b.clone();
+        }
+        if b.weight.is_zero() {
+            return a.clone();
+        }
+        if a.target == b.target {
+            let weight = &a.weight + &b.weight;
+            return if weight.is_zero() {
+                Edge::zero()
+            } else {
+                Edge {
+                    target: a.target,
+                    weight,
+                }
+            };
+        }
+        let key = (a.clone(), b.clone());
+        if let Some(e) = self.sums.get(&key) {
+            return e.clone();
+        }
+        let left = self.node(a.target).clone();
+        let right = self.node(b.target).clone();
+        debug_assert_eq!(left.qubit, right.qubit);
+        let child = std::array::from_fn(|i| {
+            self.add(
+                &left.child[i].scaled(&a.weight),
+                &right.child[i].scaled(&b.weight),
+            )
+        });
+        let out = self.make(&left.qubit, child);
+        self.sums.insert(key, out.clone());
+        out
+    }
+    fn tensor(&mut self, a: &Edge, b: &Edge) -> Edge {
+        if a.target == 0 {
+            return b.scaled(&a.weight);
+        }
+        if b.target == 0 {
+            return a.scaled(&b.weight);
+        }
+        let factor = &a.weight * &b.weight;
+        let key = (a.target, b.target);
+        if let Some(e) = self.tensors.get(&key) {
+            return e.scaled(&factor);
+        }
+        let (early, late) = if self.node(a.target).qubit < self.node(b.target).qubit {
+            (a, b)
+        } else {
+            (b, a)
+        };
+        let node = self.node(early.target).clone();
+        let rest = Edge {
+            target: late.target,
+            weight: Number::one(),
+        };
+        let child = node.child.map(|e| self.tensor(&e, &rest));
+        let result = self.make(&node.qubit, child);
+        self.tensors.insert(key, result.clone());
+        result.scaled(&factor)
+    }
+    fn basis(&mut self, register: &Register, index: usize) -> Edge {
+        let mut e = Edge::one();
+        for (i, q) in register.iter().rev().enumerate() {
+            let mut child = [Edge::zero(), Edge::zero()];
+            child[(index >> i) & 1] = e;
+            e = self.make(q, child);
+        }
+        e
+    }
+    fn identity(&mut self, register: &Register) -> Vec<Term> {
+        (0..1 << register.len())
+            .map(|i| Term {
+                edge: self.basis(register, i),
+                support: register.clone(),
+                weight: integer(1),
+            })
+            .collect()
+    }
+    fn extend(&mut self, term: Term, register: &Register) -> Vec<Term> {
+        let missing = register
+            .difference(&term.support)
+            .cloned()
+            .collect::<Register>();
+        if missing.is_empty() {
+            return vec![term];
+        }
+        let all: Register = register.union(&term.support).cloned().collect();
+        (0..1 << missing.len())
+            .map(|i| {
+                let extra = self.basis(&missing, i);
+                Term {
+                    edge: self.tensor(&term.edge, &extra),
+                    support: all.clone(),
+                    weight: term.weight.clone(),
+                }
+            })
+            .collect()
+    }
+    // Apply |to><from| with gate operands in the user-specified order.
+    fn transfer(
+        &mut self,
+        edge: &Edge,
+        targets: &[String],
+        to: usize,
+        from: usize,
+        memo: &mut HashMap<usize, Edge>,
+    ) -> Edge {
+        if edge.target == 0 {
+            return edge.clone();
+        }
+        if let Some(e) = memo.get(&edge.target) {
+            return e.scaled(&edge.weight);
+        }
+        let node = self.node(edge.target).clone();
+        let child = if let Some(i) = targets.iter().rev().position(|q| q == &node.qubit) {
+            let mut result = [Edge::zero(), Edge::zero()];
+            result[(to >> i) & 1] =
+                self.transfer(&node.child[(from >> i) & 1], targets, to, from, memo);
+            result
+        } else {
+            node.child
+                .map(|e| self.transfer(&e, targets, to, from, memo))
+        };
+        let out = self.make(&node.qubit, child);
+        memo.insert(edge.target, out.clone());
+        out.scaled(&edge.weight)
+    }
+    fn compile(
+        &mut self,
+        f: &Expr,
+        visit: &mut impl FnMut(&Expr, &Sum) -> Result<(), String>,
+    ) -> Result<Sum, String> {
+        let distinct = |names: &[String]| -> Result<Register, String> {
+            let mut set = Register::new();
+            for name in names {
+                if !set.insert(name.clone()) {
+                    return Err(format!("qubit '{name}' is listed more than once"));
+                }
+            }
+            Ok(set)
+        };
+        let sum = match f.as_ref() {
+            Formula::Indexed(_) => {
+                return Err("Expected a gate-level formula.".into());
+            }
+            Formula::Atom(bit, q) => {
+                let register = Register::from([q.clone()]);
+                let edge = self.basis(&register, *bit);
+                Sum {
+                    terms: vec![Term {
+                        edge,
+                        support: register.clone(),
+                        weight: integer(1),
+                    }],
+                    register,
+                }
+            }
+            Formula::Identity(q) => {
+                let register = distinct(q)?;
+                Sum {
+                    terms: self.identity(&register),
+                    register,
+                }
+            }
+            Formula::Scale(w, operand) => {
+                let mut a = self.compile(operand, visit)?;
+                for t in &mut a.terms {
+                    t.weight = (&t.weight * w).simplify();
+                }
+                a
+            }
+            Formula::Complement(operand) => {
+                let a = self.compile(operand, visit)?;
+                let mut terms = self.identity(&a.register);
+                for mut t in a.terms {
+                    t.weight = (-t.weight).simplify();
+                    terms.push(t);
+                }
+                Sum {
+                    terms,
+                    register: a.register,
+                }
+            }
+            Formula::Add(l, r) => {
+                let mut a = self.compile(l, visit)?;
+                let b = self.compile(r, visit)?;
+                a.register.extend(b.register);
+                a.terms.extend(b.terms);
+                a
+            }
+            Formula::Tensor(l, r) => {
+                let a = self.compile(l, visit)?;
+                let b = self.compile(r, visit)?;
+                if let Some(q) = a.register.intersection(&b.register).next() {
+                    return Err(format!("tensor operands share qubit '{q}'"));
+                }
+                let mut terms = vec![];
+                for l in &a.terms {
+                    for r in &b.terms {
+                        terms.push(Term {
+                            edge: self.tensor(&l.edge, &r.edge),
+                            support: l.support.union(&r.support).cloned().collect(),
+                            weight: (&l.weight * &r.weight).simplify(),
+                        });
+                    }
+                }
+                Sum {
+                    terms,
+                    register: a.register.union(&b.register).cloned().collect(),
+                }
+            }
+            Formula::Apply(op, targets, operand) => {
+                if op.arity() != targets.len() {
+                    return Err(format!(
+                        "operation needs {} qubit(s), got {}",
+                        op.arity(),
+                        targets.len()
+                    ));
+                }
+                let requested = distinct(targets)?;
+                let a = self.compile(operand, visit)?;
+                if let Some(q) = requested.difference(&a.register).next() {
+                    return Err(format!(
+                        "operation acts on qubit '{q}', absent from its operand"
+                    ));
+                }
+                let entries = adjoint_entries(*op);
+                let actions: Vec<_> = entries
+                    .into_iter()
+                    .map(|(to, from, c)| {
+                        let z = coefficient(c);
+                        (to, from, z, HashMap::new())
+                    })
+                    .collect();
+                let mut actions = actions;
+                let mut terms = vec![];
+                for t in a.terms {
+                    for mut x in self.extend(t, &requested) {
+                        let mut out = Edge::zero();
+                        for (to, from, z, memo) in &mut actions {
+                            let v = self.transfer(&x.edge, targets, *to, *from, memo);
+                            out = self.add(&out, &v.scaled(z));
+                        }
+                        x.edge = out;
+                        terms.push(x);
+                    }
+                }
+                Sum {
+                    terms,
+                    register: a.register,
+                }
+            }
+        };
+        visit(f, &sum)?;
+        Ok(sum)
+    }
+    // One root color per expanded nomial (Eq. 24). Identical subtrees
+    // can share storage, but their columns and D weights remain distinct.
+    fn columns(
+        &mut self,
+        sum: Sum,
+        mut record: impl FnMut(usize, usize, usize, &Real),
+    ) -> (Register, Vec<Edge>, RootWeights, usize) {
+        let mut roots = Vec::new();
+        let mut weights = RootWeights(vec![]);
+        let mut total = 0;
+        for (index, term) in sum.terms.into_iter().enumerate() {
+            for (mask, t) in self.extend(term, &sum.register).into_iter().enumerate() {
+                total += 1;
+                record(index, mask, roots.len(), &t.weight);
+                roots.push(t.edge);
+                weights.0.push(t.weight);
+            }
+        }
+        (sum.register, roots, weights, total)
+    }
+    // The only nontrivial color is the first one. Lower levels share
+    // the single wildcard suffix. Rule counts include defined zero rules.
+    fn levels(&self, roots: &[Edge], depth: usize) -> Vec<Level> {
+        let mut rows = vec![roots.to_vec()];
+        let mut result = vec![];
+        for _ in 0..depth {
+            let mut ids = BTreeMap::new();
+            let mut next = vec![];
+            let swta = rows
+                .iter()
+                .map(|colors| {
+                    colors
+                        .iter()
+                        .map(|edge| {
+                            let mut branch = |bit: usize| {
+                                if edge.weight.is_zero() {
+                                    return (0, Number::zero());
+                                }
+                                let child = &self.node(edge.target).child[bit];
+                                if child.weight.is_zero() {
+                                    return (0, Number::zero());
+                                }
+                                let target = *ids.entry(child.target).or_insert_with(|| {
+                                    let id = next.len();
+                                    next.push(vec![Edge {
+                                        target: child.target,
+                                        weight: Number::one(),
+                                    }]);
+                                    id
+                                });
+                                (target, &child.weight * &edge.weight)
+                            };
+                            let (l, a) = branch(0);
+                            let (r, b) = branch(1);
+                            Some(rule(a, l, b, r))
+                        })
+                        .collect()
+                })
+                .collect();
+            // D uses symbolic Z3 weights held separately in RootWeights.
+            result.push(Level { swta });
+            if next.is_empty() {
+                next.push(vec![Edge::zero()]);
+            }
+            rows = next;
+        }
+        result
+    }
+
+    fn amplitudes(&self, e: &Edge, prefix: usize, out: &mut BTreeMap<usize, Number>) {
+        if e.weight.is_zero() {
+            return;
+        }
+        if e.target == 0 {
+            out.insert(prefix, e.weight.clone());
+            return;
+        }
+        for (bit, branch) in self.node(e.target).child.iter().enumerate() {
+            self.amplitudes(&branch.scaled(&e.weight), prefix * 2 + bit, out);
+        }
+    }
+}
+
+pub(super) fn real_number(z: &Number, phase: &mut Option<Real>) -> Complex {
+    let (a, b) = z.parts();
+    let ratio = |x: &BigRational| {
+        Real::from_rational_str(&x.numer().to_string(), &x.denom().to_string())
+            .expect("finite rational")
+    };
+    let mut component = |c: &BigRational, d: &BigRational| {
+        if d.is_zero() {
+            return ratio(c);
+        }
+        let root = phase.get_or_insert_with(super::sqrt_half);
+        (ratio(c) + ratio(d) * integer(2) * &*root).simplify()
+    };
+    Complex {
+        re: component(&a.re, &b.re),
+        im: component(&a.im, &b.im),
+    }
+}
+
+// A one-tape WFA. A root edge reads one column color; the remaining
+// symbols are forced and all have weight one. Only the root has to be
+// stored. Distinct real parameter values do not change its structure.
+pub(super) struct RootWeights(pub Vec<Real>);
+
+impl RootWeights {
+    // Project out k in G(i,k) W(k) G(k,j). Only nonzero synchronized
+    // paths of G contribute. The tail of every color word is unique.
+    pub fn gdg(&self, g: &Matrix) -> (Matrix, usize) {
+        let mut paths = 0;
+        let mut out = vec![vec![Complex::zero(); g.len()]; g.len()];
+        for (k, w) in self.0.iter().enumerate() {
+            if w.as_rational() == Some((0, 1)) {
+                continue;
+            }
+            let live: Vec<_> = g[k]
+                .iter()
+                .enumerate()
+                .filter_map(|(i, z)| {
+                    (z.re.as_rational() != Some((0, 1)) || z.im.as_rational() != Some((0, 1)))
+                        .then_some(i)
+                })
+                .collect();
+            for &i in &live {
+                for &j in &live {
+                    out[i][j] = out[i][j].add(&g[i][k].mul(&g[k][j]).scale(w));
+                    paths += 1;
+                }
+            }
+        }
+        // A shared Z3 expression only needs to be simplified once.
+        let mut memo = HashMap::new();
+        for z in out.iter_mut().flatten() {
+            for part in [&mut z.re, &mut z.im] {
+                *part = memo
+                    .entry(part.clone())
+                    .or_insert_with_key(Ast::simplify)
+                    .clone();
+            }
+        }
+        (out, paths)
+    }
+}
+
+pub(super) struct Compiled {
+    pub names: Vec<String>,
+    pub count: usize,
+    pub basis: Vec<usize>,
+    pub terms: Vec<Nomial>,
+    pub gram: Matrix,
+    pub form: Matrix,
+    pub assumptions: Vec<Bool>,
+    pub stats: Value,
+    pub gates: Value,
+}
+
+pub(super) fn compile(query: &Query, expanded: usize) -> Result<Compiled, String> {
+    let mut forest = Forest::default();
+    let mut gates = super::GateStats::default();
+    let sum = forest.compile(&query.formula, &mut |f, s| {
+        if let Formula::Apply(op, _, _) = f.as_ref() {
+            gates.record(*op, s.terms.len());
+        }
+        Ok(())
+    })?;
+    let mut gates = gates.report();
+    gates["reused"] = json!(forest.reused);
+    gates["zeroed"] = json!(forest.zeroed);
+    let count = sum.terms.len();
+    let (register, roots, weights, total) = forest.columns(sum, |_, _, _, _| {});
+    let n = register.len();
+    if expanded != total {
+        return Err("SWTA column count differs from the input budget.".into());
+    }
+    let levels = forest.levels(&roots, n);
+    let j = product::columns(&levels).ok_or("Undefined SWTA branch")?;
+    let (raw, contractions) = j.adjoint().product(&j);
+    let g = raw.share_suffixes();
+    let data = g.root_table(roots.len());
+    let mut phase = None;
+    let gram: Matrix = data
+        .iter()
+        .map(|row| row.iter().map(|z| real_number(z, &mut phase)).collect())
+        .collect();
+    let (form, paths) = weights.gdg(&gram);
+    let swta_states = levels.iter().map(|l| l.swta.len()).sum::<usize>() + 1;
+    let rules = levels
+        .iter()
+        .flat_map(|l| &l.swta)
+        .map(Vec::len)
+        .sum::<usize>();
+    let stats = json!({"swta":[swta_states,rules],"J":j.size(),"G":g.size(),"G_raw":raw.size(),
+        "W":[n+1,roots.len()+n-1],"gram_products":contractions,"gdg_products":paths});
+
+    // Only the physical support needed for the witness and the inspector.
+    // G and T have already been computed without flattening any vector.
+    let sparse: Vec<_> = roots
+        .iter()
+        .map(|e| {
+            let mut map = BTreeMap::new();
+            forest.amplitudes(e, 0, &mut map);
+            map
+        })
+        .collect();
+    let basis: Vec<_> = if n <= 3 {
+        (0..1 << n).collect()
+    } else {
+        sparse
+            .iter()
+            .flat_map(|m| m.keys().copied())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    };
+    let terms = sparse
+        .iter()
+        .zip(weights.0)
+        .map(|(m, weight)| Nomial {
+            weight,
+            amplitudes: basis
+                .iter()
+                .map(|i| {
+                    m.get(i)
+                        .map_or_else(Complex::zero, |z| real_number(z, &mut phase))
+                })
+                .collect(),
+        })
+        .collect();
+    let assumptions = query.assumptions.clone();
+    Ok(Compiled {
+        gates,
+        names: register.into_iter().collect(),
+        count,
+        basis,
+        terms,
+        gram,
+        form,
+        assumptions,
+        stats,
+    })
+}
