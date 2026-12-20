@@ -1,0 +1,418 @@
+//! Contractions for non-computational readouts. These routines receive
+//! instructions and work-bit indices only. No QPF call name is available.
+use super::super::{Expression, Query, Rat, Real, decimal, finish};
+use super::*;
+use crate::{
+    integer,
+    qpf::tree::forward::Action,
+    swta::numbers::{Number, integer as exact},
+};
+use num::{One, Zero};
+use z3::ast::Ast;
+
+// Each data site in a homogeneous layer sees the same real two-component
+// column. Allow a sequence of rotations and real Pauli gates in the order
+// written in the program. The final column, not its argument names,
+// determines the I, X and Z contractions.
+pub(super) fn energy(
+    n: usize,
+    query: &Query,
+    dense: bool,
+    expr: Expression,
+    body: &[Stmt],
+    meta: &mut Value,
+) -> Result<Value, String> {
+    const HELP: &str = "Demo limit: Energy needs at least two sites and identical local real gates on every site. Use full-register sweeps of Ry, X and Z.";
+    if n < 2 {
+        return Err(HELP.into());
+    }
+    if dense && n > 27 {
+        return Ok(super::super::limit(n, 27));
+    }
+    let mut params = query.parameters.clone();
+    let mut constraints = query.assumptions.clone();
+    let (mut a, mut b) = (integer(1), integer(0));
+    let mut count = 0_u64;
+    let mut rotations = 0;
+    let mut names = vec![];
+    for stmt in body {
+        let Stmt::For(r, ops) = stmt else {
+            return Err(HELP.into());
+        };
+        let (start, k) = r.bounds(n, &[])?;
+        if !r.indexed
+            || k != n as u64
+            || !((start == 1 && r.step == 1) || (start == n as i64 && r.step == -1))
+        {
+            return Err(HELP.into());
+        }
+        for s in ops {
+            let Stmt::Gate(g) = s else {
+                return Err(HELP.into());
+            };
+            if g.at != [V(0)] {
+                return Err(HELP.into());
+            }
+            count += k;
+            match &g.op {
+                X => std::mem::swap(&mut a, &mut b),
+                Z => b = -b,
+                Ry(x, y) => {
+                    rotations += 1;
+                    if rotations > 8 {
+                        return Err(
+                            "Demo limit: use at most eight independent Ry layers for Energy."
+                                .into(),
+                        );
+                    }
+                    for key in [x, y] {
+                        if !params.iter().any(|(v, _)| v == key) {
+                            params.push((key.clone(), Real::new_const(key.as_str())));
+                        }
+                    }
+                    let u = Real::new_const(x.as_str());
+                    let v = Real::new_const(y.as_str());
+                    constraints.push((&u * &u + &v * &v).eq(integer(1)));
+                    names.push([x, y]);
+                    (a, b) = (
+                        (&u * &a - &v * &b).simplify(),
+                        (&v * &a + &u * &b).simplify(),
+                    );
+                }
+                _ => return Err(HELP.into()),
+            }
+        }
+    }
+    let (score, mut d) = contract(n, &a, &b, dense)?;
+    d["pairs"] = json!(names);
+    d["a"] = json!(a.to_string());
+    d["b"] = json!(b.to_string());
+    params.push(("E(ψ)".into(), score.clone()));
+    meta["count"] = json!(count.to_string());
+    meta["maxN"] = json!(27);
+    meta["rule"] = json!("Real product column");
+    meta["reason"] = json!(
+        "Start at (1, 0) and multiply the local matrices in order. Constrain each Ry pair to the unit circle. Evaluate the periodic ZZ and X terms of the Energy readout on the resulting column."
+    );
+    finish(
+        n,
+        query,
+        expr,
+        &params,
+        &constraints,
+        score,
+        json!({"name":"Energy","study":true,"details":d}),
+    )
+}
+fn contract(n: usize, a: &Real, b: &Real, dense: bool) -> Result<(Real, Value), String> {
+    if dense {
+        let size = 1 << n;
+        // In explicit coordinate x, the column is the homogeneous
+        // monomial a^(n-k)b^k. Store its b exponent (all coefficients 1).
+        let ket: Vec<_> = (0usize..size).map(|i| i.count_ones() as u8).collect();
+        let mut poly = vec![0i64; 2 * n + 1];
+        for (i, &k) in ket.iter().enumerate() {
+            let k = usize::from(k);
+            // A cyclic XOR compares all n neighboring pairs at once.
+            // The number of disagreements determines the sum of ZZ.
+            let rotated = (i >> 1) | ((i & 1) << (n - 1));
+            let different = (i ^ rotated).count_ones() as i64;
+            poly[2 * k] += 2 * different - n as i64;
+            // Each of the k possible one-to-zero flips decreases the
+            // b exponent by one. Each other flip increases it by one.
+            if k > 0 {
+                poly[2 * k - 1] -= k as i64;
+            }
+            if k < n {
+                poly[2 * k + 1] -= (n - k) as i64;
+            }
+        }
+        // Divide only after checking each factor is exactly a²+b².
+        // This avoids high symbolic powers on normalized inputs.
+        for _ in 2..n {
+            let mut quotient = vec![0; poly.len() - 2];
+            for (i, q) in quotient.iter_mut().enumerate() {
+                *q = poly[i];
+                poly[i + 2] -= *q;
+            }
+            if poly[poly.len() - 2..] != [0, 0] {
+                return Err("Failed to factor the ansatz norm.".into());
+            }
+            poly = quotient;
+        }
+        // A missing factor is 1 even on a basis state. Z3 leaves 0^0
+        // unspecified, so use products including the empty product.
+        let power = |x: &Real, k: usize| (0..k).fold(integer(1), |p, _| p * x);
+        let e = poly.iter().enumerate().fold(integer(0), |sum, (i, &coef)| {
+            sum + integer(coef) * power(a, 4 - i) * power(b, i)
+        }) / integer(n as i64);
+        Ok((e.simplify(), json!({"size":size,"quartic":poly})))
+    } else {
+        // One SWTA rule with weights [a,b] has both successors return to
+        // the same state. Contract its two branches against I, X and Z.
+        let amplitudes = [a, b];
+        let contract = |op: [[i64; 2]; 2]| {
+            let mut result = integer(0);
+            for (i, row) in op.iter().enumerate() {
+                for (j, &v) in row.iter().enumerate() {
+                    result += amplitudes[i] * amplitudes[j] * integer(v);
+                }
+            }
+            result.simplify()
+        };
+        let norm = contract([[1, 0], [0, 1]]);
+        let x = contract([[0, 1], [1, 0]]);
+        let z = contract([[1, 0], [0, -1]]);
+        // Every translated term has this same contraction; all remaining
+        // identity factors are one on the asserted normalization surface.
+        let e = -(&z * &z + &x * &norm);
+        Ok((
+            e.simplify(),
+            json!({"states":1,"rules":1,"edges":2,"observables":3}),
+        ))
+    }
+}
+
+// The h,l,r work register is kept as eight exact amplitudes per input
+// class. The rest of the register may control XOR sweeps via its parity.
+// Compute the flag=1 branch directly for orthogonal controlled rotations.
+// There is no interference with flag=0 because the flag is never reused.
+type Work = [Number; 8];
+fn apply(state: &mut Work, op: &Action) -> Result<(), String> {
+    let Action::Local(at, entries) = op else {
+        return Err("Expected a local work-bit action.".into());
+    };
+    let mut out: Work = std::array::from_fn(|_| Number::zero());
+    for (i, x) in state.iter().enumerate() {
+        if x.is_zero() {
+            continue;
+        }
+        let take = at.iter().fold(0, |k, j| k * 2 + ((i >> (3 - j)) & 1));
+        for (to, from, z) in entries {
+            if take != *from {
+                continue;
+            }
+            let mut target = i;
+            for (offset, j) in at.iter().rev().enumerate() {
+                let mask = 1usize << (3 - j);
+                target = (target & !mask) | (((to >> offset) & 1) << (3 - j));
+            }
+            out[target] = &out[target] + &(x * z);
+        }
+    }
+    *state = out;
+    Ok(())
+}
+fn norm(x: &Work) -> Number {
+    x.iter().fold(Number::zero(), |s, v| &s + &(v * &v.conj()))
+}
+fn rational(x: &Number) -> Result<Rat, String> {
+    let (p, q) = x.parts();
+    if !p.im.is_zero() || !q.is_zero() {
+        return Err("Demo limit: this readout requires a rational probability.".into());
+    }
+    Ok(p.re.clone())
+}
+fn bit(x: &Index) -> Result<Index, String> {
+    match x {
+        Index::Aux(q) => match q.as_str() {
+            "h" => Ok(C(1)),
+            "l" => Ok(C(2)),
+            "r" => Ok(C(3)),
+            _ => Err("Use flag only in a single group of controlled rotations.".into()),
+        },
+        _ => Err("Use h, l and r for local work gates after the input preparation.".into()),
+    }
+}
+
+pub(super) fn postselect(
+    n: usize,
+    query: &Query,
+    dense: bool,
+    expr: Expression,
+    c: Code,
+    meta: &mut Value,
+) -> Result<Value, String> {
+    if dense && n > 27 {
+        return Ok(super::super::limit(n, 27));
+    }
+    let start = c
+        .body
+        .iter()
+        .take_while(|s| match s {
+            Stmt::For(_, ops) => ops
+                .iter()
+                .all(|op| matches!(op,Stmt::Gate(Gate{at,..}) if at==&[V(0)])),
+            _ => false,
+        })
+        .count();
+    let (prefix, body) = c.body.split_at(start);
+    let (p, mut count) = product::uniform(n, prefix)
+        .ok_or("Use identical input gates before the parity-controlled work register.")?;
+    if p[0] != 2 {
+        return Err(
+            "This work-register reduction needs a uniform superposition of input words.".into(),
+        );
+    }
+    let mut states: [Work; 2] =
+        std::array::from_fn(|_| std::array::from_fn(|i| exact(i64::from(i == 0))));
+    let mut selected = false;
+    let mut weights = [None; 4];
+    let mut phases = [None; 2];
+    let mut changes = vec![];
+    let mut i = 0;
+    while i < body.len() {
+        let stmt = &body[i];
+        i += 1;
+        match stmt {
+            Stmt::For(r, ops) => {
+                let (lo, k) = r.bounds(n, &[])?;
+                if !r.indexed
+                    || k != n as u64
+                    || !((lo == 1 && r.step == 1) || (lo == n as i64 && r.step == -1))
+                {
+                    return Err("A parity sweep must cover the full data register.".into());
+                }
+                for s in ops {
+                    let Stmt::Gate(Gate { op: Cnot, at }) = s else {
+                        return Err("Use data-controlled CNOT gates in a parity sweep.".into());
+                    };
+                    if at[0] != V(0) {
+                        return Err("Use the loop index as the parity-sweep control.".into());
+                    }
+                    let g = Gate {
+                        op: X,
+                        at: vec![bit(&at[1])?],
+                    };
+                    apply(&mut states[1], &g.action(3, &[])?)?;
+                    count += k;
+                }
+            }
+            Stmt::Gate(Gate { op: Filter(..), .. }) => {
+                if selected {
+                    return Err("The controlled flag gates must be adjacent.".into());
+                }
+                selected = true;
+                i -= 1;
+                while let Some(Stmt::Gate(Gate {
+                    op: Filter(label, den),
+                    at,
+                })) = body.get(i)
+                {
+                    if at
+                        != &[
+                            Index::Aux("h".into()),
+                            Index::Aux("l".into()),
+                            Index::Aux("flag".into()),
+                        ]
+                    {
+                        return Err("Use CRy[h,l,flag] for this postselection.".into());
+                    }
+                    let l = usize::from_str_radix(label, 2).map_err(|_| "Invalid control word.")?;
+                    if weights[l].replace(*den).is_some() {
+                        return Err("Each flag control word must be distinct.".into());
+                    }
+                    i += 1;
+                    count += 1;
+                }
+                for (j, row) in states.iter_mut().enumerate() {
+                    let mut occupied =
+                        (0..4).filter(|q| !row[2 * q].is_zero() || !row[2 * q + 1].is_zero());
+                    if let Some(q) = occupied.next()
+                        && occupied.next().is_none()
+                    {
+                        phases[j] = Some(q)
+                    }
+                    for (q, x) in row.iter_mut().enumerate() {
+                        *x = if let Some(d) = weights[q >> 1] {
+                            &*x / &exact(d as i64)
+                        } else {
+                            Number::zero()
+                        };
+                    }
+                }
+            }
+            Stmt::Gate(g) => {
+                if matches!(g.op, Ry(..) | Mcz) {
+                    return Err("Use a local unitary on h, l or r.".into());
+                }
+                let local = Gate {
+                    op: g.op.clone(),
+                    at: g.at.iter().map(bit).collect::<Result<_, _>>()?,
+                };
+                let op = local.action(3, &[])?;
+                for v in &mut states {
+                    apply(v, &op)?
+                }
+                count += 1;
+            }
+        }
+        if changes.len() < 64 {
+            let support = |row: &Work| row.iter().filter(|v| !v.is_zero()).count();
+            changes.push(json!([count, support(&states[0]), support(&states[1])]));
+        }
+    }
+    if !selected {
+        return Err("A Success or Fidelity readout needs flag rotations.".into());
+    }
+    let mut d =
+        json!({"labels":phases,"filters":weights,"work":changes,"metric":format!("{:?}",c.event)});
+    // In Matrix mode a coordinate stores the index of its work column.
+    // In SWTA mode an even/odd XOR transition splits the mass equally
+    // after the first uniformly random bit, independently of n>=1.
+    let (even, odd) = if dense {
+        let size = 1usize << n;
+        let basis: Vec<u8> = (0..size).map(|i| (i.count_ones() & 1) as u8).collect();
+        let odd = basis.iter().map(|&b| b as i64).sum::<i64>();
+        d["size"] = json!(size);
+        (size as i64 - odd, odd)
+    } else {
+        let weight = parity::masses(n, &Event::Even(false), &mut d)?;
+        if weight != Rat::new(1.into(), 2.into()) {
+            return Err("The work-register parity masses differ.".into());
+        }
+        (1, 1)
+    };
+    let [even_col, odd_col] = &states;
+    let total = &(&exact(even) * &norm(even_col)) + &(&exact(odd) * &norm(odd_col));
+    let success = rational(&(&total / &exact(even + odd)))?;
+    // Trace out the work bits. The ideal amplitudes of the data register
+    // are in the ratio 2:1 on even and odd words, respectively.
+    let overlap: Work =
+        std::array::from_fn(|j| &(&exact(2 * even) * &even_col[j]) + &(&exact(odd) * &odd_col[j]));
+    let fidelity = if total.is_zero() {
+        None
+    } else {
+        Some(rational(
+            &(&norm(&overlap) / &(&total * &exact(4 * even + odd))),
+        )?)
+    };
+    let p = if *c.event == Event::Fidelity {
+        fidelity
+            .as_ref()
+            .ok_or("Fidelity is undefined because success has probability zero.")?
+    } else {
+        &success
+    };
+    if p < &Rat::zero() || p > &Rat::one() {
+        return Err("Readout probability outside the unit interval.".into());
+    }
+    d["success"] = json!(success.to_string());
+    d["fidelity"] = json!(fidelity.as_ref().map(|p| p.to_string()));
+    meta["count"] = json!(count.to_string());
+    meta["maxN"] = json!(27);
+    meta["rule"] = json!("Parity-controlled work register");
+    meta["reason"] = json!(
+        "Each complete CNOT sweep XORs the input parity into a work bit. Execute each work gate on both eight-entry columns. Keep the successful flag branch and trace out the remaining work qubits."
+    );
+    let result = json!({"name":"Postselection","study":true,"details":d,"prob":p.to_string(),"decimal":decimal(p)});
+    finish(
+        n,
+        query,
+        expr,
+        &query.parameters,
+        &query.assumptions,
+        Real::from_big_rational(p),
+        result,
+    )
+}

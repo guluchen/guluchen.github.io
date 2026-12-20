@@ -1,0 +1,328 @@
+//! Two reflection operators preserve the span of their normal directions.
+//! Infer each projector separately from local conjugations, independently
+//! of the names, arguments and number of procedures in the input.
+use super::super::{BigInt, Expression, Query, Rat, Real, decimal, rotation};
+use super::*;
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sign {
+    Basis(bool),
+    BothOdd,
+    Uniform,
+}
+struct Phase {
+    sign: Sign,
+    cost: u64,
+}
+
+// A row of XORs into two pivots is its own inverse if neither pivot
+// is a control. Represent the resulting two linear forms as a piecewise
+// periodic GF(2) mask. A boundary toggles coefficients from that site on.
+type Mask = BTreeMap<usize, [u8; 2]>;
+fn toggle(m: &mut Mask, a: usize, b: usize, row: [u8; 2]) {
+    for x in [a, b + 1] {
+        let t = m.entry(x).or_default();
+        t[0] ^= row[0];
+        t[1] ^= row[1];
+    }
+}
+fn periodic(x: &Index) -> bool {
+    match x {
+        Index::Add(a, b) | Index::Sub(a, b) => periodic(a) && periodic(b),
+        Index::Mod(a, 2) => product::linear(a, 2).is_some(),
+        a => a.fixed(),
+    }
+}
+fn xor_rows(n: usize, body: &[Stmt], pivots: [usize; 2]) -> Option<(Mask, u64)> {
+    let mut map = Mask::new();
+    let mut gates = 0;
+    for (j, &i) in pivots.iter().enumerate() {
+        let mut row = [0; 2];
+        row[(i - 1) % 2] = 1 << j;
+        toggle(&mut map, i, i, row)
+    }
+    for s in body {
+        let Stmt::For(r, block) = s else { return None };
+        if !r.indexed || !matches!(r.step.unsigned_abs(), 1 | 2) {
+            return None;
+        }
+        let (start, k) = r.bounds(n, &[]).ok()?;
+        if k == 0 {
+            continue;
+        }
+        let end = start + (k as i64 - 1) * r.step;
+        if start.min(end) < 1 || start.max(end) > n as i64 {
+            return None;
+        }
+        let lo = start.min(end) as usize;
+        let hi = start.max(end) as usize;
+        for x in block {
+            let Stmt::Gate(Gate { op: Cnot, at }) = x else {
+                return None;
+            };
+            if at[0] != V(0) || !periodic(&at[1]) {
+                return None;
+            }
+            let step = r.step.unsigned_abs() as usize;
+            if pivots
+                .iter()
+                .any(|&i| i >= lo && i <= hi && (i - lo) % step == 0)
+            {
+                return None;
+            }
+            let mut row = [0; 2];
+            for i in (lo..=hi).step_by(step).take(2) {
+                let to = at[1].qubit(n, &[i as i64]).ok()?;
+                row[(i - 1) % 2] = 1 << pivots.iter().position(|&j| j == to)?;
+            }
+            toggle(&mut map, lo, hi, row);
+            gates += k;
+        }
+    }
+    Some((map, gates))
+}
+fn split_rows(n: usize, mask: &Mask) -> bool {
+    let mut row = [0; 2];
+    let mut it = mask.iter().peekable();
+    if mask.first_key_value().map(|t| *t.0) != Some(1) {
+        return false;
+    }
+    while let Some((&lo, x)) = it.next() {
+        if lo > n {
+            break;
+        }
+        row[0] ^= x[0];
+        row[1] ^= x[1];
+        let hi = it.peek().map_or(n, |&(&a, _)| a - 1);
+        for i in (lo..=hi).take(2) {
+            let parity = (i - 1) % 2;
+            if row[parity] != 1 << parity {
+                return false;
+            }
+        }
+    }
+    true
+}
+fn phase(n: usize, items: &[Stmt]) -> Option<Phase> {
+    let at = items
+        .iter()
+        .position(|s| matches!(s, Stmt::Gate(Gate { op: Mcz | Cz, .. })))?;
+    let (pre, post) = (&items[..at], &items[at + 1..]);
+    let Stmt::Gate(g) = &items[at] else {
+        return None;
+    };
+    match g.op {
+        Mcz => {
+            let (p, a) = product::uniform(n, pre)?;
+            let (q, b) = product::uniform(n, post)?;
+            if (0..6).any(|i| q[p[i] as usize] as usize != i) {
+                return None;
+            }
+            // MCZ is I - 2 |1...1><1...1|. Conjugate that ket
+            // by the actual product of local operations after MCZ.
+            let sign = match q[1] {
+                0 => Sign::Basis(false),
+                1 => Sign::Basis(true),
+                2 => Sign::Uniform,
+                _ => return None,
+            };
+            Some(Phase {
+                sign,
+                cost: a.checked_add(b)?.checked_add(1)?,
+            })
+        }
+        Cz => {
+            let mut pivots = [g.at[0].qubit(n, &[]).ok()?, g.at[1].qubit(n, &[]).ok()?];
+            if pivots[0] == pivots[1] {
+                return None;
+            }
+            if pivots[0] % 2 == 0 {
+                pivots.swap(0, 1)
+            }
+            let (before, a) = xor_rows(n, pre, pivots)?;
+            let (after, b) = xor_rows(n, post, pivots)?;
+            if !split_rows(n, &before) || !split_rows(n, &after) {
+                return None;
+            }
+            Some(Phase {
+                sign: Sign::BothOdd,
+                cost: a + b + 1,
+            })
+        }
+        _ => None,
+    }
+}
+
+pub(super) struct Pair {
+    mark: Sign,
+    fixed: usize,
+    var: Option<String>,
+    count: String,
+    costs: [u64; 3],
+}
+pub(super) fn reduce(n: usize, c: Code) -> Option<Pair> {
+    if n < 2 {
+        return None;
+    }
+    let [initial @ .., Stmt::For(r, block)] = c.body else {
+        return None;
+    };
+    if r.indexed || block.len() > 96 {
+        return None;
+    }
+    let (p, start) = product::uniform(n, initial)?;
+    if p[0] != 2 {
+        return None;
+    }
+    let (fixed, var) = match &r.last {
+        Index::Symbol(k) if r.first == C(1) && r.step == 1 => (0, Some(k.clone())),
+        _ => (r.bounds(n, &[]).ok()?.1 as usize, None),
+    };
+    for cut in 1..block.len() {
+        let Some(a) = phase(n, &block[..cut]) else {
+            continue;
+        };
+        let Some(b) = phase(n, &block[cut..]) else {
+            continue;
+        };
+        if b.sign != Sign::Uniform {
+            continue;
+        }
+        match (a.sign, c.event) {
+            (Sign::Basis(true), Event::AllOnes) | (Sign::Basis(false), Event::Zero) => {}
+            (Sign::BothOdd, Event::SplitParity) if var.is_none() => {}
+            (Sign::Basis(ones), Event::Word(w)) if w.bytes().all(|b| (b == b'1') == ones) => {}
+            _ => continue,
+        }
+        let per = a.cost.checked_add(b.cost)?;
+        let count = if let Some(k) = &var {
+            format!("{start} + {per} × {k}")
+        } else {
+            (start as u128 + per as u128 * fixed as u128).to_string()
+        };
+        return Some(Pair {
+            mark: a.sign,
+            fixed,
+            var,
+            count,
+            costs: [start, a.cost, b.cost],
+        });
+    }
+    None
+}
+// The two disjoint nonempty parities each have mass 1/2 under uniform
+// input. Their intersection has mass 1/4. The two-class update maps
+// (a,b) to ((a+3b)/2, (b-a)/2). Three applications give -(a,b).
+fn dense_parity(n: usize, rounds: usize) -> Rat {
+    let d = 1usize << n;
+    let mut v = vec![1i32; d];
+    let mask = usize::MAX / 3;
+    let accept = |i: usize| (i & mask).count_ones() % 2 == 1 && (i & !mask).count_ones() % 2 == 1;
+    for _ in 0..rounds % 3 {
+        for (i, x) in v.iter_mut().enumerate() {
+            if accept(i) {
+                *x = -*x
+            }
+        }
+        let t = 2 * v.iter().sum::<i32>() / d as i32;
+        for x in &mut v {
+            *x = t - *x
+        }
+    }
+    let hits: i32 = v
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| accept(*i))
+        .map(|(_, x)| x * x)
+        .sum();
+    Rat::new(hits.into(), d.into())
+}
+
+impl Pair {
+    pub(super) fn solve(
+        self,
+        n: usize,
+        query: &Query,
+        dense: bool,
+        expr: Expression,
+        meta: &mut Value,
+    ) -> Result<Value, String> {
+        if self.var.is_none() && query.parameters.iter().any(|(k, _)| k == "sqrtN") {
+            return Err("Use sqrtN only in bounds on a symbolic loop count.".into());
+        }
+        let single = matches!(self.mark, Sign::Basis(_));
+        let max = if single {
+            if self.var.is_some() {
+                20
+            } else {
+                rotation::limit(self.fixed.min(4096))
+            }
+        } else {
+            25
+        };
+        if dense && n > max {
+            return Ok(super::super::limit(n, max));
+        }
+        let k = self.fixed;
+        meta["count"] = json!(self.count);
+        meta["maxN"] = json!(max);
+        meta["rule"] = json!("Two certified reflections");
+        meta["costs"] = json!(self.costs);
+        meta["reason"] = json!(if single {
+            "The initial layer maps every input zero to |+⟩. Conjugating the first sign gate marks exactly the requested basis word. The second conjugation maps the marked ket of MCZ to the uniform vector. Both surrounding gate products were checked to be inverses up to a global phase."
+        } else {
+            "XOR the control masks of the CNOT sweeps into the two CZ inputs. Both sweeps compute the odd-site and even-site parities, so the second undoes the first. The selected fraction is 1/4. The other conjugated sign gate reflects about the uniform vector."
+        });
+        let (p, mut d) = match self.mark {
+            Sign::Basis(ones) => {
+                if self.var.is_some() || n > 20 || k > 128 {
+                    return rotation::enclose(n, ones, query, expr, self.var.as_deref(), k, dense);
+                }
+                if dense {
+                    (
+                        rotation::explicit(n, ones, k, |_, _| {}),
+                        json!({"size":1usize<<n}),
+                    )
+                } else {
+                    (
+                        rotation::class_probability(n, k),
+                        rotation::count_paths(n, ones)?,
+                    )
+                }
+            }
+            Sign::BothOdd => {
+                if dense {
+                    (dense_parity(n, k), json!({"size":1usize<<n}))
+                } else {
+                    let mut d = json!({});
+                    let mass = parity::masses(n, &Event::SplitParity, &mut d)?;
+                    // Only use the period-three identity after contracting
+                    // the actual mask and verifying its normalized mass.
+                    if mass != Rat::new(1.into(), 4.into()) {
+                        return Err("The indicated sign mask failed its mass check.".into());
+                    }
+                    d["period"] = json!(3);
+                    (rotation::class_probability(2, k % 3), d)
+                }
+            }
+            _ => unreachable!(),
+        };
+        let rank = if single { n } else { 2 };
+        let mass = Rat::new(BigInt::from(1), BigInt::from(1) << rank);
+        d["mass"] = json!(mass.to_string());
+        d["rounds"] = json!(k);
+        d["reflections"] = json!(true);
+        let data = json!({"generic":true,"name":"Two reflections","details":d,
+          "prob":p.to_string(),"decimal":decimal(&p)});
+        super::super::finish(
+            n,
+            query,
+            expr,
+            &query.parameters,
+            &query.assumptions,
+            Real::from_big_rational(&p),
+            data,
+        )
+    }
+}

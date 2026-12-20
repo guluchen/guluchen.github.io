@@ -1,5 +1,4 @@
-import {loopHint} from './loop-cases.js?v=loops1';
-import {esc,icon,statusBadge,infoLink,canonical,vector,radical,fraction,assignments,num,matrices,overview,trialsHTML,machineTable} from './render.js?v=loops1';
+import {esc,icon,statusBadge,infoLink,canonical,vector,radical,fraction,assignments,num,matrices,overview,trialsHTML,machineTable} from './render.js?v=proc1';
 
 const fmt=x=>Number(x).toLocaleString('en-US');
 const power=(b,n)=>b+'<sup>'+fmt(n)+'</sup>';
@@ -10,40 +9,22 @@ const DIRECTION='A positive direction in one block refutes the bound.';
 const header=/^((?:\s|#[^\n]*\n)*qubits(?:\s|#[^\n]*\n)+)(\d+)(?=\s*;)/;
 export const lengthOf=src=>Number(src.match(header)?.[2])||0;
 export const resize=(src,n)=>src.replace(header,(_,a)=>a+n);
-// Match the Rust allocation guard. The actual per-solve clock is
-// independent of this preflight and runs on the page, outside the worker.
+// The actual matrix bound comes from the resolved execution plan. While
+// editing, use only the global storage ceiling. No procedure names or
+// algorithm-specific default results are consulted by the worker.
 export function matrixLimit(source){
-  const hint=loopHint(source);
-  if(hint==='')return 16;
-  const s=hint||source.replace(/#.*/g,'');
-  const unique=s.match(/\bGrover\s*\(\s*Unique\s*,\s*(\d+)\s*\)/);
-  if(!unique&&/\bGrover\s*\(\s*Unique\b/.test(s))return 20;
-  if(unique){
-    for(let n=20;n>=2;n--){
-      if(2**n*(64+8*Math.ceil(((n-1)*Number(unique[1])+n+1)/64))<=128*2**20)return n;
-    }
-  }
-  if(/\b(?:HHL|VQE)\s*\(/.test(s))return 27;
-  if(/\bQFT\s*\(/.test(s))return 24;
-  if(/\bIsing\s*\(/.test(s))return 23;
-  return /\b(?:Grover|DeutschJozsa|BernsteinVazirani)\s*\(/.test(s)?25:10;
+  return /\bdef\s+\w+\s*\(|\bcircuit\s*\{/.test(source.replace(/#.*/g,''))?27:10;
 }
 export function sizes(n,circuit,unique,limit,source){
-  const hint=loopHint(source);
-  if(hint)source=hint;
-  if(hint===''){
-    const defaults=/\bCNOT\s*\[\w+,\s*\w+\s*\+\s*1/.test(source)&&n>=1e5?[6,10,14,1000000,1000001]:n>64?[4,8,12,100000,1000000]:[2,4,8,10,12];
-    return [...new Set([n,...defaults])].slice(0,5).sort((a,b)=>a-b);
-  }
-  const qft=source.replace(/#.*/g,'').match(/\bQFT\s*\(\s*(\d+)\s*,\s*(\d+)/);
-  const min=qft?Math.max(2,+qft[1],+qft[2]):2;
-  const variable=/\bGrover\s*\(\s*Unique\s*,\s*[a-zA-Z_]/.test(source.replace(/#.*/g,''));
-  const defaults=variable?[6,8,10,14,1000000]:unique?[6,10,14,limit,1000000]:circuit?[12,18,limit,1000000,1000001]:[4,7,limit,1000000,1000001];
-  const entries=new Set([n,...defaults.filter(x=>x>=min && x<=1e9)]);
+  const variable=/\bsqrtN\b/.test(source.replace(/#.*/g,''));
+  const defaults=variable?[6,8,10,14,1000000]:unique?[6,10,14,limit,1000000]:
+    !circuit?[4,7,limit,1000000,1000001]:limit===16?(n<=64?[2,4,6,10,14]:[4,8,12,100000,1000000]):
+    n<=8?[2,4,8,12,limit]:[12,18,limit,1000000,1000001];
+  const entries=new Set([n,...defaults.filter(x=>x>=1&&x<=1e9)]);
   if(entries.size>5)entries.delete(n===defaults[0]?defaults[1]:defaults[0]);
   for(const x of [8,16,20,100,128,1000,10000,100000]){
     if(entries.size>=5)break;
-    if(x>=min&&(!unique||x<=20))entries.add(x);
+    if((!unique||x<=20))entries.add(x);
   }
   return [...entries].sort((a,b)=>a-b);
 }
@@ -82,22 +63,15 @@ export function sweepHTML(n,scores,benchmark,canMeasure,counts,circuit,max,curre
     '<div class="sweep-cols"><span>Qubits</span><span>'+(circuit?'Amplitudes':'Dense T entries')+'</span><span>Matrix</span><span>SWTA</span><span>Result</span></div>'+rows;
 }
 export function capacity(n,circuit,max,source){
-  const code=loopHint(source)||source.replace(/#.*/g,'');
-  const min=code.match(/\bQFT\s*\(\s*(\d+)\s*,\s*(\d+)/);
-  const fits=!min||Math.max(+min[1],+min[2])<=max;
-  const unique=/\bDeutschJozsa\s*\(\s*Unique/.test(code)&&n>20;
-  const grover=/\bGrover\s*\(\s*Unique/.test(code);
-  const statement=loopHint(source)===''&&max===16?'The general gate executor stores exact complex amplitudes and caps the explicit state vector at 16 qubits. Your input has '+fmt(n)+' qubits and would require '+two(n)+' amplitudes.':circuit?'At '+fmt(n)+' qubits the state vector needs '+two(n)+' entries. Explicit storage for this circuit is limited to 128 MiB, allowing up to '+max+' qubits.':
+  const variable=/\bsqrtN\b/.test(source.replace(/#.*/g,''));
+  const statement=circuit?'At '+fmt(n)+' qubits the state vector needs '+two(n)+' entries. The explicit representation for this program allows up to '+max+' qubits.':
     'For '+fmt(n)+' qubits, J has '+k(n)+' columns. Both G and T need ('+k(n)+')² entries. The explicit matrices fit the storage budget through '+max+' qubits.';
   return '<div class="verdict">'+statusBadge('LIMIT','neutral')+'<h3>Matrix memory limit</h3></div>'+
     '<p class="note">'+statement+'</p>'+
     '<div class="mathbox"><div class="equation">'+(circuit?'|ψ⟩ ∈ ℂ<sup>'+two(n)+'</sup>':'J ∈ ℂ<sup>'+two(n)+' × '+k(n)+'</sup>')+'</div><div class="caption">Stopped before allocation. No timing was recorded.</div></div>'+
     '<p class="note">Each Matrix solve has up to 10 seconds after loading. The largest size may time out on this device.</p>'+
-    (unique?'<p class="note">DeutschJozsa(Unique) accepts up to 20 qubits.</p>':'')+
-    (grover?'<p class="note">SWTA can check the same all-ones target at this size. Matrix also needs room for the growing integer numerators, so its usable size depends on the round budget.</p>':'')+
-    (!fits?'<p class="note">The requested QFT widths exceed this memory budget even at the smallest compatible register length.</p>':'')+
-    '<div class="choice">'+(!unique?'<button class="secondary" data-action="switch-swta">Use SWTA · '+fmt(n)+'</button>':'')+
-    (fits?'<button class="secondary" data-size="'+(grover?Math.min(14,max):max)+'">Matrix · '+(grover?Math.min(14,max):max)+' qubits</button>':'')+'</div>';
+    '<div class="choice"><button class="secondary" data-action="switch-swta">Use SWTA · '+fmt(n)+'</button>'+
+    '<button class="secondary" data-size="'+(variable?Math.min(14,max):max)+'">Matrix · '+(variable?Math.min(14,max):max)+' qubits</button></div>';
 }
 export function timeoutView(matrix,n){
   const label=matrix?'Matrix':'SWTA', seconds=matrix?10:20;

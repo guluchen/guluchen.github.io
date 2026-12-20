@@ -1,5 +1,5 @@
-import {esc,num,statusBadge,infoLink,assignments,matrices,icon} from './render.js?v=loops1';
-import {poly} from './construction.js?v=loops1';
+import {esc,num,statusBadge,infoLink,assignments,matrices,icon} from './render.js?v=proc1';
+import {poly} from './construction.js?v=proc1';
 
 const fmt=x=>Number(x).toLocaleString('en-US');
 const exactCount=s=>esc(s).replace(/\b\d+\b/g,n=>BigInt(n).toLocaleString('en-US'));
@@ -35,15 +35,29 @@ export function loopNote(r){
 export function loopTrace(r){
   const t=r.program.loop;
   if(!t)return '';
-  const counts=row('Loops in source',fmt(t.loops))+row('Gate statements',fmt(t.gates))+
+  const d=r.program.details;
+  const parity=d?.rows?section('Compute the parity weights',
+    '<p>Start at q0. Each level splits the incoming weight equally between its two children. Each pair lists the successors on bits 0 and 1.</p>'+
+    table(['State',...(d.rows[0].length===2?['Odd sites','Even sites']:['Every site']),'Mass'],
+    d.rows.map((pairs,i)=>['q'+i+(d.accepts[i]?' ✓':''),...pairs.map(([a,b])=>'q'+a+' · q'+b),num(d.finalMass[i])]))+
+    '<p>✓ marks the accepting state. The solver evaluated '+fmt(d.levels)+' of '+fmt(r.n)+' levels.'+
+    (d.levels<r.n?' The weights repeated at the same point in the schedule, so the intervening complete cycles could be skipped.':'')+'</p>'):'';
+  const calls=t.calls?.length?'<h4>Procedure calls</h4><div class="call-list">'+t.calls.map(c=>
+    '<button class="jump-call" data-line="'+c.definition+'" style="padding-left:'+Math.min(c.depth*14,70)+'px" title="Go to the definition on line '+c.definition+'">'+
+    '<code>'+esc(c.name+'('+c.args.join(', ')+')')+'</code><span>Line '+c.definition+' ↗</span></button>').join('')+'</div><p>Select a call to jump to its definition in the editor. Each call site appears once per enclosing call, even inside a repeated loop.</p>':'';
+  const unused=t.unused?.length?'<p>Unused in this circuit · '+t.unused.map(esc).join(', ')+'</p>':'';
+  const details=(t.silent?row('Inactive controlled phases',exactCount(t.silent))+
+      '<p>For every omitted phase, the updated target is zero or all remaining controls are zero. The diagonal action is the identity on the current support.</p>':'')+
+    (t.costs?row('Preparation gates',fmt(t.costs[0]))+row('First sign change',fmt(t.costs[1]))+row('Second sign change',fmt(t.costs[2])):'');
+  const counts=row('Loops after resolving calls',fmt(t.loops))+row('Gate statements after resolving calls',fmt(t.gates))+
     row('Gate applications',exactCount(t.count))+row('Readout','<code>'+esc(t.event)+'</code>');
   const reduced=t.applied!=null&&t.count!==String(t.applied)?
     (t.poweredBlocks?'<p>Rust used repeated squaring for '+fmt(t.poweredBlocks)+' local block'+(t.poweredBlocks===1?'':'s')+'. The executor applied '+fmt(t.applied)+' local matrix action'+(t.applied===1?'':'s')+'.</p>':
     '<p>After removing complete periods of individual repeated gates, '+fmt(t.applied)+' gates remain.</p>'):'';
-  return `<div class="loop-trace"><h3>${esc(t.rule)}</h3>${counts}
-   <p>${esc(t.reason)}</p>${reduced}<details><summary>How to read these counts</summary>
+  return `<div class="loop-trace"><h3>${esc(t.rule)}</h3>${calls}${unused}${counts}
+   <p>${esc(t.reason)}</p>${details}${reduced}${parity}<details><summary>How to read these counts</summary>
     <p>Each gate inside a loop counts once per iteration. MCZ, CP and controlled rotations count as single operations. These counts describe the circuit. The solver may evaluate a repeated block in one step.</p>
-    <p>The Rust compiler checks the loop bounds, indices, ordered gates and readout of this input before selecting a reduction.</p>
+    <p>The solver resolves calls in this QPF before choosing a reduction. Only the gates, loops and readout determine the execution plan. No algorithm is selected by procedure name.</p>
    </details></div>`;
 }
 export function gateOverview(r){
@@ -58,7 +72,7 @@ export function gateOverview(r){
     (order?'No allowed assignment violates this bound.':'No positive expectation is possible.');
   const sizes=r.backend==='matrix'?fmt(d.size)+' explicit amplitudes':d.runs?fmt(d.segments)+' rule '+(d.segments===1?'range':'ranges'):
     d.next?fmt(d.states)+' carry states · '+fmt(d.edges)+' transitions':fmt(d.states)+' states · '+fmt(d.rules)+' binary rules';
-  const note=d.next?`<p class="note">The solver evaluated ${fmt(d.steps)} pair steps and skipped ${fmt(d.skipped)} after matching the full recurrence.</p>`:'';
+  const note=d.reflections?'<p class="note">The selected fraction is '+num(d.mass)+'. The loop runs '+fmt(d.rounds)+' time'+(d.rounds===1?'':'s')+' with two reflections per iteration.</p>':d.next?`<p class="note">The solver evaluated ${fmt(d.steps)} pair steps and skipped ${fmt(d.skipped)} after matching the full recurrence.</p>`:'';
   return `<div class="verdict">${statusBadge(r.status,unknown?'neutral':sat&&order?'warn':'good')}<h3>${title}</h3></div>
     <div class="program-result loop-result"><div class="prob-heading"><span>${metric(p)}</span><strong>${value}</strong></div>
     ${entered(p)}${note}<p class="note">${statement}</p>
@@ -83,12 +97,16 @@ function walkTrace(d,n){
 export function gateTrace(r){
   const p=r.program,d=p.details,t=p.loop;
   const details=r.backend==='matrix'?section('Explicit state vector',`<p>Apply the gates to all ${fmt(d.size)} amplitudes. Sum the squared magnitudes of words satisfying <code>${esc(t.event)}</code>.</p>`):
+    d.reflections?section('Propagate the two amplitudes',row('Initial selected fraction',math(num(d.mass)))+row('Iterations',fmt(d.rounds))+
+      '<p>Let a and b be the amplitudes on selected and other words, relative to the input amplitude. Start with a = b = 1. With fraction f selected, the mean after the first sign change is m = (1 − f)b − fa.</p>'+
+      '<p>Up to a common phase, the second reflection sends (a, b) to (2m + a, 2m − b). The event probability is f · |a|².</p>'+
+      (d.period?'<p>For f = 1/4, three steps negate both amplitudes. Removing complete triples preserves all probabilities.</p>':'')):
     d.runs?productTrace(d):d.next?walkTrace(d,r.n):
     section('Share equal subtrees',`<p>Counts include the unit leaf. Every other state emits a binary rule. A zero-weight branch contributes no edge.</p>${table(['Gate','States','Edges'],d.history.map(([i,n,e])=>[i===0?'Start':i+' · '+esc(t.names?.[i-1]||'Final'),fmt(n),fmt(e)]))}
      <p>Contract the tree with the readout using ${fmt(d.pairs)} distinct subtree and readout-state pairs.</p>`);
   return loopTrace(r)+`<div class="scale-trace loop-trace">${details}
    ${section('Check the prepared input',row('Event probability',math(exact(p))))}
-   <p>Multiply the event probability by the input projector. A strictly positive value of the resulting scalar gap gives SAT.</p>
+   <p>Multiply the event probability by the input projector. Z3 checks the scalar gap under the assumptions. A strictly positive value gives SAT.</p>
    ${p.widePower?'<p>The power of two is kept symbolically. Rust encloses its positive tail by 2<sup>−512</sup> and asks Z3 to certify the sign across that interval. An inconclusive interval gives UNKNOWN.</p>':''}
    ${infoLink('matrices','See the reduced matrix')}</div>`;
 }

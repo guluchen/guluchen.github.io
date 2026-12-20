@@ -2,7 +2,7 @@
 //! No basis array or expansion of 2^n is needed by the large-register path.
 //! Bounds on k are eliminated over the integers. Success is enclosed by
 //! directed rounding. Z3 handles the residual real assumptions and gap.
-use super::{Experiment, Expression, Oracle, Query, Rat, Tree, big_matrix, browser};
+use super::{Expression, Query, Rat, browser};
 use crate::{evaluate, integer};
 use num::{BigInt as Int, Integer, One, Signed, ToPrimitive, Zero};
 use serde_json::{Value, json};
@@ -509,10 +509,78 @@ impl Finding {
     }
 }
 
+// A phase flip on a set of mass 2^-rank followed by reflection about a
+// uniform vector preserves two amplitude classes. Work with common-denominator
+// integers so that tests of exact periodicity never use floating point.
+pub(super) fn class_probability(rank: usize, rounds: usize) -> Rat {
+    let q = Int::one() << rank;
+    let mut hit = Int::one();
+    let mut miss = Int::one();
+    for _ in 0..rounds {
+        let sum = (&q - 1u32) * &miss - &hit;
+        (hit, miss) = (&sum + (&hit << (rank - 1)), &sum - (&miss << (rank - 1)));
+    }
+    Rat::new(&hit * &hit, q << (2 * rounds * (rank - 1)))
+}
+pub(super) fn limit(rounds: usize) -> usize {
+    (2..=20)
+        .rev()
+        .find(|n| {
+            let bytes = 64 + 8 * ((n - 1) * rounds + n + 1).div_ceil(64);
+            (1usize << n) <= 128 * 1024 * 1024 / bytes
+        })
+        .unwrap_or(1)
+}
+
+// Apply a diagonal sign at the proven address, then the rank-one
+// reflection to the full array. The input is the uniform vector.
+pub(super) fn explicit(
+    n: usize,
+    ones: bool,
+    rounds: usize,
+    mut record: impl FnMut(usize, &Rat),
+) -> Rat {
+    let d = 1usize << n;
+    let at = if ones { d - 1 } else { 0 };
+    let mut state = vec![Int::one(); d];
+    let mut prob = Rat::new(Int::one(), d.into());
+    let mut shift = 0usize;
+    record(0, &prob);
+    for t in 1..=rounds {
+        state[at] = -std::mem::take(&mut state[at]);
+        let sum: Int = state.iter().sum();
+        for a in &mut state {
+            *a = &sum - (&*a << (n - 1))
+        }
+        shift += n - 1;
+        let remove = state
+            .iter()
+            .filter_map(Int::trailing_zeros)
+            .min()
+            .unwrap_or(0) as usize;
+        let remove = remove.min(shift);
+        if remove > 0 {
+            for a in &mut state {
+                *a >>= remove
+            }
+            shift -= remove;
+        }
+        prob = Rat::new(&state[at] * &state[at], Int::one() << (n + 2 * shift));
+        record(t, &prob);
+    }
+    prob
+}
+
 // For the dense reference, collect actual probabilities from the explicit
 // state vector at every admissible integer round. For n=2 a SWTA uses
 // the exact period-three orbit: P(0), P(1), P(2) = 1/4, 1, 1/4.
-fn exact_range(n: usize, d: &Domain, g: &mut Gap, dense: bool) -> Result<Finding, String> {
+fn exact_range(
+    n: usize,
+    ones: bool,
+    d: &Domain,
+    g: &mut Gap,
+    dense: bool,
+) -> Result<Finding, String> {
     let mut found = Finding::new(if dense { "dense" } else { "period" });
     let mut low = None::<(K, Rat)>;
     let mut high = None::<(K, Rat)>;
@@ -530,13 +598,13 @@ fn exact_range(n: usize, d: &Domain, g: &mut Gap, dense: bool) -> Result<Finding
     if dense {
         let rounds=d.hi.as_ref().and_then(|k|k.b.to_usize()).filter(|&v|v<=4096)
             .ok_or("Demo limit: Matrix needs a finite upper bound of at most 4,096 rounds. Use SWTA for a symbolic range.")?;
-        let limit = super::matrix_limit(&Experiment::Grover(Oracle::Unique, rounds));
+        let limit = limit(rounds);
         if n > limit {
             return Err(format!(
                 "Demo limit: this Matrix round budget fits through {limit} qubits. Use SWTA for larger ranges."
             ));
         }
-        big_matrix(n, rounds, |t, p| record(K::exact(t), p));
+        explicit(n, ones, rounds, |t, p| record(K::exact(t), p));
     } else {
         for i in 0..3 {
             let k = d.lo.offset(i);
@@ -567,8 +635,7 @@ fn exact_range(n: usize, d: &Domain, g: &mut Gap, dense: bool) -> Result<Finding
 }
 fn point(n: usize, rotation: &Rotation, k: &K) -> Band {
     if n <= 20 && k.b <= Int::from(128) {
-        let e = Experiment::Grover(Oracle::Unique, k.b.to_usize().unwrap());
-        return Band::point(super::swta(&e, n).prob);
+        return Band::point(class_probability(n, k.b.to_usize().unwrap()));
     }
     if k == &K::exact(0) && n <= COMPACT {
         return Band::point(Rat::new(1.into(), Int::one() << n));
@@ -653,11 +720,13 @@ fn verify(n: usize, d: &Domain, g: &mut Gap) -> Result<Finding, String> {
 // its 2x2 transfer matrix, in the semiring {zero, one, many}. Capping
 // at two preserves sums and products of nonnegative counts modulo this
 // classification. A result of one therefore certifies an exact mass 2^-n.
-fn unique_transfer(n: usize) -> Result<Value, String> {
-    let tree = Tree::new(&Experiment::Grover(Oracle::Unique, 0));
-    if tree.children.len() != 2 || !tree.marked[0] || tree.children[0][1] != 0 {
-        return Err("The input tree must accept the all-ones word.".into());
-    }
+pub(super) fn count_paths(n: usize, ones: bool) -> Result<Value, String> {
+    let next = if ones {
+        [[1usize, 0], [1, 1]]
+    } else {
+        [[0usize, 1], [1, 1]]
+    };
+    let accept = [true, false];
     type Count = [[u8; 2]; 2];
     fn times(a: &Count, b: &Count) -> Count {
         std::array::from_fn(|i| {
@@ -665,7 +734,7 @@ fn unique_transfer(n: usize) -> Result<Value, String> {
         })
     }
     let mut trans = [[0u8; 2]; 2];
-    for (row, pair) in tree.children.iter().enumerate() {
+    for (row, pair) in next.iter().enumerate() {
         for &to in pair {
             trans[row][to] += 1;
         }
@@ -687,21 +756,22 @@ fn unique_transfer(n: usize) -> Result<Value, String> {
     }
     let marked: u8 = accumulated[0]
         .iter()
-        .zip(&tree.marked)
+        .zip(&accept)
         .filter_map(|(count, ok)| ok.then_some(*count))
         .sum();
     if marked != 1 {
         return Err("The oracle has no unique target.".into());
     }
     Ok(
-        json!({"states":tree.children.len(),"rules":tree.children.len(),"edges":2*tree.children.len(),
-        "next":tree.children,"phase":tree.marked,"marked":marked,"transfer":trans,
+        json!({"states":next.len(),"rules":next.len(),"edges":2*next.len(),
+        "next":next,"phase":accept,"marked":marked,"transfer":trans,
         "power":accumulated,"products":products,"exponent":n}),
     )
 }
 
-pub(super) fn solve(
+pub(super) fn enclose(
     n: usize,
+    ones: bool,
     query: &Query,
     expr: Expression,
     var: Option<&str>,
@@ -726,7 +796,7 @@ pub(super) fn solve(
             || names.mentions(&Dynamic::from_ast(&b))
         {
             return Err(
-                "Use the iteration variable and sqrtN only in round bounds and Grover(Unique, k)."
+                "Use the iteration variable and sqrtN only in round bounds and the loop count."
                     .into(),
             );
         }
@@ -760,12 +830,12 @@ pub(super) fn solve(
     let details = if dense {
         json!({"size":1usize<<n})
     } else {
-        unique_transfer(n)?
+        count_paths(n, ones)?
     };
     let f = if empty || d.empty() {
         Finding::new("empty")
     } else if dense || n == 2 {
-        exact_range(n, &d, &mut gap, dense)?
+        exact_range(n, ones, &d, &mut gap, dense)?
     } else {
         verify(n, &d, &mut gap)?
     };
@@ -776,7 +846,7 @@ pub(super) fn solve(
         "points":f.points,"intervals":f.intervals,"probes":f.probes,"z3":gap.checks+1,"precision":BITS,"witness":f.witness});
     let mut result = json!({"status":f.status,"kind":if query.order_check{"order"}else{"positive"},
         "n":n,"qubits":["prepared input"],"columns":1,"terms":1,"expanded":1,"trials":[],
-        "program":{"name":"Grover","oracle":"Unique","details":details,"unique":proof}});
+        "program":{"name":"Two reflections","ones":ones,"details":details,"unique":proof}});
     if f.status == "UNKNOWN" {
         result["message"] = json!(
             "The certified probability bounds did not settle this range. Try a narrower interval or a threshold farther from the boundary."

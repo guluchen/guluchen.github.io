@@ -1,6 +1,6 @@
 // Proof data come from Rust. Only the illustrative curve uses doubles.
-import {esc,icon,num,statusBadge,assignments,infoLink,fraction} from './render.js?v=loops1';
-import {poly} from './construction.js?v=loops1';
+import {esc,icon,num,statusBadge,assignments,infoLink,fraction} from './render.js?v=proc1';
+import {poly} from './construction.js?v=proc1';
 const fmt=n=>Number(n).toLocaleString('en-US');
 const power=n=>'2<sup>'+fmt(n)+'</sup>';
 const math=x=>'<span class="math">'+x+'</span>';
@@ -95,7 +95,7 @@ export function uniqueOverview(r){
     unknown?'No conclusion':w?(r.kind==='order'?'Counterexample found':'Positive direction found'):
     (r.kind==='order'?'The inequality holds':'No positive direction');
   const head=`<div class="verdict">${statusBadge(r.status,bad||unknown?'neutral':w&&r.kind==='order'?'warn':'good')}<h3>${title}</h3></div>`;
-  const caption=`<p class="note ur-meta">One marked word ${math('|1<sup>'+fmt(r.n)+'</sup>⟩')} among ${math('N = '+power(r.n))}. ${math('√N = '+scale(r.n))}.</p>`;
+  const caption=`<p class="note ur-meta">One marked word ${math('|'+(p.ones?'1':'0')+'<sup>'+fmt(r.n)+'</sup>⟩')} among ${math('N = '+power(r.n))}. ${math('√N = '+scale(r.n))}.</p>`;
   if(bad)return head+caption+`<p class="note">${d.empty?'No nonnegative integer satisfies the round bounds.':'The real assumptions have no solution.'} The inequality has no counterexample.</p>`+infoLink('trace','View trace');
   const b=w?.probability??u.interval;
   const result=Number(u.b)<0&&w||Number(u.b)>0&&!w?'upper':'lower';
@@ -140,7 +140,7 @@ export function uniqueTrace(r){
   const setup=heading('1 · Read the iteration bounds',`${v} is a nonnegative integer. <code>sqrtN</code> denotes ${math('√N = '+scale(r.n))}. Round each endpoint inward, preserving strict comparisons.`)+eq(domain(u));
   if(u.method==='empty')return header+'<div class="scale-trace ur-trace">'+setup+'<p>'+(u.domain.empty?'No integer survives.':'Z3 found no admissible real assignment.')+'</p></div>';
   const tree=heading('2 · Count the marked words',
-    'The tree starts in state 0. A zero bit enters the rejecting state 1 forever. The all-ones word is the only accepting path.')+
+    'The tree starts in state 0. A '+(r.program.ones?'zero':'one')+' bit enters the rejecting state 1 forever. The all-'+(r.program.ones?'ones':'zeros')+' word is the only accepting path.')+
     `<table class="machines"><thead><tr><th>State</th><th>Read 0</th><th>Read 1</th><th>Accept</th></tr></thead><tbody>${(d.next||[]).map(([l,h],i)=>`<tr><th>${i}</th><td>${l}</td><td>${h}</td><td>${d.phase[i]?'Yes':'No'}</td></tr>`).join('')}</tbody></table>
     <p>The solver counts paths by repeated squaring. Counts above one are grouped as “many”. ${d.products} small matrix products certify a single marked word.</p>`+
     eq('Marked fraction = 1 / N = 2<sup>−'+fmt(r.n)+'</sup>');
@@ -159,7 +159,7 @@ export function uniqueTrace(r){
     audit(u)+(w?eq(v+' = '+index(w.round)+binary(w.round,r.n)+'<br>'+band(w.probability,v))+
       (w.values.length?'<div class="assignment">'+assignments(w.values)+'</div>':''):'');
   const denseSteps=heading('2 · Prepare the explicit state',
-    'Matrix stores all '+fmt(d.size)+' amplitudes. The all-ones address is the only marked entry.')+
+    'Matrix stores all '+fmt(d.size)+' amplitudes. The all-'+(r.program.ones?'ones':'zeros')+' address is the only marked entry.')+
     heading('3 · Test the admissible integer rounds',
     'Apply the sign flip and inversion about the mean through the upper bound. Track the exact smallest and largest probabilities in the range.');
   return header+'<div class="scale-trace ur-trace">'+setup+(dense?denseSteps:tree+rotation)+eq(band(u.interval,v))+checked+

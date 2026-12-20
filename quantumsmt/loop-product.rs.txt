@@ -36,7 +36,7 @@ fn single(op: &Op) -> Option<Perm> {
     })
 }
 // Return slope and intercept for e(i) = ±i + c, or a constant.
-fn linear(e: &Index, n: usize) -> Option<(i64, i64)> {
+pub(super) fn linear(e: &Index, n: usize) -> Option<(i64, i64)> {
     match e {
         V(0) => Some((1, 0)),
         Index::Add(a, b) | Index::Sub(a, b) => {
@@ -53,6 +53,7 @@ struct Schedule {
     // One-based start, followed by a table indexed by (q-1) mod period.
     runs: BTreeMap<usize, Vec<Perm>>,
     gates: BigUint,
+    silent: BigUint,
     powers: usize,
 }
 impl Schedule {
@@ -60,6 +61,7 @@ impl Schedule {
         Self {
             runs: BTreeMap::from([(1, vec![ID])]),
             gates: 0u8.into(),
+            silent: 0u8.into(),
             powers: 0,
         }
     }
@@ -101,7 +103,7 @@ impl Schedule {
         Some(())
     }
 }
-fn schedule(body: &[Stmt], n: usize) -> Option<Schedule> {
+fn schedule(body: &[Stmt], n: usize, from_zero: bool) -> Option<Schedule> {
     let mut s = Schedule::new();
     for stmt in body {
         match stmt {
@@ -117,7 +119,21 @@ fn schedule(body: &[Stmt], n: usize) -> Option<Schedule> {
                     continue;
                 }
                 if !range.indexed {
-                    s.append(n, schedule(inner, n)?, k)?;
+                    s.append(n, schedule(inner, n, false)?, k)?;
+                    continue;
+                }
+                if from_zero
+                    && start == 1
+                    && range.step == 1
+                    && k == n as u64 / 2
+                    && matches!(inner.as_slice(), [Stmt::Gate(Gate{op:Swap,at})] if at==&[V(0),N.plus(C(1)).minus(V(0))])
+                {
+                    s.reverse(n);
+                    s.gates += k;
+                    continue;
+                }
+                if from_zero && matches!(inner.last(),Some(Stmt::For(r,_)) if r.indexed) {
+                    s.silent_diagonal(n, range, inner)?;
                     continue;
                 }
                 // Preserve the order of operations within one iteration.
@@ -154,7 +170,137 @@ fn schedule(body: &[Stmt], n: usize) -> Option<Schedule> {
     Some(s)
 }
 
+// A permutation of the six Pauli directions determines a one-site
+// Clifford up to a global phase. This test is independent of the names
+// or grouping of the gates that produced it.
+pub(super) fn uniform(n: usize, body: &[Stmt]) -> Option<(Perm, u64)> {
+    let s = schedule(body, n, false)?;
+    let p = s.runs.get(&1)?[0];
+    for (lo, hi, row) in s.segments(n) {
+        if (0..row.len().min(hi - lo + 1)).any(|j| row[(lo + j - 1) % row.len()] != p) {
+            return None;
+        }
+    }
+    Some((p, s.gates.try_into().ok()?))
+}
+impl Schedule {
+    fn segments(&self, n: usize) -> impl DoubleEndedIterator<Item = (usize, usize, &[Perm])> {
+        self.runs.iter().map(move |(&lo, row)| {
+            let hi = self.runs.range(lo + 1..).next().map_or(n, |(&a, _)| a - 1);
+            (lo, hi, row.as_slice())
+        })
+    }
+    fn reverse(&mut self, n: usize) {
+        self.runs = self
+            .segments(n)
+            .map(|(_, hi, row)| {
+                let m = row.len();
+                let rev = (0..m).map(|r| row[(n - 1 + m - r) % m]).collect();
+                (n + 1 - hi, rev)
+            })
+            .collect();
+    }
+    // A diagonal phase cannot affect an amplitude if either participating
+    // bit is zero. All sites j>i in this sweep still have their input state.
+    // For i before the last possible 1, prove the just-updated i equals 0.
+    // No test is needed after that position. Check a full period per run.
+    fn silent_diagonal(&mut self, n: usize, range: &Range, body: &[Stmt]) -> Option<()> {
+        if range.first != C(1) || range.last != N || range.step != 1 {
+            return None;
+        }
+        let [prefix @ .., Stmt::For(inner, ops)] = body else {
+            return None;
+        };
+        if !inner.indexed || inner.step != 1 || inner.first != V(0).plus(C(1)) || inner.last != N {
+            return None;
+        }
+        for op in ops {
+            let Stmt::Gate(g) = op else { return None };
+            if g.at != [V(0), V(1)] && g.at != [V(1), V(0)] {
+                return None;
+            }
+            match &g.op {
+                Cz => {}
+                Cp(_, e) if matches!(e, C(_)) || *e == V(1).minus(V(0)) => {}
+                _ => return None,
+            }
+        }
+        let mut site = None;
+        let (p, k, h) = one_site(prefix, n, &mut site)?;
+        if site.is_some_and(|i| *i != V(0)) {
+            return None;
+        }
+        let last = self
+            .segments(n)
+            .rev()
+            .find_map(|(lo, hi, row)| {
+                (0..row.len().min(hi - lo + 1))
+                    .map(|j| hi - j)
+                    .find(|&i| row[(i - 1) % row.len()][0] != 0)
+            })
+            .unwrap_or(0);
+        for (lo, hi, row) in self.segments(n) {
+            if lo >= last {
+                break;
+            }
+            for i in (lo..last.min(hi + 1)).take(row.len()) {
+                if p[row[(i - 1) % row.len()][0] as usize] != 0 {
+                    return None;
+                }
+            }
+        }
+        self.apply(n, 1, n, &[p])?;
+        self.powers += h;
+        let count = BigUint::from(n) * (n - 1) / 2u8 * ops.len();
+        self.gates += k * n + &count;
+        self.silent += count;
+        Some(())
+    }
+}
+
+// Materialize the tensor in basis order. Each nonzero amplitude has the
+// same magnitude 2^(-fair/2), so one byte stores zero or a fourth root of
+// unity. A common phase has no effect on a computational readout.
+fn explicit(n: usize, s: &Schedule, event: &Event) -> Product {
+    let size = 1usize << n;
+    let mut state = vec![0u8; size];
+    state[0] = 1;
+    let mut fair = 0usize;
+    for (lo, hi, row) in s.segments(n) {
+        for i in lo..=hi {
+            let x = row[(i - 1) % row.len()][0];
+            let factor = [[1, 0], [0, 1], [1, 1], [1, 3], [1, 2], [1, 4]][x as usize];
+            fair += usize::from(x >= 2);
+            for j in (0..(1usize << (i - 1))).rev() {
+                let z = state[j];
+                for b in 0..2 {
+                    let a = factor[b];
+                    state[2 * j + b] = if z == 0 || a == 0 {
+                        0
+                    } else {
+                        1 + (z + a - 2) % 4
+                    };
+                }
+            }
+        }
+    }
+    let hits = state
+        .iter()
+        .enumerate()
+        .filter(|(i, z)| **z != 0 && event.holds(n, *i))
+        .count();
+    Product {
+        score: Score::Exact(crate::qpf::program::Rat::new(
+            hits.into(),
+            num::BigInt::from(1) << fair,
+        )),
+        details: json!({"size":size,"sharedPower":fair,"accepted":hits,"silent":s.silent.to_string()}),
+    }
+}
+
 pub(super) enum Score {
+    Exact(crate::qpf::program::Rat),
+    Limit(usize),
     Zero,
     Power(usize, bool),
 }
@@ -162,9 +308,29 @@ pub(super) struct Product {
     pub(super) score: Score,
     pub(super) details: Value,
 }
-pub(super) fn run(n: usize, c: &Circuit, meta: &mut Value) -> Option<Product> {
+pub(super) fn run(n: usize, c: Code, dense: bool, meta: &mut Value) -> Option<Product> {
     use Event::*;
-    let mut s = schedule(&c.body, n)?;
+    let mut s = schedule(c.body, n, true)?;
+    let silent = s.silent != BigUint::from(0u8);
+    let max = if silent { 24 } else { 25 };
+    meta["maxN"] = json!(max);
+    if dense {
+        if n > max {
+            return Some(Product {
+                score: Score::Limit(max),
+                details: Value::Null,
+            });
+        }
+        meta["count"] = json!(s.gates.to_string());
+        meta["rule"] = json!("Explicit product amplitudes");
+        meta["reason"] = json!(
+            "Compose local gates in source order and materialize the resulting tensor product. Count nonzero accepted amplitudes using their shared normalization."
+        );
+        if silent {
+            meta["silent"] = json!(s.silent.to_string())
+        }
+        return Some(explicit(n, &s, c.event));
+    }
     let mut previous: Option<Vec<u8>> = None;
     s.runs.retain(|_, row| {
         let mut pattern = row.iter().map(|p| p[0]).collect::<Vec<_>>();
@@ -176,7 +342,7 @@ pub(super) fn run(n: usize, c: &Circuit, meta: &mut Value) -> Option<Product> {
         previous = Some(pattern);
         keep
     });
-    match c.event {
+    match *c.event {
         Bit(i, _) => {
             s.cut(i);
             if i < n {
@@ -186,7 +352,7 @@ pub(super) fn run(n: usize, c: &Circuit, meta: &mut Value) -> Option<Product> {
         LowZero(t) if t < n => s.cut(t + 1),
         _ => {}
     }
-    let stride = match &c.event {
+    let stride = match c.event {
         Word(w) => w.len(),
         Even(true) | SplitParity => 2,
         _ => 1,
@@ -219,7 +385,7 @@ pub(super) fn run(n: usize, c: &Circuit, meta: &mut Value) -> Option<Product> {
             } else {
                 0
             };
-            let target = match &c.event {
+            let target = match c.event {
                 Zero | Nonzero => false,
                 AllOnes => true,
                 LowZero(t) => {
@@ -261,15 +427,15 @@ pub(super) fn run(n: usize, c: &Circuit, meta: &mut Value) -> Option<Product> {
             Score::Power(fair.iter().filter(|&&a| a > 0).count(), false)
         }
     } else if mismatch {
-        if c.event == Nonzero {
+        if *c.event == Nonzero {
             Score::Power(0, false)
         } else {
             Score::Zero
         }
-    } else if c.event == Nonzero && fair[0] == 0 {
+    } else if *c.event == Nonzero && fair[0] == 0 {
         Score::Zero
     } else {
-        Score::Power(fair[0], c.event == Nonzero)
+        Score::Power(fair[0], *c.event == Nonzero)
     };
     meta["count"] = json!(s.gates.to_string());
     meta["rule"] = json!("Product-state SWTA");
@@ -278,6 +444,9 @@ pub(super) fn run(n: usize, c: &Circuit, meta: &mut Value) -> Option<Product> {
     );
     let details = json!({"states":1,"rules":states.len(),"edges":2*states.len(),"runs":runs,
         "segments":s.runs.len(),"powers":s.powers,"factors":factors,"fair":fair,"parities":parity});
+    if silent {
+        meta["silent"] = json!(s.silent.to_string())
+    }
     Some(Product { score, details })
 }
 

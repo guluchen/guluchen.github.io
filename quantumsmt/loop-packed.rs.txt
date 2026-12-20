@@ -1,0 +1,116 @@
+//! Explicit state-vector execution of a nearest-neighbour sweep. Derive
+//! the two 4-by-1 columns by applying each parsed local gate. At step i,
+//! replace each pair of incoming amplitudes by four outgoing amplitudes.
+//! The buffer doubles in place and contains all 2^n entries at the end.
+use super::super::{BigInt, Expression, Query, Rat, Real, decimal};
+use super::*;
+use crate::swta::numbers::{Number, h, integer};
+use num::{ToPrimitive, Zero};
+type Z = (i64, i64);
+
+fn pack<const N: usize>(entries: &[&Number; N]) -> Option<([Z; N], usize)> {
+    let root = &h() * &integer(2);
+    let mut factor = Number::one();
+    for k in 0..=32 {
+        let mut data = [(0, 0); N];
+        let mut ok = true;
+        for (i, x) in entries.iter().enumerate() {
+            let z = *x * &factor;
+            let (a, b) = z.parts();
+            if !b.is_zero() || !a.re.is_integer() || !a.im.is_integer() {
+                ok = false;
+                break;
+            }
+            data[i] = (a.re.to_integer().to_i64()?, a.im.to_integer().to_i64()?);
+        }
+        if ok {
+            return Some((data, k));
+        }
+        factor = &factor * &root;
+    }
+    None
+}
+pub(super) struct Columns {
+    init: [Z; 2],
+    start: usize,
+    data: [Z; 8],
+    shift: usize,
+}
+impl Columns {
+    pub(super) fn new(init: &[Number; 4], columns: &[[Number; 4]; 2]) -> Option<Self> {
+        let (init, start) = pack(&[&init[0], &init[2]])?;
+        let (data, shift) = pack::<8>(&std::array::from_fn(|i| &columns[i / 4][i % 4]))?;
+        Some(Self {
+            init,
+            start,
+            data,
+            shift,
+        })
+    }
+    pub(super) fn max(&self) -> usize {
+        // The norm is 2^power. Bounding it also bounds all component
+        // products and fits the sum of squared magnitudes into u128.
+        (1 + (120 - self.start) / self.shift.max(1)).min(23)
+    }
+    fn execute(&self, n: usize, event: &Event) -> Rat {
+        let mut v = vec![(0i64, 0i64); 1usize << n];
+        v[..2].copy_from_slice(&self.init);
+        for i in 1..n {
+            for j in (0..1usize << (i - 1)).rev() {
+                let (a, b) = v[j * 2];
+                let (c, d) = v[j * 2 + 1];
+                for k in 0..4 {
+                    let (e, f) = self.data[k];
+                    let (g, h) = self.data[k + 4];
+                    v[j * 4 + k] = (a * e - b * f + c * g - d * h, a * f + b * e + c * h + d * g);
+                }
+            }
+        }
+        let mut hit = 0u128;
+        for (word, &(x, y)) in v.iter().enumerate() {
+            if (x != 0 || y != 0) && event.holds(n, word) {
+                hit += ((x as i128).pow(2) + (y as i128).pow(2)) as u128;
+            }
+        }
+        Rat::new(
+            hit.into(),
+            BigInt::from(1) << (self.start + (n - 1) * self.shift),
+        )
+    }
+}
+
+pub(super) fn apply(
+    n: usize,
+    query: &Query,
+    expr: &Expression,
+    code: Code,
+    meta: &mut Value,
+) -> Option<Result<Value, String>> {
+    let (init, cols, gates) = walk::columns(n, code)?;
+    let m = Columns::new(&init, &cols)?;
+    let max = m.max().max(expand::MAX_MATRIX);
+    if n > max {
+        return Some(Ok(super::super::limit(n, max)));
+    }
+    if n > m.max() {
+        return None;
+    }
+    let p = m.execute(n, code.event);
+    meta["maxN"] = json!(max);
+    meta["count"] = json!(gates.to_string());
+    meta["rule"] = json!("Explicit pair transitions");
+    meta["reason"] = json!(
+        "Apply the entered gates to both incoming carry values. Multiply by the resulting columns for every prefix, expanding the vector to twice its length at each step."
+    );
+    let data = json!({"generic":true,"name":"Gate sweep","details":{"size":1usize<<n},
+        "prob":p.to_string(),"decimal":decimal(&p)});
+    Some(super::super::finish(
+        n,
+        query,
+        expr.clone(),
+        &query.parameters,
+        &query.assumptions,
+        Real::from_big_rational(&p),
+        data,
+    ))
+}

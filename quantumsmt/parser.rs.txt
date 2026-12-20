@@ -1,0 +1,591 @@
+use std::collections::BTreeMap;
+
+use z3::ast::{Bool, Real};
+
+use super::{Expr, Formula, Operation, Query, program::loops};
+use crate::integer;
+
+#[derive(Clone, Copy)]
+pub(super) struct Token<'a> {
+    pub(super) text: &'a str,
+    pub(super) offset: usize,
+}
+
+fn tokenize(source: &str) -> Vec<Token<'_>> {
+    let mut chars = source.char_indices().peekable();
+    let mut tokens = Vec::new();
+    while let Some((offset, first)) = chars.next() {
+        if first.is_whitespace() {
+            continue;
+        }
+        if first == '#' {
+            for (_, ch) in chars.by_ref() {
+                if ch == '\n' {
+                    break;
+                }
+            }
+            continue;
+        }
+        if first.is_ascii_digit() {
+            while chars.peek().is_some_and(|(_, c)| c.is_ascii_digit()) {
+                chars.next();
+            }
+            if matches!(chars.peek(), Some((_, '.')))
+                && chars
+                    .clone()
+                    .nth(1)
+                    .is_some_and(|(_, c)| c.is_ascii_digit())
+            {
+                chars.next();
+                while chars.peek().is_some_and(|(_, c)| c.is_ascii_digit()) {
+                    chars.next();
+                }
+            }
+        } else if first.is_ascii_alphabetic() || first == '_' {
+            while chars
+                .peek()
+                .is_some_and(|(_, c)| c.is_ascii_alphanumeric() || *c == '_')
+            {
+                chars.next();
+            }
+        } else if chars.peek().is_some_and(|&(_, next)| {
+            matches!(
+                (first, next),
+                ('<' | '>' | '!' | '=', '=') | ('&', '&') | ('|', '|')
+            )
+        }) {
+            chars.next();
+        }
+        let end = chars.peek().map_or(source.len(), |&(end, _)| end);
+        tokens.push(Token {
+            text: &source[offset..end],
+            offset,
+        });
+    }
+    tokens
+}
+
+pub fn parse(source: &str) -> Result<Query, String> {
+    let (length, query) = parse_request(source)?;
+    if length.is_some() {
+        return Err("Use the automata solver for a qubits declaration.".into());
+    }
+    Ok(query)
+}
+
+pub(super) fn parse_request(source: &str) -> Result<(Option<usize>, Query), String> {
+    let mut tokens = tokenize(source);
+    let library = loops::Library::collect(source, &mut tokens)?;
+    let mut parser = Parser {
+        source,
+        tokens,
+        library,
+        position: 0,
+        definitions: BTreeMap::new(),
+        parameters: BTreeMap::new(),
+        collective: false,
+    };
+    let length = if parser.take("qubits") {
+        parser.collective = true;
+        let raw = parser.natural()?;
+        let n = raw.parse::<usize>().unwrap_or(usize::MAX);
+        if !(1..=1_000_000_000).contains(&n) {
+            return Err("Demo limit: choose 1 to 1,000,000,000 qubits.".into());
+        }
+        parser.expect(";")?;
+        Some(n)
+    } else {
+        None
+    };
+    let mut assumptions = Vec::new();
+    loop {
+        if parser.take("let") {
+            let name = parser.name()?;
+            if parser.library.contains(name) {
+                return Err(parser.error(&format!("'{name}' is already a procedure name")));
+            }
+            if parser.collective
+                && matches!(
+                    name,
+                    "EvenZ" | "EvenX" | "I" | "RingZ" | "ModZ" | "Input" | "circuit" | "def"
+                )
+            {
+                return Err(parser.error("reserved collective predicate"));
+            }
+            parser.expect("=")?;
+            let formula = parser.sum()?;
+            parser.expect(";")?;
+            if parser.definitions.insert(name, formula).is_some() {
+                return Err(parser.error(&format!("duplicate definition '{name}'")));
+            }
+        } else if parser.take("assume") {
+            assumptions.push(parser.disjunction()?);
+            parser.expect(";")?;
+        } else {
+            break;
+        }
+    }
+    parser.take("check");
+    let mut formula = parser.sum()?;
+    let order_check = parser.take_one(&["<=", "≤", "⪯", "⊑"]);
+    if order_check {
+        let right = Formula::Scale(integer(-1), parser.sum()?).into();
+        formula = Formula::Add(formula, right).into();
+    }
+    parser.take(";");
+    if parser.peek().is_some() {
+        return Err(parser.error("expected end of input"));
+    }
+    Ok((
+        length,
+        Query {
+            formula,
+            order_check,
+            definitions: parser
+                .definitions
+                .into_iter()
+                .map(|(name, expr)| (name.to_owned(), expr))
+                .collect(),
+            parameters: parser
+                .parameters
+                .into_iter()
+                .map(|(name, real)| (name.to_owned(), real))
+                .collect(),
+            assumptions,
+        },
+    ))
+}
+
+// Budget checks happen before any Z3 expressions are constructed. Keeping
+// them here makes the browser use exactly the same tokenizer as the CLI.
+pub(super) fn check_browser_input(source: &str) -> Result<(), String> {
+    if source.len() > 16_384 {
+        return Err("Demo limit: 16 KiB of source.".into());
+    }
+    let tokens = tokenize(source);
+    if tokens.len() > 1024 {
+        return Err("Demo limit: 1,024 tokens.".into());
+    }
+    let mut depth = 0usize;
+    for (i, tok) in tokens.iter().enumerate() {
+        match tok.text {
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => depth = depth.saturating_sub(1),
+            "^" if tokens
+                .get(i + 1)
+                .and_then(|t| t.text.parse::<u64>().ok())
+                .is_some_and(|e| e > 16) =>
+            {
+                return Err("Demo limit: polynomial exponents up to 16.".into());
+            }
+            _ => {}
+        }
+        if depth > 80 || tok.text.len() > 96 {
+            return Err("Demo limit: 80 nested groups and 96 bytes per token.".into());
+        }
+    }
+    Ok(())
+}
+
+struct Parser<'a> {
+    source: &'a str,
+    tokens: Vec<Token<'a>>,
+    library: loops::Library<'a>,
+    position: usize,
+    definitions: BTreeMap<&'a str, Expr>,
+    parameters: BTreeMap<&'a str, Real>,
+    collective: bool,
+}
+
+impl<'a> Parser<'a> {
+    fn peek(&self) -> Option<&'a str> {
+        self.tokens.get(self.position).map(|t| t.text)
+    }
+
+    fn advance(&mut self) -> Option<&'a str> {
+        let token = self.peek()?;
+        self.position += 1;
+        Some(token)
+    }
+
+    fn take(&mut self, expected: &str) -> bool {
+        self.take_one(&[expected])
+    }
+
+    fn take_one(&mut self, expected: &[&str]) -> bool {
+        if self.peek().is_some_and(|text| expected.contains(&text)) {
+            self.position += 1;
+            return true;
+        }
+        false
+    }
+
+    fn expect(&mut self, expected: &str) -> Result<(), String> {
+        if self.take(expected) {
+            Ok(())
+        } else {
+            Err(self.error(&format!("expected '{expected}'")))
+        }
+    }
+
+    fn error(&self, message: &str) -> String {
+        let offset = self
+            .tokens
+            .get(self.position)
+            .map_or(self.source.len(), |t| t.offset);
+        let prefix = &self.source[..offset];
+        let line = prefix.bytes().filter(|&b| b == b'\n').count() + 1;
+        let column = prefix
+            .rsplit('\n')
+            .next()
+            .unwrap_or_default()
+            .chars()
+            .count()
+            + 1;
+        let found = self
+            .peek()
+            .map_or("end of input".to_owned(), |text| format!("'{text}'"));
+        format!("{line}:{column}: {message} (found {found})")
+    }
+
+    fn name(&mut self) -> Result<&'a str, String> {
+        if self.peek().is_some_and(is_name) {
+            return Ok(self.advance().unwrap());
+        }
+        Err(self.error("expected a name"))
+    }
+
+    fn bit(&mut self) -> Result<usize, String> {
+        if self.take("0") {
+            Ok(0)
+        } else if self.take("1") {
+            Ok(1)
+        } else {
+            Err(self.error("expected a basis bit, 0 or 1"))
+        }
+    }
+
+    fn qubits(&mut self) -> Result<Vec<String>, String> {
+        if let Some(name) = self
+            .peek()
+            .and_then(|s| s.strip_prefix('_'))
+            .filter(|s| is_name(s))
+        {
+            self.advance();
+            return Ok(vec![name.to_owned()]);
+        }
+        self.expect("[")?;
+        let mut qubits = vec![self.name()?.to_owned()];
+        while self.take(",") {
+            qubits.push(self.name()?.to_owned());
+        }
+        self.expect("]")?;
+        Ok(qubits)
+    }
+
+    fn sum(&mut self) -> Result<Expr, String> {
+        let mut expr = self.tensor()?;
+        while let Some(op @ ("+" | "-" | "−")) = self.peek() {
+            self.advance();
+            let rhs = self.tensor()?;
+            let rhs = if op == "+" {
+                rhs
+            } else {
+                Formula::Scale(integer(-1), rhs).into()
+            };
+            expr = Formula::Add(expr, rhs).into();
+        }
+        Ok(expr)
+    }
+
+    fn tensor(&mut self) -> Result<Expr, String> {
+        let mut expr = self.prefix()?;
+        while self.take_one(&["@", "⊗"]) {
+            expr = Formula::Tensor(expr, self.prefix()?).into();
+        }
+        Ok(expr)
+    }
+
+    fn prefix(&mut self) -> Result<Expr, String> {
+        if self.take_one(&["-", "−"]) {
+            return Ok(Formula::Scale(integer(-1), self.prefix()?).into());
+        }
+        if self.take_one(&["!", "¬"]) {
+            return Ok(Formula::Complement(self.prefix()?).into());
+        }
+        if self.take("{") {
+            let weight = self.scalar_sum()?;
+            self.expect("}")?;
+            self.expect("*")?;
+            return Ok(Formula::Scale(weight, self.prefix()?).into());
+        }
+        if let (Some(value), Some(next)) = (self.peek(), self.tokens.get(self.position + 1)) {
+            if (is_integer(value) && matches!(next.text, "*" | "/"))
+                || (is_decimal(value) && next.text == "*")
+                || (is_name(value) && next.text == "*")
+            {
+                let weight = self.scalar_atom()?;
+                self.expect("*")?;
+                return Ok(Formula::Scale(weight, self.prefix()?).into());
+            }
+        }
+        self.primary()
+    }
+
+    fn primary(&mut self) -> Result<Expr, String> {
+        if self.take("(") {
+            let expr = self.sum()?;
+            self.expect(")")?;
+            return Ok(expr);
+        }
+        if self.collective {
+            use super::collective::{Pattern, Predicate as P};
+            use super::program::Experiment as E;
+            let name = self.name()?;
+            if name == "circuit" || self.library.contains(name) {
+                let start = self.position - 1;
+                let (c, used) = loops::read(self.source, &self.tokens[start..], &self.library)?;
+                self.position = start + used;
+                return Ok(Formula::Experiment(E::Circuit(c.into())).into());
+            }
+            if name == "Input" {
+                return Ok(Formula::Experiment(E::Input).into());
+            }
+            let predicate = match name {
+                "I" => P::Identity,
+                "EvenX" => P::X,
+                "EvenZ" => P::Z(Pattern::Modulo(2, 0)),
+                "RingZ" => P::Z(Pattern::Ring),
+                "ModZ" => {
+                    self.expect("(")?;
+                    let m = self.natural()?.parse::<usize>().unwrap_or(usize::MAX);
+                    self.expect(",")?;
+                    let r = self.natural()?.parse::<usize>().unwrap_or(usize::MAX);
+                    if !(2..=8).contains(&m) || r >= m {
+                        return Err(self.error("ModZ(m,r) needs 2 ≤ m ≤ 8 and 0 ≤ r < m"));
+                    }
+                    self.expect(")")?;
+                    P::Z(Pattern::Modulo(m, r))
+                }
+                _ => {
+                    if self.peek() == Some("(") {
+                        return Err(self.error(&format!(
+                            "unknown procedure '{name}'. Add def {name}(...) to this program"
+                        )));
+                    }
+                    return self.definitions.get(name).cloned().ok_or_else(|| {
+                        self.error(
+                        "use EvenZ, ModZ(m,r), RingZ, EvenX, I or a defined predicate after qubits",
+                    )
+                    });
+                }
+            };
+            return Ok(Formula::Collective(predicate).into());
+        }
+        if matches!(self.peek(), Some("0" | "1")) {
+            let bit = self.bit()?;
+            let qubits = self.qubits()?;
+            let [qubit] = qubits
+                .try_into()
+                .map_err(|_| self.error("basis predicates take one qubit"))?;
+            return Ok(Formula::Atom(bit, qubit).into());
+        }
+        if self.take("[") {
+            let to = self.bit()?;
+            if !self.take_one(&[">", "▷", "⊳", "▹"]) {
+                return Err(self.error("expected '>' in a basis transfer"));
+            }
+            let from = self.bit()?;
+            self.expect("]")?;
+            return self.application(Operation::Transfer { to, from });
+        }
+        let name = self.name()?;
+        if self.peek() != Some("[") {
+            return self
+                .definitions
+                .get(name)
+                .cloned()
+                .ok_or_else(|| self.error(&format!("unknown formula name '{name}'")));
+        }
+        let operation = match name {
+            "I" => return Ok(Formula::Identity(self.qubits()?).into()),
+            "H" => Operation::H,
+            "X" => Operation::X,
+            "Y" => Operation::Y,
+            "Z" => Operation::Z,
+            "S" => Operation::S,
+            "T" => Operation::T,
+            "CNOT" => Operation::Cnot,
+            "CZ" => Operation::Cz,
+            "SWAP" => Operation::Swap,
+            "M0" => Operation::Transfer { to: 0, from: 0 },
+            "M1" => Operation::Transfer { to: 1, from: 1 },
+            _ => return Err(self.error(&format!("unknown gate or measurement branch '{name}'"))),
+        };
+        self.application(operation)
+    }
+
+    fn application(&mut self, op: Operation) -> Result<Expr, String> {
+        let qubits = self.qubits()?;
+        self.expect("(")?;
+        let expr = self.sum()?;
+        self.expect(")")?;
+        Ok(Formula::Apply(op, qubits, expr).into())
+    }
+
+    fn scalar_sum(&mut self) -> Result<Real, String> {
+        let mut value = self.scalar_product()?;
+        while let Some(op @ ("+" | "-" | "−")) = self.peek() {
+            self.advance();
+            let right = self.scalar_product()?;
+            value = if op == "+" {
+                value + right
+            } else {
+                value - right
+            };
+        }
+        Ok(value)
+    }
+
+    fn scalar_product(&mut self) -> Result<Real, String> {
+        let mut value = self.scalar_power()?;
+        loop {
+            if self.take("*") {
+                value *= self.scalar_power()?;
+            } else if self.take("/") {
+                let d = self.natural()?;
+                if d.bytes().all(|c| c == b'0') {
+                    return Err(self.error("rational denominator is zero"));
+                }
+                value *= Real::from_rational_str("1", d)
+                    .ok_or_else(|| self.error("invalid denominator"))?;
+            } else {
+                break;
+            }
+        }
+        Ok(value)
+    }
+
+    fn scalar_power(&mut self) -> Result<Real, String> {
+        if self.take_one(&["-", "−"]) {
+            return Ok(-self.scalar_power()?);
+        }
+        let value = self.scalar_atom()?;
+        if self.take("^") {
+            let exponent = self
+                .natural()?
+                .parse::<u32>()
+                .map_err(|_| self.error("polynomial exponent is too large"))?;
+            if exponent == 0 {
+                Ok(integer(1))
+            } else {
+                Ok(value.power(integer(i64::from(exponent))))
+            }
+        } else {
+            Ok(value)
+        }
+    }
+
+    fn natural(&mut self) -> Result<&'a str, String> {
+        if self.peek().is_some_and(is_integer) {
+            return Ok(self.advance().unwrap());
+        }
+        Err(self.error("expected a nonnegative integer"))
+    }
+
+    fn scalar_atom(&mut self) -> Result<Real, String> {
+        if self.take("(") {
+            let value = self.scalar_sum()?;
+            self.expect(")")?;
+            return Ok(value);
+        }
+        if let Some(text) = self.peek().filter(|s| is_decimal(s)) {
+            let (whole, fractional) = text.split_once('.').unwrap();
+            self.advance();
+            // Decimal input is exact, including at a strict threshold.
+            let digits = format!("{whole}{fractional}");
+            let denominator = format!("1{}", "0".repeat(fractional.len()));
+            return Real::from_rational_str(&digits, &denominator)
+                .ok_or_else(|| self.error("invalid decimal number"));
+        }
+        if self.peek().is_some_and(is_integer) {
+            let numerator = self.natural()?;
+            let denominator = if self.take("/") { self.natural()? } else { "1" };
+            if denominator.bytes().all(|b| b == b'0') {
+                return Err(self.error("rational denominator is zero"));
+            }
+            return Real::from_rational_str(numerator, denominator)
+                .ok_or_else(|| self.error("invalid rational number"));
+        }
+        let name = self.name()?;
+        Ok(self
+            .parameters
+            .entry(name)
+            .or_insert_with(|| Real::new_const(name))
+            .clone())
+    }
+
+    fn disjunction(&mut self) -> Result<Bool, String> {
+        let mut value = self.conjunction()?;
+        while self.take("||") {
+            value = Bool::or(&[value, self.conjunction()?]);
+        }
+        Ok(value)
+    }
+
+    fn conjunction(&mut self) -> Result<Bool, String> {
+        let mut value = self.condition()?;
+        while self.take("&&") {
+            value = Bool::and(&[value, self.condition()?]);
+        }
+        Ok(value)
+    }
+
+    fn condition(&mut self) -> Result<Bool, String> {
+        if self.take_one(&["!", "¬"]) {
+            return Ok(self.condition()?.not());
+        }
+        if self.peek() == Some("(") {
+            let start = self.position;
+            if let Ok(value) = self.comparison() {
+                return Ok(value);
+            }
+            self.position = start + 1;
+            let value = self.disjunction()?;
+            self.expect(")")?;
+            return Ok(value);
+        }
+        self.comparison()
+    }
+
+    fn comparison(&mut self) -> Result<Bool, String> {
+        let left = self.scalar_sum()?;
+        let Some(op @ ("=" | "==" | "!=" | "<" | "<=" | "≤" | ">" | ">=" | "≥")) = self.peek()
+        else {
+            return Err(self.error("expected a real comparison in the assumption"));
+        };
+        self.advance();
+        let right = self.scalar_sum()?;
+        Ok(match op {
+            "=" | "==" => left.eq(right),
+            "!=" => left.eq(right).not(),
+            "<" => left.lt(right),
+            "<=" | "≤" => left.le(right),
+            ">" => left.gt(right),
+            _ => left.ge(right),
+        })
+    }
+}
+
+fn is_name(text: &str) -> bool {
+    text.starts_with(|ch: char| ch.is_ascii_alphabetic() || ch == '_')
+}
+
+fn is_integer(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn is_decimal(text: &str) -> bool {
+    text.split_once('.')
+        .is_some_and(|(a, b)| is_integer(a) && is_integer(b))
+}

@@ -83,7 +83,7 @@ fn actions(body: &[Stmt], pair: bool) -> Option<Vec<Action>> {
         })
         .collect()
 }
-pub(super) fn run(n: usize, c: &Circuit, meta: &mut Value) -> Option<(Number, Value)> {
+pub(super) fn columns(n: usize, c: Code) -> Option<(PairState, [PairState; 2], u64)> {
     let [
         start @ ..,
         Stmt::For(
@@ -95,7 +95,7 @@ pub(super) fn run(n: usize, c: &Circuit, meta: &mut Value) -> Option<(Number, Va
             },
             body,
         ),
-    ] = &c.body[..]
+    ] = c.body
     else {
         return None;
     };
@@ -105,6 +105,17 @@ pub(super) fn run(n: usize, c: &Circuit, meta: &mut Value) -> Option<(Number, Va
     let init = apply(&actions(start, false)?, 0);
     let ops = actions(body, true)?;
     let columns = [apply(&ops, 0), apply(&ops, 2)];
+    Some((
+        init,
+        columns,
+        start.len() as u64 + (n as u64 - 1) * ops.len() as u64,
+    ))
+}
+pub(super) fn run(n: usize, c: Code, meta: &mut Value) -> Option<(Number, Value)> {
+    let (init, columns, gates) = self::columns(n, c)?;
+    if let Some(p) = packed::Columns::new(&init, &columns) {
+        meta["maxN"] = json!(p.max().max(expand::MAX_MATRIX));
+    }
     let mut rules = vec![];
     let mut transitions = vec![];
     for (x, col) in columns.iter().enumerate() {
@@ -129,13 +140,13 @@ pub(super) fn run(n: usize, c: &Circuit, meta: &mut Value) -> Option<(Number, Va
             }
         }
     }
-    let mut row = vec![zero(); if c.event == Event::SplitParity { 4 } else { 2 }];
+    let mut row = vec![zero(); if *c.event == Event::SplitParity { 4 } else { 2 }];
     for x in 0..2 {
         for y in 0..2 {
             row[0][x * 2 + y] = &init[2 * x] * &init[2 * y].conj()
         }
     }
-    let period = match &c.event {
+    let period = match c.event {
         Event::Even(true) | Event::SplitParity => 2,
         Event::Word(w) => w.len(),
         _ => 1,
@@ -143,7 +154,7 @@ pub(super) fn run(n: usize, c: &Circuit, meta: &mut Value) -> Option<(Number, Va
     // A bit query or suffix test changes its transition at a fixed site.
     // Never accelerate across that boundary or the terminal carry.
     let mut boundaries = match c.event {
-        Event::Bit(k, _) => vec![k, k + 1],
+        Event::Bit(k, _) => vec![*k, k + 1],
         Event::LowZero(k) => vec![k + 1],
         _ => vec![],
     };
@@ -166,7 +177,7 @@ pub(super) fn run(n: usize, c: &Circuit, meta: &mut Value) -> Option<(Number, Va
             if steps >= 256 {
                 return None;
             }
-            row = advance(&row, i, &c.event, &rules);
+            row = advance(&row, i, c.event, &rules);
             i += 1;
             steps += 1;
         }
@@ -179,7 +190,7 @@ pub(super) fn run(n: usize, c: &Circuit, meta: &mut Value) -> Option<(Number, Va
             }
         }
     }
-    meta["count"] = json!((start.len() as u64 + (n as u64 - 1) * ops.len() as u64).to_string());
+    meta["count"] = json!(gates.to_string());
     meta["rule"] = json!("One-qubit carry SWTA");
     meta["reason"] = json!(
         "At each pair, emit the first output bit and carry the second to the next gate block. Multiply each transition by its complex conjugate partner for the same output bit. Skip levels only when the entire row and readout phase repeat exactly."

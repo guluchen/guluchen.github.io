@@ -52,26 +52,55 @@ impl Gate {
                 return Err(format!("Qubit {a} occurs twice in the same gate."));
             }
         }
-        let op=match &self.op{
-            H=>U::H, X=>U::X, Y=>U::Y, Z=>U::Z, T=>U::T,S=>U::S,
-            Swap=>U::Swap,Cnot=>U::Cnot,Cz=>U::Cz,
-            Mcz=>return Ok(Action::Mcz),
-            Rz(k)=>match k.rem_euclid(4){
-                1=>U::S,2=>U::Z,
-                t=>return Ok(Action::Local(at,vec![(0,0,Number::one()),(1,1,if t==0{Number::one()}else{Number::i().conj()})])),
-            }
-            Cp(neg,power)=>{
+        let op = match &self.op {
+            H => U::H,
+            X => U::X,
+            Y => U::Y,
+            Z => U::Z,
+            T => U::T,
+            S => U::S,
+            Swap => U::Swap,
+            Cnot => U::Cnot,
+            Cz => U::Cz,
+            Mcz => return Ok(Action::Mcz),
+            Rz(k) => match k.rem_euclid(4) {
+                1 => U::S,
+                2 => U::Z,
+                t => {
+                    return Ok(Action::Local(
+                        at,
+                        vec![
+                            (0, 0, Number::one()),
+                            (
+                                1,
+                                1,
+                                if t == 0 {
+                                    Number::one()
+                                } else {
+                                    Number::i().conj()
+                                },
+                            ),
+                        ],
+                    ));
+                }
+            },
+            Cp(neg, power) => {
                 let phase=match power.eval(n,vars)?{
                     0=>exact(-1),
                     1=>Number::i(),
                     2=>&h()*&(&Number::one()+&Number::i()),
-                    _=>return Err("Demo limit: outside the QFT support proof, CP accepts angles ±π, ±π/2 and ±π/4.".into())
+                    _=>return Err("Demo limit: unless a control or target is proven zero, CP accepts angles ±π, ±π/2 and ±π/4.".into())
                 };
-                let mut table=forward::entries(U::Cz);
-                table[3].2=if *neg{phase.conj()}else{phase};
-                return Ok(Action::Local(at,table))
+                let mut table = forward::entries(U::Cz);
+                table[3].2 = if *neg { phase.conj() } else { phase };
+                return Ok(Action::Local(at, table));
             }
-            Ry(..)|Filter(..)=>return Err("Demo limit: parameterized rotations currently require the complete VQE or HHL family.".into())
+            Ry(..) | Filter(..) => {
+                return Err(
+                    "Demo limit: parameterized gates need an Energy, Success or Fidelity readout."
+                        .into(),
+                );
+            }
         };
         Ok(Action::Local(at, forward::entries(op)))
     }
@@ -167,7 +196,7 @@ pub(super) fn execute(
     query: &super::super::Query,
     dense: bool,
     expr: super::super::Expression,
-    c: &Circuit,
+    c: Code,
     meta: &mut Value,
 ) -> Result<Value, String> {
     if dense && n > MAX_MATRIX {
@@ -187,7 +216,7 @@ pub(super) fn execute(
         visits: 0,
         names: vec![],
     };
-    tape.build(n, &c.body, &mut vec![])?;
+    tape.build(n, c.body, &mut vec![])?;
     let step = |s, i, b| c.event.step(s, i, b);
     let accept = |s| c.event.accept(s);
     let (p, details) = if dense {

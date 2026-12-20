@@ -1,12 +1,10 @@
 #definitions{flex-wrap:wrap}
 #definitions [hidden],#toggle-sweep[hidden],#sweep[hidden]{display:none}
-#definitions #edit-loops{background:#214c46;color:#c0ffe6;border:1px solid #4b8176;border-radius:7px;padding:5px 10px}
-#definitions #edit-loops:hover{background:#2d625a;text-decoration:none}
 #toggle-sweep{display:flex;align-items:center;gap:8px;margin:3px 18px 0;border-top:1px solid #375052;color:#b9e0d9;font-size:13px;min-height:40px}
 #toggle-sweep svg{width:15px;height:15px}
 #toggle-sweep svg:last-child{margin-left:auto}
 #toggle-sweep[aria-expanded=true] svg:last-child{transform:rotate(180deg)}
-#toggle-sweep:focus-visible,#edit-loops:focus-visible{outline:2px solid #96f3cd}
+#toggle-sweep:focus-visible{outline:2px solid #96f3cd}
 .loop-mode .edit-area{line-height:1.54}
 .loop-mode #sweep{border-top:none;padding-top:0}
 .loop-mode #sweep .sweep-head strong{font-size:0}
@@ -35,18 +33,61 @@
   .loop-mode .edit-area{min-height:clamp(200px,var(--code-height,320px),min(55vh,520px))}
   #toggle-sweep{margin-inline:13px}
 }
-@media(max-width:570px){
-  #definitions{gap:4px;margin-inline:8px;padding:0 2px}
-  #definitions #edit-loops{font-size:12px;padding:4px 8px;min-height:31px}
-  #definitions #edit-loops svg{display:none}
-  #definitions:not(:has([hidden])) svg{display:none}
-  #definitions button{font-size:12px}
+
+/* The program and all procedure bodies stay in one scrolling text area. */
+#outline[hidden],#proc-comparison[hidden]{display:none}
+#outline{display:flex;align-items:center;flex:none;gap:4px;padding:5px 16px;border-bottom:1px solid #314c4c;overflow-x:auto;scrollbar-width:thin;scrollbar-color:#4f7871 transparent;white-space:nowrap}
+#outline .jump-label{font-size:11px;color:#a1bfbd;margin:0 6px 0 2px}
+#outline button{flex:none;font:12px/1.35 var(--mono);min-height:28px;padding:4px 9px;color:#bcdbd4;border:1px solid transparent;border-radius:5px}
+#outline button:hover,#outline button:focus-visible{color:#bcffe6;background:#203f3e}
+#outline button[aria-current]{color:var(--mint);background:#1c4943;border-color:#416e64}
+#highlight .procedure{color:#77ebd6}
+#highlight .jump-to{background:#254941;box-shadow:-6px 0 0 #254941}
+.procedure-mode .edit-area{line-height:1.5}
+.procedure-mode #definitions{border-top:1px solid #304b4c;padding-top:4px;margin-bottom:4px}
+.call-list{display:grid;gap:2px;margin:8px 0 12px}
+.call-list .jump-call{display:flex;width:100%;gap:8px;align-items:baseline;justify-content:space-between;min-width:0;color:var(--green);font-size:12px;border-bottom:1px solid var(--line);border-radius:0;text-align:left;padding:8px 0}
+.call-list .jump-call code{font:13px/1.55 var(--mono);color:#075648;white-space:normal;overflow-wrap:anywhere}
+.call-list .jump-call span{flex:none;color:#57736e;font-size:12px}
+.call-list .jump-call:hover{background:#f0f7f4}
+#proc-comparison{margin:0 0 20px;background:var(--dark);color:#eef8f4;border-radius:14px;padding:14px 20px 16px}
+#proc-comparison #sweep{margin:0;padding:0;border:none;font-size:13px;scroll-margin:90px}
+#proc-comparison .sweep-head{margin:0 8px 7px;font-size:15px}
+#proc-comparison .sweep-row,#proc-comparison .sweep-cols{min-height:30px}
+#proc-comparison .sweep-row button{min-height:28px}
+#proc-comparison .sweep-head button{font-size:13px;min-height:32px}
+#proc-comparison .sweep-head small{font-weight:400;font-size:12px;color:#a9c6c1;margin-left:7px}
+#proc-comparison .sweep-cols{border-bottom:1px solid #304747;margin-bottom:5px}
+@media(min-width:911px) and (min-height:841px){
+ .workbench.procedure-mode{grid-template-rows:clamp(602px,calc(100svh - 300px),725px)}
+ .procedure-mode .editor,.procedure-mode .output{height:auto}
 }
-@media(max-width:389px){
-  #definitions button,#definitions #edit-loops{font-size:11px}
-  #definitions #edit-loops{padding:4px 6px}
+@media(max-width:910px){
+ .procedure-mode .edit-area{min-height:clamp(215px,var(--code-height,360px),min(54vh,550px))}
 }
-@media(max-width:339px){
-  #definitions{margin-inline:5px}
-  #definitions button,#definitions #edit-loops{font-size:10.5px}
+@media(max-width:675px){
+ #outline{padding:4px 9px;gap:2px}
+ #outline button{font-size:11.75px;min-height:31px;padding:4px 7px}
+ #outline .jump-label{font-size:10.5px;margin-right:4px}
+ #proc-comparison{padding:11px 10px}
+ #proc-comparison #sweep{font-size:12px}
+ #proc-comparison .sweep-head{font-size:13px}
+ #proc-comparison .sweep-head small{margin:0;font-size:11px}
+ #proc-comparison .sweep-head button{font-size:12px}
+ .procedure-mode #definitions{padding-top:0;margin-bottom:0}
+ #definitions button{font-size:12px}
+ #compare-jump svg{display:none}
+}
+@media(max-width:390px){
+ #outline .jump-label{display:none}
+ #outline button{font-size:11.25px;padding:4px 6px}
+ #proc-comparison #sweep{font-size:11px}
+ #proc-comparison .sweep-head{margin:0 4px 4px}
+ #definitions button{font-size:11.25px}
+}
+@media(max-width:347px){
+ #outline button{font-size:10.5px;padding:4px}
+ #definitions button{font-size:11px}
+ #proc-comparison{padding-inline:5px}
+ #proc-comparison #sweep{font-size:10.5px}
 }

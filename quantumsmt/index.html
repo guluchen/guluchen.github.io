@@ -8,11 +8,11 @@
   <meta name="referrer" content="no-referrer">
   <title>QuantumSMT solver · Mingsheng Ying’s algorithm in WebAssembly</title>
   <link rel="icon" href="./mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=loops1">
-  <link rel="stylesheet" href="./construction.css?v=loops1">
-  <link rel="stylesheet" href="./unique.css?v=loops1">
-  <link rel="stylesheet" href="./loop.css?v=loops1">
-  <script type="module" src="./app.js?v=loops1"></script>
+  <link rel="stylesheet" href="./style.css?v=proc1">
+  <link rel="stylesheet" href="./construction.css?v=proc1">
+  <link rel="stylesheet" href="./unique.css?v=proc1">
+  <link rel="stylesheet" href="./loop.css?v=proc1">
+  <script type="module" src="./app.js?v=proc1"></script>
 </head>
 <body>
   <svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -81,6 +81,7 @@
           <button type="button" data-engine="swta" aria-pressed="true"><strong>SWTA</strong><span></span></button>
           <button type="button" data-engine="matrix" aria-pressed="false"><strong>Matrix</strong><span></span></button>
         </div>
+        <nav id="outline" aria-label="Jump within this program" hidden></nav>
         <div class="edit-area">
           <div id="gutter" aria-hidden="true"></div>
           <div class="viewport">
@@ -89,9 +90,9 @@
           </div>
         </div>
         <div id="definitions" hidden>
-          <button id="show-body" type="button"><svg aria-hidden="true"><use href="#i-code"/></svg><span>View circuit &amp; Rust</span></button>
-          <button id="edit-loops" type="button" hidden><span>Edit loops</span><svg aria-hidden="true"><use href="#i-right"/></svg></button>
-          <button id="open-gates" type="button"><span>Edit gates</span><svg aria-hidden="true"><use href="#i-right"/></svg></button>
+          <button id="show-body" type="button"><svg aria-hidden="true"><use href="#i-code"/></svg><span>How it runs</span></button>
+          <button id="compare-jump" type="button" aria-controls="sweep" hidden><span>Compare sizes</span><svg aria-hidden="true"><use href="#i-down"/></svg></button>
+          <button id="open-gates" type="button"><span>Small exercise</span><svg aria-hidden="true"><use href="#i-right"/></svg></button>
         </div>
         <button id="toggle-sweep" type="button" hidden aria-expanded="false" aria-controls="sweep"><svg aria-hidden="true"><use href="#i-scale"/></svg><span>Compare sizes</span><svg aria-hidden="true"><use href="#i-down"/></svg></button>
         <section id="sweep" aria-label="Compare register sizes" hidden></section>
@@ -112,6 +113,7 @@
       </section>
     </div>
     <aside class="hint" id="edit-help"><svg><use href="#i-light"/></svg><div id="tip"></div></aside>
+    <div id="proc-comparison" hidden></div>
     <footer>
       <div><span>Independent WebAssembly demo</span><span class="separator">·</span><a href="https://arxiv.org/abs/2612.00595" target="_blank" rel="noopener">arXiv:2612.00595</a></div>
       <div><span>Runs locally in your browser</span><span class="separator">·</span><a href="./notices.txt" target="_blank" rel="noopener">Licenses</a></div>

@@ -1,30 +1,258 @@
-//! Parser for the body of a circuit. The surrounding QPF parser supplies
-//! already-tokenized text, with comments and whitespace removed.
+//! A circuit or result procedure is checked in the scope where it is
+//! defined. A gate procedure contributes a sequence of instructions.
+//! Passing an index binds its already-resolved slot in the caller.
+use super::procedures::{Call, Library, error, location};
 use super::*;
+use crate::qpf::parser::Token;
 
-pub(super) fn read(tokens: &[&str]) -> Result<Circuit, String> {
+#[derive(Clone)]
+enum Argument<'a> {
+    Atom(&'a str),
+    Site(Index),
+}
+#[derive(Default)]
+struct Trace {
+    calls: Vec<Call>,
+    active: Vec<String>,
+}
+
+pub(in crate::qpf) fn read<'a>(
+    source: &'a str,
+    tokens: &'a [Token<'a>],
+    lib: &'a Library<'a>,
+) -> Result<(Circuit, usize), String> {
     let mut s = Reader {
+        source,
         tokens,
         i: 0,
+        lib,
         scope: vec![],
+        base: 0,
+        params: vec![],
     };
-    let c = s.program();
-    c.map_err(|msg| {
-        let near = s.tokens[s.i.saturating_sub(3)..(s.i + 4).min(tokens.len())].join(" ");
-        format!("Circuit near '{near}' — {msg}")
-    })
+    let mut trace = Trace::default();
+    let result = (|| {
+        if s.take("circuit") {
+            s.expect("{")?;
+            let body = s.block(0, &mut trace)?;
+            let event = s.readout()?;
+            s.expect("}")?;
+            Ok((body, event))
+        } else {
+            let (body, event) = s.invoke(0, true, &mut trace)?;
+            Ok((
+                body,
+                event.ok_or_else(|| "Missing return statement.".to_string())?,
+            ))
+        }
+    })();
+    let (body, event) = result.map_err(|e: String| s.diagnostic(&e))?;
+    let unused = lib
+        .defs
+        .keys()
+        .filter(|k| !trace.calls.iter().any(|c| c.name.as_str() == **k))
+        .map(|s| s.to_string())
+        .collect();
+    Ok((
+        Circuit {
+            body,
+            event,
+            calls: trace.calls,
+            unused,
+        },
+        s.i,
+    ))
 }
 struct Reader<'a> {
-    tokens: &'a [&'a str],
+    source: &'a str,
+    tokens: &'a [Token<'a>],
     i: usize,
+    lib: &'a Library<'a>,
     scope: Vec<&'a str>,
+    base: usize,
+    params: Vec<(&'a str, Argument<'a>)>,
 }
 fn name(s: &str) -> bool {
     s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
 }
+
+fn within_limit(e: &Index, depth: usize, budget: &mut usize) -> bool {
+    if depth > 48 || *budget == 0 {
+        return false;
+    }
+    *budget -= 1;
+    match e {
+        Index::Add(a, b) | Index::Sub(a, b) => {
+            within_limit(a, depth + 1, budget) && within_limit(b, depth + 1, budget)
+        }
+        Index::Div(a, _) | Index::Mod(a, _) => within_limit(a, depth + 1, budget),
+        _ => true,
+    }
+}
 impl<'a> Reader<'a> {
+    fn diagnostic(&self, msg: &str) -> String {
+        error(
+            self.source,
+            self.tokens
+                .get(self.i.saturating_sub(1))
+                .or_else(|| self.tokens.last()),
+            msg,
+        )
+    }
     fn peek(&self) -> &'a str {
-        self.tokens.get(self.i).copied().unwrap_or("")
+        self.tokens.get(self.i).map_or("", |t| t.text)
+    }
+    fn bound(&self, key: &str) -> Option<&Argument<'a>> {
+        self.params.iter().find(|(k, _)| *k == key).map(|(_, v)| v)
+    }
+    fn slot(&self, s: &str) -> Option<usize> {
+        self.scope
+            .iter()
+            .position(|&v| v == s)
+            .map(|k| self.base + k)
+    }
+    fn atom(&mut self) -> Result<&'a str, String> {
+        let token = self.pop()?;
+        match self.bound(token) {
+            Some(Argument::Site(_)) => Err(format!(
+                "'{token}' must be a literal or symbol in this position."
+            )),
+            Some(Argument::Atom(v)) => Ok(*v),
+            None => Ok(token),
+        }
+    }
+    fn round_symbol(&self) -> Option<&'a str> {
+        let name_in_body = self.peek();
+        let value = match self.bound(name_in_body) {
+            Some(Argument::Site(_)) => return None,
+            Some(Argument::Atom(v)) => *v,
+            None if self.slot(name_in_body).is_some() => return None,
+            None => name_in_body,
+        };
+        (name(value) && value != "n").then_some(value)
+    }
+    fn arguments(&mut self) -> Result<(Vec<Argument<'a>>, Vec<String>), String> {
+        self.expect("(")?;
+        let mut args = vec![];
+        let mut labels = vec![];
+        if !self.take(")") {
+            loop {
+                let start = self.i;
+                let t = self.peek();
+                let value = if (name(t) || t.starts_with(|c: char| c.is_ascii_digit()))
+                    && self
+                        .tokens
+                        .get(self.i + 1)
+                        .is_some_and(|t| matches!(t.text, "," | ")"))
+                {
+                    self.pop()?;
+                    if let Some(slot) = self.slot(t) {
+                        Argument::Site(V(slot))
+                    } else if let Some(value) = self.bound(t) {
+                        value.clone()
+                    } else {
+                        Argument::Atom(t)
+                    }
+                } else {
+                    Argument::Site(self.index(0)?)
+                };
+                labels.push(match &value {
+                    Argument::Atom(v) => v.to_string(),
+                    Argument::Site(_) => self.tokens[start..self.i]
+                        .iter()
+                        .map(|t| t.text)
+                        .collect::<String>(),
+                });
+                args.push(value);
+                if self.take(")") {
+                    break;
+                }
+                self.expect(",")?;
+            }
+        }
+        Ok((args, labels))
+    }
+    fn invoke(
+        &mut self,
+        depth: usize,
+        needs_result: bool,
+        trace: &mut Trace,
+    ) -> Result<(Vec<Stmt>, Option<Event>), String> {
+        let pos = self.i;
+        let name = self.pop()?;
+        let def = self.lib.defs.get(name).ok_or_else(|| {
+            format!("Unknown procedure '{name}'. Add def {name}(...) to this program.")
+        })?;
+        if trace.active.iter().any(|v| v == name) {
+            return Err(format!(
+                "Recursive call to '{name}'. Use a bounded for loop."
+            ));
+        }
+        if trace.active.len() >= 12 || trace.calls.len() >= 128 {
+            return Err(
+                "Demo limit: use at most 12 nested calls and 128 call sites after inlining.".into(),
+            );
+        }
+        let (args, labels) = self.arguments()?;
+        if args.len() != def.params.len() {
+            return Err(format!(
+                "{}({}) expects {} arguments, received {}.",
+                name,
+                def.params.join(", "),
+                def.params.len(),
+                args.len()
+            ));
+        }
+        self.lib.charge(1 + def.body.len())?;
+        trace.calls.push(Call {
+            name: name.into(),
+            arguments: labels,
+            definition: def.line,
+            line: location(self.source, self.tokens[pos].offset).0,
+            depth: trace.active.len(),
+        });
+        trace.active.push(name.to_owned());
+        let mut callee = Reader {
+            source: self.source,
+            tokens: &def.body,
+            i: 0,
+            lib: self.lib,
+            scope: vec![],
+            base: self.base + self.scope.len(),
+            params: def.params.iter().copied().zip(args).collect(),
+        };
+        let res = (|| {
+            let body = callee.block(depth, trace)?;
+            let event = if needs_result {
+                if callee.peek() != "return" {
+                    return Err(format!(
+                        "'{name}' is used in a formula. End it with a readout such as return Zero;"
+                    ));
+                }
+                Some(callee.readout()?)
+            } else {
+                if callee.peek() == "return" {
+                    return Err(format!(
+                        "'{name}' returns a readout. Only gate procedures may be used as circuit statements."
+                    ));
+                }
+                None
+            };
+            if !callee.peek().is_empty() {
+                return Err(format!(
+                    "Unexpected text in '{name}'. Place the return statement at the end."
+                ));
+            }
+            Ok((body, event))
+        })();
+        trace.active.pop();
+        res.map_err(|e: String| {
+            if def.body.is_empty() {
+                error(self.source, self.tokens.get(pos), &e)
+            } else {
+                callee.diagnostic(&e)
+            }
+        })
     }
     fn pop(&mut self) -> Result<&'a str, String> {
         let t = self.peek();
@@ -49,14 +277,14 @@ impl<'a> Reader<'a> {
         }
     }
     fn number(&mut self) -> Result<i64, String> {
-        self.pop()?
+        self.atom()?
             .parse::<i64>()
             .ok()
             .filter(|n| (0..=1_000_000_000).contains(n))
             .ok_or_else(|| "Expected an integer from 0 to 1,000,000,000.".into())
     }
     fn variable(&mut self) -> Result<&'a str, String> {
-        let t = self.pop()?;
+        let t = self.atom()?;
         if !name(t)
             || matches!(
                 t,
@@ -73,13 +301,25 @@ impl<'a> Reader<'a> {
             return Err("Demo limit: simplify the index expression.".into());
         }
         let t = self.peek();
-        let mut v = if self.take("(") {
+        let mut v = if let Some(value) = self.bound(t).cloned() {
+            self.pop()?;
+            match value {
+                Argument::Site(x) => x,
+                Argument::Atom("n") => N,
+                Argument::Atom(s @ ("r" | "h" | "l" | "flag")) => Index::Aux(s.into()),
+                Argument::Atom(s) => C(s
+                    .parse::<i64>()
+                    .ok()
+                    .filter(|x| (0..=1_000_000_000).contains(x))
+                    .ok_or_else(|| format!("'{t}' requires an integer index. Received '{s}'."))?),
+            }
+        } else if self.take("(") {
             let x = self.index(depth + 1)?;
             self.expect(")")?;
             x
         } else if self.take("n") {
             N
-        } else if let Some(slot) = self.scope.iter().position(|&v| v == t) {
+        } else if let Some(slot) = self.slot(t) {
             self.pop()?;
             V(slot)
         } else if matches!(t, "r" | "h" | "l" | "flag") {
@@ -114,15 +354,19 @@ impl<'a> Reader<'a> {
             } else if self.take("-") {
                 v = v.minus(self.term(depth)?)
             } else {
+                if !within_limit(&v, 0, &mut 256) {
+                    return Err(
+                        "Demo limit: simplify the index passed through nested procedures.".into(),
+                    );
+                }
                 return Ok(v);
             }
         }
         Err("Demo limit: use at most 16 terms per index.".into())
     }
-    fn program(&mut self) -> Result<Circuit, String> {
-        let body = self.block(0)?;
+    fn readout(&mut self) -> Result<Event, String> {
         self.expect("return")?;
-        let event = match self.pop()? {
+        let event = match self.atom()? {
             "Zero" | "AllZeros" => Event::Zero,
             "Nonzero" => Event::Nonzero,
             "AllOnes" | "Unique" => Event::AllOnes,
@@ -132,7 +376,7 @@ impl<'a> Reader<'a> {
             "Success" => Event::Success,
             "Even" => {
                 self.expect("(")?;
-                let odd = match self.pop()? {
+                let odd = match self.atom()? {
                     "All" => false,
                     "OddSites" => true,
                     _ => return Err("Use Even(All) or Even(OddSites).".into()),
@@ -148,7 +392,7 @@ impl<'a> Reader<'a> {
             }
             "Word" => {
                 self.expect("(")?;
-                let word = self.pop()?;
+                let word = self.atom()?;
                 if word.len() > 64 || !word.bytes().all(|b| matches!(b, b'0' | b'1')) {
                     return Err("Word takes a repeating string of 1 to 64 bits.".into());
                 }
@@ -159,7 +403,7 @@ impl<'a> Reader<'a> {
                 self.expect("(")?;
                 let i = self.number()? as usize;
                 self.expect(",")?;
-                let bit = match self.pop()? {
+                let bit = match self.atom()? {
                     "0" => false,
                     "1" => true,
                     _ => return Err("Use Bit(index, 0) or Bit(index, 1).".into()),
@@ -174,19 +418,22 @@ impl<'a> Reader<'a> {
             }
         };
         self.expect(";")?;
-        if self.i != self.tokens.len() {
-            return Err("The return statement must end the circuit.".into());
-        }
-        Ok(Circuit { body, event })
+        Ok(event)
     }
-    fn block(&mut self, depth: usize) -> Result<Vec<Stmt>, String> {
+    fn block(&mut self, depth: usize, trace: &mut Trace) -> Result<Vec<Stmt>, String> {
         if depth > 12 {
             return Err("Demo limit: at most 12 nested loops.".into());
         }
         let mut body = vec![];
         while !matches!(self.peek(), "" | "}" | "return") {
             if self.take("for") {
-                let index = if self.tokens.get(self.i + 1) == Some(&"=") {
+                let index = if self.tokens.get(self.i + 1).is_some_and(|t| t.text == "=") {
+                    if self.bound(self.peek()).is_some() {
+                        return Err(
+                            "A loop variable must be distinct from its procedure parameters."
+                                .into(),
+                        );
+                    }
                     let name = self.variable()?;
                     self.expect("=")?;
                     Some(name)
@@ -201,11 +448,16 @@ impl<'a> Reader<'a> {
                 let last = if index.is_none()
                     && first == C(1)
                     && !descending
-                    && name(self.peek())
-                    && self.peek() != "n"
-                    && !self.scope.contains(&self.peek())
+                    && let Some(var) = self.round_symbol()
                 {
-                    Index::Symbol(self.variable()?.into())
+                    if matches!(
+                        var,
+                        "sqrtN" | "pi" | "for" | "return" | "step" | "to" | "downto"
+                    ) {
+                        return Err("Choose an iteration variable such as k.".into());
+                    }
+                    self.pop()?;
+                    Index::Symbol(var.into())
                 } else {
                     self.index(0)?
                 };
@@ -225,7 +477,7 @@ impl<'a> Reader<'a> {
                 if let Some(id) = index {
                     self.scope.push(id)
                 }
-                let inner = self.block(depth + 1)?;
+                let inner = self.block(depth + 1, trace)?;
                 if index.is_some() {
                     self.scope.pop();
                 }
@@ -235,6 +487,10 @@ impl<'a> Reader<'a> {
                     return Err("A loop must contain a gate or another loop.".into());
                 }
                 body.push(Stmt::For(range, inner));
+            } else if self.tokens.get(self.i + 1).is_some_and(|t| t.text == "(") {
+                let (helper, _) = self.invoke(depth, false, trace)?;
+                self.expect(";")?;
+                body.extend(helper);
             } else {
                 body.push(Stmt::Gate(self.gate()?));
                 self.expect(";")?
@@ -325,7 +581,7 @@ impl<'a> Reader<'a> {
             }
             "CRy" => {
                 self.expect("(")?;
-                let label = self.pop()?;
+                let label = self.atom()?;
                 if !matches!(label, "01" | "10") {
                     return Err("Use phase label 01 or 10.".into());
                 }

@@ -1,6 +1,5 @@
-// Editable source for each compact algorithm. The solver receives only
-// the resulting QPF. It cannot see which example the user selected.
-const hadamards='for i = 1 to n { H[i]; }';
+// These strings are the complete, editable QPF programs. The worker sees
+// only the editor text. The Rust parser resolves calls and scopes.
 const split=`for i = 3 to n {
   CNOT[i, 1+(i+1)%2];
 }
@@ -8,197 +7,195 @@ CZ[1,2];
 for i = n downto 3 {
   CNOT[i, 1+(i+1)%2];
 }`;
-const mark={Constant:'# No phase gates',Parity:'for i = 1 to n { Z[i]; }',Unique:'MCZ[1..n];',SplitParity:split};
 const indent=s=>s.split('\n').map(x=>x?'  '+x:x).join('\n');
-const block=(gates,event)=>'circuit {\n'+indent(gates)+'\n  return '+event+';\n}';
-const call=/\b(Grover|DeutschJozsa|BernsteinVazirani|QFT|VQE|HHL|Ising)\s*\(([^()]*)\)/g;
-function gates(name,args){
-  const [a,b,c]=args;
-  const arity=name==='HHL'?3:name==='DeutschJozsa'?1:2;
-  if(args.length!==arity||args.some(x=>!x))return null;
-  if(name==='Ising'&&!['All','OddSites'].includes(b))return null;
-  if(name==='HHL'&&!['Fidelity','Success'].includes(c))return null;
-  if(name==='Grover'&&['Unique','SplitParity'].includes(a)){
-    return block(`${hadamards}
-for 1 to ${b} {
-  # Phase oracle
-${indent(mark[a])}
+const grover=unique=>`def Grover(rounds) {
+  for i = 1 to n { H[i]; }
+  for 1 to rounds {
+    Oracle();
+    Diffuse();
+  }
+  return ${unique?'AllOnes':'SplitParity'};
+}
 
-  # Diffusion up to global phase
+def Oracle() {
+${indent(unique?'MCZ[1..n];':split)}
+}
+
+def Diffuse() {
   for i = 1 to n { H[i]; X[i]; }
   MCZ[1..n];
   for i = 1 to n { X[i]; H[i]; }
-}`,a==='Unique'?'AllOnes':'SplitParity');
+}`;
+const qft=`def QFT(periodBits, peakBits) {
+  for i = 1 to n-periodBits { H[i]; }
+  for i = 1 to n { FourierStep(i); }
+  for i = 1 to n/2 {
+    SWAP[i,n+1-i];
   }
-  if(name==='DeutschJozsa'&&Object.hasOwn(mark,a)){
-    return block([hadamards,mark[a],hadamards].join('\n'),'Nonzero');
-  }
-  if(name==='BernsteinVazirani'&&/^[01]{1,16}$/.test(a)&&/^[01]{1,16}$/.test(b)&&a.length===b.length){
-    const z=[...a].flatMap((x,j)=>x==='1'?[`for i = ${j+1} to n step ${a.length} { Z[i]; }`]:[]);
-    return block([hadamards,...z,hadamards].join('\n'),'Word('+b+')');
-  }
-  if(name==='QFT'){
-    return block(`for i = 1 to n-${a} { H[i]; }
-for i = 1 to n {
-  H[i];
-  for j = i+1 to n {
-    CP[j,i](pi/2^(j-i));
-  }
-}
-for i = 1 to n/2 {
-  SWAP[i,n+1-i];
-}`,'LowZero('+b+')');
-  }
-  if(name==='VQE'){
-    return block(`for i = 1 to n {
-  Ry[i](${a}, ${b});
-}`,'Energy');
-  }
-  if(name==='Ising'){
-    return block(`for i = 1 to n-1 {
-  H[i]; H[i+1];
-  CNOT[i,i+1];
-  Rz[i+1](${a}*pi/2);
-  CNOT[i,i+1];
-  H[i]; H[i+1];
-}`,'Even('+b+')');
-  }
-  if(name==='HHL'){
-    return block(`${hadamards}
-# Parity and phase estimation
-for i = 1 to n { CNOT[i,r]; }
-H[h]; H[l];
-Z[h]; CZ[h,r];
-S[l]; CP[l,r](pi/2);
-SWAP[h,l]; H[l];
-CP[l,h](-pi/2); H[h];
-
-# Controlled flag rotations
-CRy[h,l,flag](01,1/${a});
-CRy[h,l,flag](10,1/${b});
-
-# Undo phase estimation and parity
-H[h]; CP[l,h](pi/2);
-H[l]; SWAP[h,l];
-CP[l,r](-pi/2); Rz[l](-pi/2);
-CZ[h,r]; Z[h];
-H[l]; H[h];
-for i = n downto 1 { CNOT[i,r]; }`,c);
-  }
-  return null;
-}
-export function expandLoops(code){
-  // Preserve everything outside the calls, including the current bounds,
-  // coefficients and check. Ignore commented-out examples.
-  let ok=true,changed=false;
-  const src=code.replace(/#[^\n]*|\b(?:Grover|DeutschJozsa|BernsteinVazirani|QFT|VQE|HHL|Ising)\s*\([^()#]*\)/g,token=>{
-    if(token.startsWith('#'))return token;
-    const m=[...token.matchAll(call)][0];
-    if(!m)return token;
-    const body=gates(m[1],m[2].split(',').map(x=>x.trim()));
-    if(!body){ok=false;return token}
-    changed=true;return body;
-  });
-  return ok&&changed?src:null;
+  return LowZero(peakBits);
 }
 
-const edits={
-  grover:['for 1 to 1 {','for 1 to 2 {'],
-  search:['for 1 to 25 {','for 1 to 50 {'],
-  hhl:['CRy[h,l,flag](10,1/2);','CRy[h,l,flag](10,1/3);'],
-  qft:['LowZero(3)','LowZero(2)'],
-  ising:['Even(All)','Even(OddSites)'],
-  dj:['for i = 1 to n { Z[i]; }','# No phase gates'],
-  bv:['Word(101)','Word(100)'],
-  loss:['p <= 0.30','p <= 1/4']
+def FourierStep(site) {
+  H[site];
+  for j = site+1 to n {
+    CP[j,site](pi/2^(j-site));
+  }
+}`;
+const vqe=`def VQE(alpha, beta) {
+  for i = 1 to n {
+    Ry[i](alpha, beta);
+  }
+  return Energy;
+}`;
+const hhl=`def HHL(u, v, metric) {
+  for i = 1 to n { H[i]; }
+  EstimatePhase();
+  CRy[h,l,flag](01,1/u);
+  CRy[h,l,flag](10,1/v);
+  UndoPhase();
+  return metric;
+}
+
+def EstimatePhase() {
+  for i = 1 to n { CNOT[i,r]; }
+  H[h]; H[l];
+  Z[h]; CZ[h,r];
+  S[l]; CP[l,r](pi/2);
+  SWAP[h,l]; H[l];
+  CP[l,h](-pi/2); H[h];
+}
+
+def UndoPhase() {
+  H[h]; CP[l,h](pi/2);
+  H[l]; SWAP[h,l];
+  CP[l,r](-pi/2); Rz[l](-pi/2);
+  CZ[h,r]; Z[h];
+  H[l]; H[h];
+  for i = n downto 1 { CNOT[i,r]; }
+}`;
+const ising=`def Ising(ticks, sites) {
+  for i = 1 to n-1 {
+    XX(i, i+1, ticks);
+  }
+  return Even(sites);
+}
+
+def XX(left, right, time) {
+  H[left]; H[right];
+  CNOT[left,right];
+  Rz[right](time*pi/2);
+  CNOT[left,right];
+  H[left]; H[right];
+}`;
+const hLayer=`def HLayer() {
+  for i = 1 to n { H[i]; }
+}`;
+const dj=`def DeutschJozsa() {
+  HLayer();
+  Oracle();
+  HLayer();
+  return Nonzero;
+}
+
+def Oracle() {
+  for i = 1 to n { Z[i]; }
+}
+
+${hLayer}`;
+const bv=`def BernsteinVazirani(expected) {
+  HLayer();
+  Oracle();
+  HLayer();
+  return Word(expected);
+}
+
+def Oracle() {
+  # The two Z sweeps encode 101.
+  for i = 1 to n step 3 { Z[i]; }
+  for i = 3 to n step 3 { Z[i]; }
+}
+
+${hLayer}`;
+
+export function program(main,definitions){
+  return main.trim()+'\n\n'+definitions.trim();
+}
+export const procedures={
+  grover:grover(false),unique:grover(true),qft,vqe,hhl,ising,dj,bv
 };
-export function loopExamples(samples){
-  const expanded=samples.filter(s=>s.circuit&&!s.loop).map(s=>{
-    const [target,edit]=edits[s.id]||[s.target,s.edit];
-    return {...s,id:'loop-'+s.id,loop:true,compact:s.id,code:expandLoops(s.code),target,edit};
-  });
-  return [...basics.map(s=>({...s,loop:true,scale:true,circuit:true})),...expanded];
-}
-const basics=[
+
+export const basics=[
   {
     id:'loop-repeat',name:'Repeat one gate · 100,000 times',
     question:'After flipping the first qubit 100,000 times, is the register certain to be all zero?',
-    try:'Change the loop to',target:'for 1 to 100000',edit:'for 1 to 100001',effect:'to see the effect of one extra flip.',
+    try:'Call the procedure with',target:'Flip(100000)',edit:'Flip(100001)',effect:'to see the effect of one extra flip.',
     code:`qubits 2;
+let hit = Flip(100000);
+check Input <= hit;
 
-let hit = circuit {
-  for 1 to 100000 {
+def Flip(count) {
+  for 1 to count {
     X[1];
   }
   return Zero;
-};
-
-check Input <= hit;`
+}`
   },
   {
     id:'loop-index',name:'One gate per site · 100,000 qubits',
     question:'Flip each qubit once. Will the measurement always give the all-ones word?',
-    try:'Put every qubit in superposition with',target:'X[i];',edit:'H[i];',effect:'and inspect the exact probability of a single word.',
+    try:'Put every qubit in superposition with',target:'X[site];',edit:'H[site];',effect:'and inspect the exact probability of a single word.',
     code:`qubits 100000;
+let hit = Prepare();
+check Input <= hit;
 
-let hit = circuit {
-  for i = 1 to n {
-    X[i];
-  }
+def Prepare() {
+  for i = 1 to n { Flip(i); }
   return AllOnes;
-};
+}
 
-check Input <= hit;`
+def Flip(site) {
+  X[site];
+}`
   },
   {
     id:'loop-ghz',name:'GHZ · one million qubits',
     question:'Does a chain of 999,999 CNOT gates produce an even number of ones with certainty?',
     try:'Extend the chain with',target:'qubits 1000000;',edit:'qubits 1000001;',effect:'and check the parity again.',
     code:`qubits 1000000;
+let hit = GHZ();
+check Input <= hit;
 
-let hit = circuit {
+def GHZ() {
   H[1];
   for i = 1 to n-1 {
-    CNOT[i,i+1];
+    Extend(i, i+1);
   }
   return Even(All);
-};
+}
 
-check Input <= hit;`
+def Extend(control, target) {
+  CNOT[control,target];
+}`
   },
   {
     id:'loop-phase',name:'Entangle and undo · phase test',
     question:'Does the register always return to zero after the CNOTs are undone and two T phases have accumulated?',
-    try:'Cancel the phase with',target:'for 1 to 2',edit:'for 1 to 8',effect:'and try the same measurement.',
+    try:'Cancel the phase with',target:'PhaseTest(2)',edit:'PhaseTest(8)',effect:'and try the same measurement.',
     code:`qubits 4;
+let hit = PhaseTest(2);
+check Input <= hit;
 
-let hit = circuit {
+def PhaseTest(count) {
   H[1];
-  for i = 1 to n-1 { CNOT[i,i+1]; }
-  for 1 to 2 { T[n]; }
-  for j = n downto 2 { CNOT[j-1,j]; }
+  for i = 1 to n-1 { Pair(i); }
+  for 1 to count { T[n]; }
+  for i = n-1 downto 1 { Pair(i); }
   H[1];
   return Zero;
-};
-
-check Input <= hit;`
-  }
-];
-// UI hints only. Rust parses and validates the full circuit before using
-// any specialized solver. Measured results report the actual memory cap.
-export function loopHint(source){
-  const src=source.replace(/#.*/g,'');
-  if(!/\bcircuit\s*\{/.test(src))return null;
-  const body=src.replace(/\s+/g,'');
-  const unique=body.match(/for1to(\w+)\{MCZ\[1\.\.n\];/);
-  if(unique&&body.includes('returnAllOnes;'))return 'Grover(Unique,'+unique[1]+')';
-  if(body.includes('returnSplitParity;')&&body.includes('MCZ[1..n]'))return 'Grover(SplitParity,1)';
-  if(/return(?:Success|Fidelity);/.test(body))return 'HHL(';
-  if(body.includes('returnEnergy;'))return 'VQE(';
-  if(body.includes('returnEven(')&&body.includes('Rz['))return 'Ising(';
-  const qft=body.match(/to(?:n-)(\d+)\{H\[\w+\];\}.*returnLowZero\((\d+)\)/);
-  if(qft)return 'QFT('+qft[1]+','+qft[2]+')';
-  const sweeps=body.match(/for\w+=1ton\{H\[\w+\];\}/g)||[];
-  if(sweeps.length===2&&/return(?:Nonzero|Word\()/.test(body))return 'DeutschJozsa(';
-  return '';
 }
+
+def Pair(i) {
+  CNOT[i,i+1];
+}`
+  }
+].map(s=>({...s,loop:true,scale:true,circuit:true,proc:true}));

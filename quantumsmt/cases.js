@@ -1,4 +1,4 @@
-import {loopExamples} from "./loop-cases.js?v=loops1";
+import {program,procedures,basics} from "./loop-cases.js?v=proc1";
 // The numbered problems are adaptations of Mingsheng Ying, arXiv:2612.00595v1.
 const bell = 'let Eplus = CNOT[q,r](H[q](0[q]) @ 0[r]);';
 const minus = 'let Eminus = CNOT[q,r](H[q](1[q]) @ 0[r]);';
@@ -373,36 +373,43 @@ check init <= hit;`
   {
     id:'grover', scale:true, circuit:true, name:'Grover · split parity, 1M qubits',
     question:'Can a single Grover iteration find a marked string with probability at least 3/4?',
-    try:'Run one more round with',edit:'Grover(SplitParity, 2)',effect:'to see the success probability drop.',
-    code:`qubits 1000000;
-
-let hit = Grover(SplitParity, 1);
-
-check 3/4 * Input <= hit;`
+    try:'Run one more round with',edit:'Grover(2)',effect:'to see the success probability drop.',
+    proc:true,
+    code:program(`qubits 1000000;
+let hit = Grover(1);
+check 3/4 * Input <= hit;`,procedures.grover)
   },
   {
-    "id": "unique",
-    "name": "Grover · one target, symbolic k",
-    "question": "Does every integer k from 0.75√N to 0.8√N give at least 99% success for one marked word?",
-    "try": "Widen the range with",
-    "target": "k >= 3/4 * sqrtN",
-    "edit": "k >= 7/10 * sqrtN",
-    "effect": "and find a counterexample.",
-    "code": "qubits 1000000;\nassume k >= 3/4 * sqrtN && k <= 4/5 * sqrtN;\n\nlet hit = Grover(Unique, k);\ncheck 99/100 * Input <= hit;",
-    "scale": true,
-    "circuit": true
+    id:"unique",
+    name:"Grover · one target, symbolic k",
+    question:"Does every integer k from 0.75√N to 0.8√N give at least 99% success for one marked word?",
+    try:"Widen the range with",
+    target:"k >= 3/4 * sqrtN",
+    edit:"k >= 7/10 * sqrtN",
+    effect:"and find a counterexample.",
+    proc:true,
+    code:program(`qubits 1000000;
+assume k >= 3/4 * sqrtN && k <= 4/5 * sqrtN;
+let hit = Grover(k);
+check 99/100 * Input <= hit;`,procedures.unique),
+    scale:true,
+    circuit:true
   },
   {
-    "id": "unique-find",
-    "name": "Grover · find a round count",
-    "question": "Can any integer k up to √N give strictly more than 99.99% success for the all-ones target?",
-    "try": "Lower the budget to",
-    "target": "k <= sqrtN",
-    "edit": "k <= 3/4 * sqrtN",
-    "effect": "to exclude the first peak.",
-    "code": "qubits 1000000;\nassume 0 <= k && k <= sqrtN;\n\nlet hit = Grover(Unique, k);\ncheck hit <= 0.9999 * Input;",
-    "scale": true,
-    "circuit": true
+    id:"unique-find",
+    name:"Grover · find a round count",
+    question:"Can any integer k up to √N give strictly more than 99.99% success for the all-ones target?",
+    try:"Lower the budget to",
+    target:"k <= sqrtN",
+    edit:"k <= 3/4 * sqrtN",
+    effect:"to exclude the first peak.",
+    proc:true,
+    code:program(`qubits 1000000;
+assume 0 <= k && k <= sqrtN;
+let hit = Grover(k);
+check hit <= 0.9999 * Input;`,procedures.unique),
+    scale:true,
+    circuit:true
   },
   {
     id:"qft",
@@ -414,11 +421,10 @@ check 3/4 * Input <= hit;`
     target:"QFT(3, 3)",
     scale:true,
     circuit:true,
-    code:`qubits 1000000;
-
+    proc:true,
+    code:program(`qubits 1000000;
 let peaks = QFT(3, 3);
-
-check Input <= peaks;`
+check Input <= peaks;`,procedures.qft)
   },
   {
     id:"vqe",
@@ -430,11 +436,11 @@ check Input <= peaks;`
     target:"-5/4",
     scale:true,
     circuit:true,
-    code:`qubits 1000000;
+    proc:true,
+    code:program(`qubits 1000000;
 assume a^2 + b^2 == 1;
-
 let E = VQE(a, b);
-check -5/4 * Input <= E;`
+check -5/4 * Input <= E;`,procedures.vqe)
   },
   {
     id:"hhl",
@@ -446,11 +452,10 @@ check -5/4 * Input <= E;`
     target:"HHL(1, 2, Fidelity)",
     scale:true,
     circuit:true,
-    code:`qubits 1000000;
-
+    proc:true,
+    code:program(`qubits 1000000;
 let solution = HHL(1, 2, Fidelity);
-
-check Input <= solution;`
+check Input <= solution;`,procedures.hhl)
   },
   {
     id:"postselect",
@@ -462,11 +467,10 @@ check Input <= solution;`
     target:"5/8",
     scale:true,
     circuit:true,
-    code:`qubits 1000000;
-
+    proc:true,
+    code:program(`qubits 1000000;
 let success = HHL(1, 2, Success);
-
-check 5/8 * Input <= success;`
+check 5/8 * Input <= success;`,procedures.hhl)
   },
   {
     id:"ising",
@@ -478,52 +482,49 @@ check 5/8 * Input <= success;`
     target:"Ising(1, All)",
     scale:true,
     circuit:true,
-    code:`qubits 1000000;
-
+    proc:true,
+    code:program(`qubits 1000000;
 let even = Ising(1, All);
-
-check Input <= even;`
+check Input <= even;`,procedures.ising)
   },
   {
     id:'search', scale:true, circuit:true, name:'Grover · one marked string',
     question:'Among 1,024 strings, only the all-ones string is marked. Are 25 rounds enough for 99% success?',
-    try:'Double the iterations with',edit:'Grover(Unique, 50)',effect:'to go past the peak.',
-    code:`qubits 10;
-
-let hit = Grover(Unique, 25);
-
-check 0.99 * Input <= hit;`
+    try:'Double the iterations with',edit:'Grover(50)',effect:'to go past the peak.',
+    proc:true,
+    code:program(`qubits 10;
+let hit = Grover(25);
+check 0.99 * Input <= hit;`,procedures.unique)
   },
   {
     id:'dj', scale:true, circuit:true, name:'Deutsch–Jozsa · parity',
     question:'Does the Deutsch–Jozsa circuit always identify the parity oracle as balanced?',
-    try:'Switch to a constant function with',edit:'DeutschJozsa(Constant)',effect:'and test the same claim.',
-    code:`qubits 1000000;
-
-let balanced = DeutschJozsa(Parity);
-
-check Input <= balanced;`
+    try:'Replace the Z sweep in Oracle with',target:'for i = 1 to n { Z[i]; }',edit:'# No phase gates',effect:'and test the constant oracle.',
+    proc:true,
+    code:program(`qubits 1000000;
+let balanced = DeutschJozsa();
+check Input <= balanced;`,procedures.dj)
   },
   {
     id:'bv', scale:true, circuit:true, name:'Bernstein–Vazirani · hidden string',
     question:'Does the output equal the hidden bit pattern repeated to the full register length?',
-    try:'Change the expected readout with',edit:'BernsteinVazirani(101, 100)',effect:'to check a wrong bit.',
-    code:`qubits 1000000;
-
-let hit = BernsteinVazirani(101, 101);
-
-check Input <= hit;`
+    try:'Change the expected readout with',edit:'BernsteinVazirani(100)',effect:'to check a wrong bit.',
+    proc:true,
+    code:program(`qubits 1000000;
+let hit = BernsteinVazirani(101);
+check Input <= hit;`,procedures.bv)
   },
   {
     id:'loss',scale:true,circuit:true,name:'Grover · symbolic loss',
     question:'A detector drops a successful readout with probability p. Can the observed success rate fall below 3/4?',
     try:'Tighten the loss bound to',edit:'p <= 1/4',effect:'and let Z3 check all allowed rates.',
-    code:`qubits 1000000;
+    proc:true,
+    code:program(`qubits 1000000;
 assume p >= 0 && p <= 0.30;
-
-let hit = Grover(SplitParity, 1);
-check 3/4 * Input <= {1-p} * hit;`
+let hit = Grover(1);
+check 3/4 * Input <= {1-p} * hit;`,procedures.grover)
   },
+  ...basics,
   {
     id:'automata',scale:true,name:'Global parity in Z and X',
     question:'Choose Z or X with equal probability. Is even parity guaranteed to occur at most 7/8 of the time?',
@@ -550,7 +551,7 @@ check 3/4 * Input <= {1-p} * hit;`
   }
 ];
 
-samples.splice(samples.findIndex(s=>s.id==="automata"),0,...loopExamples(samples));
+
 
 // These edits change the source, never the answer. The WASM engine is
 // called on the new text in exactly the same way as a manual edit.
@@ -558,8 +559,8 @@ export function variation(s) {
   if(s.target)return s.code.replace(s.target,s.replacement||s.edit);
   if (s.id === 'square') return s.code.replace(';',';\n'+s.edit);
   const target={
-    grover:'Grover(SplitParity, 1)', search:'Grover(Unique, 25)', dj:'DeutschJozsa(Parity)',
-    bv:'BernsteinVazirani(101, 101)', loss:'p <= 0.30',
+    grover:'Grover(1)', search:'Grover(25)',
+    bv:'BernsteinVazirani(101)', loss:'p <= 0.30',
     automata:'qubits 1000000;', ring:'qubits 1000001;', bias:'p <= 2/3', modulo:'qubits 1000000;',
     triangle:'x + y <= 1', point:'y == 1', bell:'<= before', addition:'+', parity:'check Eplus <= D;',
     correction:'M1[q](X[r](B))', measurement:'check Eplus <= measured;', flag:'I[s] @ D',
