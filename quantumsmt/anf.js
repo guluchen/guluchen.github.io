@@ -1,7 +1,7 @@
 // View-only normalisation, following Ying §4.3 and Figure 7. This module
 // works on the seven-rule syntax DAG. No coefficients, gate parameters,
 // amplitudes or inner products are evaluated. It never enters Run solver.
-import {readProgram,notation} from './unfold.js?v=ex1';
+import {readProgram,notation} from './unfold.js?v=ex2';
 
 const one=1n;
 const pow2=n=>one<<BigInt(n);

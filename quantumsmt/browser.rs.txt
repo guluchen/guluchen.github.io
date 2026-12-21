@@ -286,6 +286,9 @@ fn solve_inner(source: &str, sigma: &str, matrix: bool) -> Result<Value, String>
     solve_matrix_form(&query, normal, expanded)
 }
 pub(super) fn matrix_size(query: &super::Query) -> Result<usize, String> {
+    // Report the full register, even when an inner tensor would already
+    // run out of amplitude slots during the recursive budget check.
+    check_explicit_width(query.qpf().qv().len())?;
     Ok(budget(&query.formula, &mut 4096, 0)?.1)
 }
 pub(super) fn solve_matrix_form(

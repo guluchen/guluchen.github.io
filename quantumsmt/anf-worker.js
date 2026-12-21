@@ -1,6 +1,6 @@
 // Only the ANF inspector creates this worker. No WebAssembly solver is
 // loaded here, and the solver never consumes these strings.
-import {makeAnf,previewAnf,anfChunks} from './anf.js?v=ex1';
+import {makeAnf,previewAnf,anfChunks} from './anf.js?v=ex2';
 
 let family;
 async function exportFile({first=0n,end=family.count,gzip=false}){

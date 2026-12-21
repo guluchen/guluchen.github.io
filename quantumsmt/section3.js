@@ -1,7 +1,7 @@
 // A read-only view of the checked Rust syntax DAG. Input IDs remain
 // zero-based so they agree with the native syntax command.
-import {coreChunks,notation,syntaxChunks} from './unfold.js?v=ex1';
-import {esc,icon} from './render.js?v=ex1';
+import {coreChunks,notation,syntaxChunks} from './unfold.js?v=ex2';
+import {esc,icon} from './render.js?v=ex2';
 
 const set=items=>items.length?'{'+items.join(', ')+'}':'∅';
 const rules=['','Atom','Scalar multiplication','Tensor','Addition','Transfer','Gate','Measurement'];
@@ -112,7 +112,7 @@ function exportButtons(root,box,plan,description,options){
     if(worker){stop();status.textContent='Export cancelled.';return;}
     if(file&&gzip)return options.download(file,true);
     try{
-      worker=new Worker('./qpf-export.js?v=ex1',{type:'module'});
+      worker=new Worker('./qpf-export.js?v=ex2',{type:'module'});
       const other=gzip?plainButton:compressedButton;
       if(other)other.disabled=true;
       button.textContent='Cancel export';

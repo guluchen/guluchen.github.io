@@ -1,10 +1,10 @@
-import {compile,verificationPlan,csvChunks,isTriple} from './unfold.js?v=ex1';
-import {mountAnf} from './anf-view.js?v=ex1';
-import {showQpf,coreText} from './section3.js?v=ex1';
-import {mountWalkthrough} from './construction.js?v=ex1';
-import {samples,example,variation} from './cases.js?v=ex1';
-import {esc,icon,overview,trace,matrices,syntax,credits} from './render.js?v=ex1';
-import {request,cancel,loaded} from './engine.js?v=ex1';
+import {compile,verificationPlan,csvChunks,isTriple} from './unfold.js?v=ex2';
+import {mountAnf} from './anf-view.js?v=ex2';
+import {showQpf,coreText} from './section3.js?v=ex2';
+import {mountWalkthrough} from './construction.js?v=ex2';
+import {samples,example,variation} from './cases.js?v=ex2';
+import {esc,icon,overview,trace,matrices,syntax,credits} from './render.js?v=ex2';
+import {request,cancel,loaded} from './engine.js?v=ex2';
 
 const $=id=>document.getElementById(id);
 const source=$('source'),sigma=$('sigma'),select=$('examples'),nField=$('n');
@@ -509,7 +509,7 @@ function sizesCSV(button){
     return;
   }
   const gzip=g.tape.count>500000&&!!globalThis.CompressionStream;
-  const job=exportJob=new Worker('./qpf-export.js?v=ex1',{type:'module'});
+  const job=exportJob=new Worker('./qpf-export.js?v=ex2',{type:'module'});
   button.textContent='Cancel export';
   function stop(){
     job.terminate();exportJob=null;

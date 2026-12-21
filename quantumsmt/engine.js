@@ -41,7 +41,7 @@ function interrupted(detail){
   }
 }
 function startWorker(){
-  const instance=new Worker('./worker.js?v=ex1');
+  const instance=new Worker('./worker.js?v=ex2');
   worker=instance;
   instance.onerror=event=>{
     if(instance!==worker)return;
