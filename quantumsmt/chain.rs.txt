@@ -1,0 +1,199 @@
+//! Incremental rule (6). Keep the two assertion DAGs separate while
+//! processing the nested applications between them. Only then attach
+//! the outer + and scalar (-1), and run the ordinary GDG reduction.
+use super::*;
+use crate::qpf::stream::{Branch, Register, Tape};
+mod product;
+
+pub(in crate::qpf) struct Chain {
+    builder: Builder,
+    lhs: Family,
+    rhs: Family,
+    product: Option<product::Product>,
+    register: Option<Register>,
+    theory: Theory,
+    slot: usize,
+    branches: Vec<Branch<Family>>,
+    tape: Tape,
+    weight_size: [usize; 2],
+    expressions: usize,
+}
+fn builder(
+    width: usize,
+    depth: usize,
+    names: Vec<String>,
+    slots: HashMap<Key, usize>,
+) -> Res<Builder> {
+    if width == 0 || width > 2_000_000 {
+        return Err(
+            "Execution limit: The physical register exceeds the SWTA storage budget.".into(),
+        );
+    }
+    let l = Layout::new(width, depth + 1);
+    let mut s = Arena::new();
+    s.blank(l.height)?;
+    Ok(Builder {
+        s,
+        l,
+        names,
+        slots,
+        memo: HashMap::new(),
+        gate_stats: GateStats::default(),
+        history: Vec::new(),
+    })
+}
+impl Chain {
+    // A product of basis atoms is one color regardless of the register
+    // width. No list of rank-one summands is built.
+    pub(in crate::qpf) fn basis(register: Register, sigma: &str, choices: usize) -> Res<Self> {
+        let theory = parser::constraints(sigma)?;
+        let theory = Theory {
+            parameters: theory.parameters.into_iter().collect(),
+            assumptions: theory.assumptions,
+        };
+        let n = register.n;
+        let names = register.names(16384);
+        let mut b = builder(n, 1 + choices, names, HashMap::new())?;
+        let mut lhs = b.literal(1, n, false)?;
+        for &(lo, hi) in &register.ones_a {
+            let block = b.span(lo + 1, hi, 0, digit::E10)?;
+            lhs.j = b.s.tensor(lhs.j, block)?;
+        }
+        let mut rhs = b.literal(1, n, false)?;
+        let weight_size = b.s.size(rhs.d);
+        let product = if choices == 0 {
+            let mut word = vec![0; n];
+            for &(lo, hi) in &register.ones_b {
+                word[lo..hi].fill(1);
+            }
+            Some(product::Product::new(&mut b.s, word)?)
+        } else {
+            for &(lo, hi) in &register.ones_b {
+                let block = b.span(lo + 1, hi, 0, digit::E10)?;
+                rhs.j = b.s.tensor(rhs.j, block)?;
+            }
+            None
+        };
+        let tape = Tape::new(
+            product
+                .as_ref()
+                .map_or_else(|| b.s.size(rhs.j), product::Product::size),
+        );
+        Ok(Self {
+            builder: b,
+            lhs,
+            rhs,
+            product,
+            register: Some(register),
+            theory,
+            slot: 1,
+            tape,
+            branches: vec![],
+            weight_size,
+            expressions: 4 * n,
+        })
+    }
+    pub(in crate::qpf) fn formula(query: Query, choices: usize) -> Res<Self> {
+        let mut slots = HashMap::new();
+        let slot = selectors(&query.formula, 0, &mut slots)?;
+        let names: Vec<_> = query.qpf().qv().iter().cloned().collect();
+        let mut b = builder(names.len(), slot + choices, names, slots)?;
+        let (a, z) = crate::qpf::stream::operands(&query)?;
+        let lhs = b.build(a)?;
+        let rhs = b.build(z)?;
+        let weight_size = b.s.size(rhs.d);
+        let tape = Tape::new(b.s.size(rhs.j));
+        let expressions = b.memo.len() + 2;
+        b.memo.clear();
+        b.slots.clear();
+        Ok(Self {
+            builder: b,
+            lhs,
+            rhs,
+            product: None,
+            register: None,
+            theory: query.into(),
+            slot,
+            tape,
+            weight_size,
+            expressions,
+            branches: vec![],
+        })
+    }
+    pub(in crate::qpf) fn branch(&mut self, symbol: &str) -> Res<()> {
+        let b = &mut self.builder;
+        if let Some(left) = Branch::advance(&mut self.branches, &mut self.rhs, symbol)? {
+            self.rhs = b.add(left, self.rhs.clone(), self.slot)?;
+            self.slot += 1;
+            self.expressions += 1;
+        }
+        if symbol != "(" {
+            self.tape
+                .boundary(b.s.size(self.rhs.j), b.s.size(self.rhs.d));
+        }
+        Ok(())
+    }
+    pub(in crate::qpf) fn index(&self, q: &str) -> Res<usize> {
+        if let Some(reg) = &self.register {
+            return reg.index(q);
+        }
+        let i = self.builder.index(q)?;
+        if !self.rhs.sites.iter().any(|&(lo, hi)| lo <= i && i <= hi) {
+            return Err(format!(
+                "The postcondition does not include {q}. Add an identity factor if it is unconstrained."
+            ));
+        }
+        Ok(i - 1)
+    }
+    pub(in crate::qpf) fn apply(&mut self, op: Operation, at: [usize; 2]) -> Res<()> {
+        let b = &mut self.builder;
+        let size = if let Some(x) = &mut self.product {
+            x.step(&mut b.s, op, at)?;
+            x.size()
+        } else {
+            let mut v = Colored {
+                s: &mut b.s,
+                layout: b.l,
+                j: self.rhs.j,
+            };
+            v.update(op, at)?;
+            self.rhs.j = v.j;
+            b.s.size(self.rhs.j)
+        };
+        self.tape.record(size)
+    }
+    pub(in crate::qpf) fn finish(mut self, stats: GateStats, logical: usize) -> Res<Value> {
+        let b = &mut self.builder;
+        let product = self.product.is_some();
+        if let Some(x) = self.product.take() {
+            self.rhs.j = x.finish(&mut b.s, b.l)?;
+        }
+        let neg = b.s.num(exact(-1))?;
+        self.rhs.d = b.s.scale(self.rhs.d, neg)?;
+        let family = b.add(self.lhs, self.rhs, self.slot)?;
+        let mut gates = stats.report();
+        gates["logical"] = json!(logical);
+        gates["execution"] = json!("qpf-stream");
+        gates["assertions"] = b.gate_stats.report();
+        gates["history"] = Value::Array(std::mem::take(&mut b.history));
+        gates["tape"] = self.tape.finish(product, self.weight_size);
+        let build = Build {
+            s: self.builder.s,
+            layout: self.builder.l,
+            names: self.builder.names,
+            family,
+            gates,
+            expressions: self.expressions + logical,
+        };
+        let mut reduced = NormalForm {
+            query: self.theory,
+            build,
+        }
+        .gdg()?;
+        let mut result = reduced.solve_browser()?;
+        if let Some(reg) = self.register {
+            result["register"] = reg.describe();
+        }
+        Ok(result)
+    }
+}

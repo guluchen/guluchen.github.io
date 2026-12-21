@@ -1,6 +1,7 @@
 //! Compile the shared QPF DAG. A sum selects one branch by a new color
 //! digit; a tensor joins independent tracks. Weights live only in D.
 //! A missing qubit contributes a pair of synchronized identity rules.
+pub(in crate::qpf) mod chain;
 use super::gates::Colored;
 use super::*;
 use crate::qpf::{Expr, Formula, GateStats, Operation};

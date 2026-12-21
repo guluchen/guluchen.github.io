@@ -1,0 +1,472 @@
+//! Incremental evaluation of A − U₁(…Uₖ(B)…). Each supplied gate is
+//! one §3 application, read innermost first. No algorithm identifier or
+//! expected verdict enters the compiler. Desugaring text is independent.
+use super::{Expr, Formula, GateStats, Operation, Query, browser, normalize, parser, symbolic};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+type Res<T> = Result<T, String>;
+
+pub(super) fn operands(query: &Query) -> Res<(&Expr, &Expr)> {
+    if let Formula::Add(a, t) = &*query.formula
+        && let Formula::Scale(_, b) = &**t
+    {
+        Ok((a, b))
+    } else {
+        Err("Expected two quantum assertions.".into())
+    }
+}
+
+// A range is a lossless encoding of a tensor of single-qubit projectors.
+// The qubits are ordered by the precondition. The two tensor products may
+// group adjacent sites differently, or reverse their factor order.
+struct Range {
+    name: String,
+    a: usize,
+    b: usize,
+    bit: u16,
+    start: usize,
+}
+fn read_ranges(data: &Value) -> Res<Vec<Range>> {
+    let ranges = data["ranges"].as_array().ok_or("Missing tensor factors.")?;
+    let mut out: Vec<Range> = vec![];
+    let mut start = 0;
+    for item in ranges {
+        let name = item["name"]
+            .as_str()
+            .ok_or("Missing register name.")?
+            .to_owned();
+        if !name.starts_with(|c: char| c.is_ascii_alphabetic())
+            || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        {
+            return Err("Invalid register name.".into());
+        }
+        let bit = match item["bit"].as_str() {
+            Some("0") => 0,
+            Some("1") => 1,
+            _ => return Err("Expected a 0 or 1 basis projector.".into()),
+        };
+        let a = usize_arg(&item["a"])?;
+        let b = usize_arg(&item["b"])?;
+        if a == 0 || a > b || out.iter().any(|r| r.name == name && a <= r.b && b >= r.a) {
+            return Err("Basis intervals must be disjoint and start at a positive index.".into());
+        }
+        if b - a >= 2_000_000 - start {
+            return Err(
+                "Execution limit: The physical register exceeds the current SWTA storage budget."
+                    .into(),
+            );
+        }
+        out.push(Range {
+            name,
+            a,
+            b,
+            bit,
+            start,
+        });
+        start += b - a + 1;
+    }
+    if out.is_empty() {
+        return Err("A basis predicate needs a qubit.".into());
+    }
+    Ok(out)
+}
+fn usize_arg(v: &Value) -> Res<usize> {
+    v.as_u64()
+        .and_then(|n| usize::try_from(n).ok())
+        .ok_or_else(|| "Expected a nonnegative index within the machine range.".into())
+}
+pub(super) struct Register {
+    pub n: usize,
+    pub ones_a: Vec<(usize, usize)>,
+    pub ones_b: Vec<(usize, usize)>,
+    ranges: Vec<Range>,
+}
+impl Register {
+    fn read(basis: &Value) -> Res<Option<Self>> {
+        let ranges = read_ranges(&basis["a"])?;
+        let rhs = read_ranges(&basis["b"])?;
+        let mut n = 0;
+        let mut ones_a = vec![];
+        let mut ones_b = vec![];
+        let mut shared = 0;
+        for r in &ranges {
+            let len = r.b - r.a + 1;
+            if r.bit == 1 {
+                ones_a.push((n, n + len));
+            }
+            for t in &rhs {
+                let lo = r.a.max(t.a);
+                let hi = r.b.min(t.b);
+                if r.name != t.name || lo > hi {
+                    continue;
+                }
+                shared += hi - lo + 1;
+                if t.bit == 1 {
+                    ones_b.push((n + (lo - r.a), n + (hi - r.a) + 1));
+                }
+            }
+            n += len;
+        }
+        if n != shared || rhs.iter().map(|r| r.b - r.a + 1).sum::<usize>() != n {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            n,
+            ones_a,
+            ones_b,
+            ranges,
+        }))
+    }
+    pub fn names(&self, limit: usize) -> Vec<String> {
+        if self.n > limit {
+            return vec![];
+        }
+        self.ranges
+            .iter()
+            .flat_map(|r| (r.a..=r.b).map(|x| format!("{}_{x}", r.name)))
+            .collect()
+    }
+    pub fn describe(&self) -> Value {
+        json!(
+            self.ranges
+                .iter()
+                .map(|r| format!("{}[{}..{}]", r.name, r.a, r.b))
+                .collect::<Vec<_>>()
+        )
+    }
+    pub fn index(&self, q: &str) -> Res<usize> {
+        if let Some((reg, ix)) = q.rsplit_once('_')
+            && ix.starts_with(|x: char| matches!(x, '1'..='9'))
+            && let Ok(k) = ix.parse::<usize>()
+        {
+            for r in &self.ranges {
+                if reg == r.name && r.a <= k && k <= r.b {
+                    return Ok(r.start + (k - r.a));
+                }
+            }
+        }
+        Err(format!("The postcondition does not include {q}."))
+    }
+}
+
+// Keep the full sequence of sizes with repeated blocks of differences
+// shared. Producing a large pedagogical trace must never abort a solve.
+const BLOCK: usize = 256;
+pub(super) struct Tape {
+    initial: [usize; 2],
+    last: [usize; 2],
+    current: Vec<[i32; 2]>,
+    ids: Vec<u32>,
+    pool: HashMap<Vec<[i32; 2]>, u32>,
+    count: usize,
+    complete: bool,
+    boundaries: Vec<(usize, [usize; 2], [usize; 2])>,
+}
+impl Tape {
+    pub fn new(initial: [usize; 2]) -> Self {
+        Self {
+            initial,
+            last: initial,
+            current: Vec::with_capacity(BLOCK),
+            ids: vec![],
+            pool: HashMap::new(),
+            count: 0,
+            complete: true,
+            boundaries: vec![],
+        }
+    }
+    fn emit(&mut self) {
+        if self.current.is_empty() {
+            return;
+        }
+        if self.ids.len() >= 1_000_000
+            || (self.pool.len() >= 4096 && !self.pool.contains_key(&self.current))
+        {
+            self.complete = false;
+            self.current.clear();
+            return;
+        }
+        let next = self.pool.len() as u32;
+        let id = if let Some(&id) = self.pool.get(&self.current) {
+            id
+        } else {
+            self.pool.insert(self.current.clone(), next);
+            next
+        };
+        self.ids.push(id);
+        self.current.clear();
+    }
+    // A sum can restore a shared operand or change D between applications.
+    pub fn boundary(&mut self, j: [usize; 2], d: [usize; 2]) {
+        self.last = j;
+        self.boundaries.push((self.count, j, d));
+    }
+    pub fn record(&mut self, size: [usize; 2]) -> Res<()> {
+        if self.complete {
+            self.current.push([
+                size[0] as i32 - self.last[0] as i32,
+                size[1] as i32 - self.last[1] as i32,
+            ]);
+            if self.current.len() == BLOCK {
+                self.emit();
+            }
+        }
+        self.count += 1;
+        self.last = size;
+        Ok(())
+    }
+    pub fn finish(mut self, product: bool, d: [usize; 2]) -> Value {
+        self.emit();
+        let mut blocks = vec![vec![]; self.pool.len()];
+        for (block, id) in self.pool {
+            blocks[id as usize] = block;
+        }
+        json!({"initial":self.initial,"last":self.last,"count":self.count,"complete":self.complete,
+            "boundaries":self.boundaries,"ids":self.ids,"blocks":blocks,"D":d,"product":product})
+    }
+}
+
+// A sum holds a reference to its continuation while the first operand
+// is evaluated. Reuse it for the second operand, then combine once.
+pub(super) enum Branch<T> {
+    Continuation(T),
+    First(T),
+}
+impl<T: Clone> Branch<T> {
+    pub fn advance(stack: &mut Vec<Self>, current: &mut T, symbol: &str) -> Res<Option<T>> {
+        match symbol {
+            "(" => stack.push(Self::Continuation(current.clone())),
+            "+" => {
+                let Some(Self::Continuation(saved)) = stack.pop() else {
+                    return Err("Missing first operand in the sum.".into());
+                };
+                stack.push(Self::First(std::mem::replace(current, saved)));
+            }
+            ")" => {
+                let Some(Self::First(left)) = stack.pop() else {
+                    return Err("Missing second operand in the sum.".into());
+                };
+                return Ok(Some(left));
+            }
+            _ => return Err("Invalid sum delimiter.".into()),
+        }
+        Ok(None)
+    }
+}
+
+enum Backend {
+    Symbolic(Box<symbolic::Chain>),
+    Matrix(Box<normalize::Chain>),
+}
+impl Backend {
+    fn index(&self, q: &str) -> Res<usize> {
+        match self {
+            Self::Symbolic(c) => c.index(q),
+            Self::Matrix(c) => c.index(q),
+        }
+    }
+}
+
+/// A finite sequence of QPF applications and shared sums. The header provides the
+/// two assertions, the backend, and the number of applications to expect.
+/// Send application heads innermost first, one per line. A sum uses three
+/// separate lines "(", "+" and ")" around the two subcomputations with
+/// the same continuation. Only finish() can produce a SAT or UNSAT result.
+pub struct Session {
+    backend: Backend,
+    declared: usize,
+    read: usize,
+    actions: HashMap<String, (usize, Vec<Operation>)>,
+    choices: usize,
+    opened: usize,
+    closed: usize,
+    invalid: bool,
+    by_gate: HashMap<Operation, usize>,
+    sigma: String,
+}
+impl Session {
+    pub fn new(spec: &Value, sigma: &str) -> Res<Self> {
+        parser::check_browser_input(sigma).map_err(|msg| format!("Σ {msg}"))?;
+        let declared = usize_arg(&spec["count"])?;
+        let choices = if spec["choices"].is_null() {
+            0
+        } else {
+            usize_arg(&spec["choices"])?
+        };
+        // Binary sums require additional selector positions and recursively
+        // structured color indices. Unitary applications use none of them.
+        if choices > 512 {
+            return Err("Execution limit: The branching predicate needs more than 512 binary sums. Reduce the number of measurements or resets.".into());
+        }
+        let matrix = spec["matrix"].as_bool().ok_or("Choose a backend.")?;
+        let reg = if spec["basis"].is_object() {
+            Register::read(&spec["basis"])?
+        } else {
+            None
+        };
+        if matrix
+            && let Some(reg) = &reg
+            && reg.n > browser::QUBITS
+        {
+            return Err(format!(
+                "Execution limit: Matrix would need 2^{} amplitudes per vector. This backend stores at most {} qubits. Select SWTA / WFA for a symbolic run.",
+                reg.n,
+                browser::QUBITS
+            ));
+        }
+        let backend = if !matrix && let Some(reg) = reg {
+            Backend::Symbolic(Box::new(symbolic::Chain::basis(reg, sigma, choices)?))
+        } else {
+            let a = spec["pre"]
+                .as_str()
+                .ok_or("Execution limit: The precondition exceeds the assertion storage budget.")?;
+            let b = spec["post"].as_str().ok_or(
+                "Execution limit: The postcondition exceeds the assertion storage budget.",
+            )?;
+            let query = parser::section3::difference(a, b, sigma)?;
+            if matrix {
+                Backend::Matrix(Box::new(normalize::Chain::new(query)?))
+            } else {
+                Backend::Symbolic(Box::new(symbolic::Chain::formula(query, choices)?))
+            }
+        };
+        Ok(Self {
+            backend,
+            declared,
+            read: 0,
+            choices,
+            opened: 0,
+            closed: 0,
+            invalid: false,
+            actions: HashMap::new(),
+            by_gate: HashMap::new(),
+            sigma: sigma.into(),
+        })
+    }
+    pub fn push(&mut self, chunk: &str) -> Res<()> {
+        if self.invalid {
+            return Err("The previous batch was rejected.".into());
+        }
+        self.invalid = true;
+        for line in chunk.lines() {
+            if matches!(line, "(" | "+" | ")") {
+                if line == "(" {
+                    self.opened += 1;
+                    if self.opened > self.choices {
+                        return Err("Unexpected sum in the predicate.".into());
+                    }
+                }
+                match &mut self.backend {
+                    Backend::Symbolic(c) => c.branch(line)?,
+                    Backend::Matrix(c) => c.branch(line)?,
+                }
+                if line == ")" {
+                    self.closed += 1;
+                }
+                continue;
+            }
+            if self.read >= self.declared {
+                return Err("Extra gate in the verification condition.".into());
+            }
+            let (name, args) = if line.starts_with('[') {
+                let (name, q) = line.split_once("]_").ok_or("Invalid transfer.")?;
+                (&line[..name.len() + 1], q)
+            } else {
+                line.strip_suffix(']')
+                    .and_then(|s| s.split_once('['))
+                    .ok_or("Expected a QPF application.")?
+            };
+            let (arity, sites) = if let Some((a, b)) = args.split_once(',') {
+                let i = self.backend.index(a)?;
+                let j = self.backend.index(b)?;
+                if i == j {
+                    return Err(format!("Repeated qubit in {line}."));
+                }
+                (2, [i, j])
+            } else {
+                (1, [self.backend.index(args)?, 0])
+            };
+            if !self.actions.contains_key(name) {
+                let ops = match name {
+                    "M_0" => vec![Operation::Measure(0)],
+                    "M_1" => vec![Operation::Measure(1)],
+                    "[0 ▷ 0]" => vec![Operation::Transfer { to: 0, from: 0 }],
+                    "[1 ▷ 0]" => vec![Operation::Transfer { to: 1, from: 0 }],
+                    _ => parser::section3::gate_actions(name, arity)?,
+                };
+                if self.choices == 0
+                    && ops
+                        .iter()
+                        .any(|op| matches!(op, Operation::Measure(_) | Operation::Transfer { .. }))
+                {
+                    return Err("Missing sum in the branching predicate.".into());
+                }
+                self.actions.insert(name.to_owned(), (arity, ops));
+            }
+            let (expected, ops) = &self.actions[name];
+            if *expected != arity {
+                return Err(format!("Wrong number of operands in {line}."));
+            }
+            for &op in ops {
+                if op.arity() != arity {
+                    return Err(format!("Wrong number of operands in {line}."));
+                }
+                match &mut self.backend {
+                    Backend::Symbolic(c) => c.apply(op, sites)?,
+                    Backend::Matrix(c) => c.apply(op, sites)?,
+                }
+                *self.by_gate.entry(op).or_default() += 1;
+            }
+            self.read += 1;
+        }
+        self.invalid = false;
+        Ok(())
+    }
+    pub fn finish(self) -> Res<Value> {
+        if self.invalid
+            || self.opened != self.choices
+            || self.closed != self.choices
+            || self.read != self.declared
+        {
+            return Err(
+                "The verification condition ended before all operations were processed.".into(),
+            );
+        }
+        let mut stats = GateStats::default();
+        for (op, n) in self.by_gate {
+            if matches!(op, Operation::Measure(_) | Operation::Transfer { .. }) {
+                stats.transfers += n;
+                stats.transfer_actions += n;
+            } else {
+                stats
+                    .by_gate
+                    .insert(format!("{op:?}").to_ascii_uppercase(), n);
+            }
+            stats.term_actions += n;
+        }
+        let mut result = match self.backend {
+            Backend::Symbolic(c) => c.finish(stats, self.read)?,
+            Backend::Matrix(c) => c.finish(self.read)?,
+        };
+        let names = self
+            .actions
+            .into_iter()
+            .map(|(n, (_, v))| {
+                (
+                    n,
+                    json!(
+                        v.into_iter()
+                            .map(|op| format!("{op:?}").to_ascii_uppercase())
+                            .collect::<Vec<_>>()
+                    ),
+                )
+            })
+            .collect::<serde_json::Map<_, _>>();
+        if result["gates"].is_object() {
+            result["gates"]["actions"] = Value::Object(names);
+            result["gates"]["choices"] = json!(self.choices);
+        }
+        result["sigma"] = json!(self.sigma);
+        Ok(result)
+    }
+}

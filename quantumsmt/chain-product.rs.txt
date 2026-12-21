@@ -1,0 +1,265 @@
+//! Level rules for one color of a product predicate, kept as coherent
+//! alternatives. Splitting a path is an amplitude sum, never a new color.
+//! This staging representation permits O(1) local updates per active path.
+//! At the QPF boundary we hash-cons it into the usual J automaton.
+use super::*;
+use crate::qpf::Operation::*;
+use crate::qpf::symbolic::gates::omega;
+use crate::swta::numbers::h;
+use crate::swta::series::W;
+
+const ZERO: u16 = 0;
+const ONE: u16 = 1;
+const PLUS: u16 = 2;
+const MINUS: u16 = 3;
+
+#[derive(Clone)]
+struct Path {
+    // Each digit selects a weighted binary rule. Its two branches have
+    // the same successor. The root carries the coherent coefficient.
+    word: Vec<u16>,
+    root: W,
+    branching: usize,
+}
+impl Path {
+    fn set(&mut self, i: usize, x: u16) {
+        self.branching -= usize::from(self.word[i] >= PLUS);
+        self.branching += usize::from(x >= PLUS);
+        self.word[i] = x;
+    }
+}
+
+struct Alphabet {
+    rules: Vec<[W; 2]>,
+    ids: HashMap<[W; 2], u16>,
+    actions: HashMap<(u16, Operation), (u16, W)>,
+    half: W,
+    neg: W,
+    imag: W,
+    minus_i: W,
+    t_dagger: W,
+}
+impl Alphabet {
+    fn new(s: &mut Arena) -> Res<Self> {
+        let half = s.num(h())?;
+        let neg = s.num(exact(-1))?;
+        let minus = s.mul(neg, half)?;
+        let rules = vec![[1, 0], [0, 1], [half, half], [half, minus]];
+        let ids = rules
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (*p, i as u16))
+            .collect();
+        Ok(Self {
+            rules,
+            ids,
+            actions: HashMap::new(),
+            half,
+            neg,
+            imag: s.num(omega(2))?,
+            minus_i: s.num(omega(6))?,
+            t_dagger: s.num(omega(7))?,
+        })
+    }
+    // Split the norm and phase out of computational and X eigenstates.
+    // Other exact pairs are legal rule weights and need no rounding.
+    fn canonical(&mut self, s: &mut Arena, a: W, b: W) -> Res<(u16, W)> {
+        if b == 0 {
+            return Ok((ZERO, a));
+        }
+        if a == 0 {
+            return Ok((ONE, b));
+        }
+        if let Some(&i) = self.ids.get(&[a, b]) {
+            return Ok((i, 1));
+        }
+        if a == b || s.mul(a, self.neg)? == b {
+            let twice = s.plus(a, a)?;
+            return Ok((if a == b { PLUS } else { MINUS }, s.mul(twice, self.half)?));
+        }
+        let rule = u16::try_from(self.rules.len())
+            .map_err(|_| "Execution limit: Too many distinct local transition weights.")?;
+        self.rules.push([a, b]);
+        self.ids.insert([a, b], rule);
+        Ok((rule, 1))
+    }
+    fn local(&mut self, s: &mut Arena, p: &mut Path, i: usize, op: Operation) -> Res<()> {
+        let r = p.word[i];
+        let (target, w) = if let Some(&x) = self.actions.get(&(r, op)) {
+            x
+        } else {
+            let [a, b] = self.rules[r as usize];
+            let (x, y) = match op {
+                H => {
+                    let neg_b = s.mul(b, self.neg)?;
+                    let sum = s.plus(a, b)?;
+                    let sub = s.plus(a, neg_b)?;
+                    (s.mul(sum, self.half)?, s.mul(sub, self.half)?)
+                }
+                X => (b, a),
+                Y => (s.mul(b, self.minus_i)?, s.mul(a, self.imag)?),
+                Z => (a, s.mul(b, self.neg)?),
+                S => (a, s.mul(b, self.minus_i)?),
+                T => (a, s.mul(b, self.t_dagger)?),
+                _ => return Err("Expected a one-qubit unitary.".into()),
+            };
+            let ans = self.canonical(s, x, y)?;
+            self.actions.insert((r, op), ans);
+            ans
+        };
+        p.set(i, target);
+        if w != 1 {
+            p.root = s.mul(p.root, w)?;
+        }
+        Ok(())
+    }
+}
+
+pub(super) struct Product {
+    paths: Vec<Path>,
+    symbols: Alphabet,
+}
+impl Product {
+    pub(super) fn new(s: &mut Arena, word: Vec<u16>) -> Res<Self> {
+        let p = Path {
+            word,
+            root: 1,
+            branching: 0,
+        };
+        Ok(Self {
+            paths: vec![p],
+            symbols: Alphabet::new(s)?,
+        })
+    }
+    pub(super) fn size(&self) -> [usize; 2] {
+        let mut arcs = 0;
+        for p in &self.paths {
+            arcs += p.word.len() + p.branching;
+        }
+        [self.paths.len(), arcs]
+    }
+    fn split(&mut self, s: &mut Arena, k: usize, i: usize, axis: u16) -> Res<usize> {
+        let count = self.paths.len();
+        let p = &mut self.paths[k];
+        if count + 1 > 48_000_000 / p.word.len() || count >= 4096 {
+            return Err("Execution limit: The gate created too many simultaneous amplitude paths to fit in memory.".into());
+        }
+        let [a, b] = self.symbols.rules[p.word[i] as usize];
+        let (x, y) = if axis == PLUS {
+            let neg_b = s.mul(b, self.symbols.neg)?;
+            let sum = s.plus(a, b)?;
+            let sub = s.plus(a, neg_b)?;
+            (
+                s.mul(sum, self.symbols.half)?,
+                s.mul(sub, self.symbols.half)?,
+            )
+        } else {
+            (a, b)
+        };
+        let mut q = p.clone();
+        p.set(i, axis);
+        p.root = s.mul(p.root, x)?;
+        q.set(i, axis + 1);
+        q.root = s.mul(q.root, y)?;
+        self.paths.push(q);
+        Ok(count)
+    }
+    pub(super) fn step(&mut self, s: &mut Arena, op: Operation, [i, j]: [usize; 2]) -> Res<()> {
+        let old = self.paths.len();
+        for k in 0..old {
+            let p = &mut self.paths[k];
+            match op {
+                Swap => p.word.swap(i, j),
+                Cnot => match (p.word[i], p.word[j]) {
+                    (ZERO, _) | (_, PLUS) => (),
+                    (ONE, _) => self.symbols.local(s, p, j, X)?,
+                    (_, MINUS) => self.symbols.local(s, p, i, Z)?,
+                    // CNOT = I ⊗ P+ + Z ⊗ P− = P0 ⊗ I + P1 ⊗ X.
+                    // Split the earlier site, in either orientation.
+                    _ if j < i => {
+                        let other = self.split(s, k, j, PLUS)?;
+                        self.symbols.local(s, &mut self.paths[other], i, Z)?;
+                    }
+                    _ => {
+                        let other = self.split(s, k, i, ZERO)?;
+                        self.symbols.local(s, &mut self.paths[other], j, X)?;
+                    }
+                },
+                Cz => match (p.word[i], p.word[j]) {
+                    (ZERO, _) | (_, ZERO) => (),
+                    (ONE, _) => self.symbols.local(s, p, j, Z)?,
+                    (_, ONE) => self.symbols.local(s, p, i, Z)?,
+                    _ => {
+                        let other = self.split(s, k, i.max(j), ZERO)?;
+                        self.symbols.local(s, &mut self.paths[other], i.min(j), Z)?;
+                    }
+                },
+                _ => self.symbols.local(s, p, i, op)?,
+            }
+        }
+        if self.paths.len() != old {
+            self.paths.sort_unstable_by(|a, b| a.word.cmp(&b.word));
+            let mut kept = 0;
+            for at in 0..self.paths.len() {
+                if kept > 0 && self.paths[at].word == self.paths[kept - 1].word {
+                    self.paths[kept - 1].root =
+                        s.plus(self.paths[kept - 1].root, self.paths[at].root)?;
+                } else {
+                    self.paths.swap(kept, at);
+                    kept += 1;
+                }
+            }
+            self.paths.truncate(kept);
+            self.paths.retain(|p| p.root != 0);
+        }
+        Ok(())
+    }
+    pub(super) fn finish(self, s: &mut Arena, l: Layout) -> Res<Edge> {
+        let mut cache = HashMap::new();
+        let mut alternatives = Vec::new();
+        for p in self.paths {
+            let mut word = s.blank(l.height)?;
+            let mut lo = 0;
+            // Use a balanced concatenation. Runs of equal letters are
+            // shared by the arena, including their all-zero padding.
+            let mut chunks = Vec::new();
+            while lo < p.word.len() {
+                let rule = p.word[lo];
+                let mut hi = lo + 1;
+                while hi < p.word.len() && p.word[hi] == rule {
+                    hi += 1;
+                }
+                let [a, b] = self.symbols.rules[rule as usize];
+                let letter = if let Some(&e) = cache.get(&rule) {
+                    e
+                } else {
+                    let e = s.letter([a, 0, b, 0])?;
+                    let e = s.digit(l.stride, 0, e)?;
+                    cache.insert(rule, e);
+                    e
+                };
+                chunks.push((hi, letter));
+                lo = hi;
+            }
+            if !chunks.is_empty() {
+                word = segments(s, l, &chunks, 0, l.height)?;
+            }
+            alternatives.push(s.scale(word, p.root)?);
+        }
+        s.sum(alternatives)
+    }
+}
+fn segments(s: &mut Arena, l: Layout, runs: &[(usize, Edge)], lo: usize, h: u8) -> Res<Edge> {
+    if lo >= l.n {
+        return s.blank(h);
+    }
+    let len = 1usize << (h - l.stride);
+    let start = runs.partition_point(|&(end, _)| end <= lo);
+    let (end, edge) = runs[start];
+    if lo + len <= end {
+        return s.repeat(edge, h);
+    }
+    let left = segments(s, l, &runs[start..], lo, h - 1)?;
+    let right = segments(s, l, &runs[start..], lo + len / 2, h - 1)?;
+    s.cat(left, right)
+}

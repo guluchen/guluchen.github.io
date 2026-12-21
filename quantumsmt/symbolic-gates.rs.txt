@@ -4,7 +4,7 @@ use super::*;
 use crate::qpf::Operation;
 use crate::swta::numbers::Number;
 use crate::swta::numbers::{h, integer as exact};
-fn omega(t: u8) -> Number {
+pub(super) fn omega(t: u8) -> Number {
     let x = match (t >> 1) & 3 {
         0 => Number::one(),
         1 => Number::i(),

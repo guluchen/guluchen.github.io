@@ -273,3 +273,34 @@ fn support(qs: &[String], a: &Qpf, rule: usize) -> Res<()> {
     }
     Ok(())
 }
+
+// Parse each assertion as an independent operand. Joining source strings
+// would let unbalanced delimiters change the outer subtraction.
+pub(in crate::qpf) fn difference(a: &str, b: &str, sigma: &str) -> Res<Query> {
+    for operand in [a, b] {
+        super::check_browser_input(operand)?;
+    }
+    parse(a)?.difference(parse(b)?)?.query_with_sigma(sigma)
+}
+
+// Reuse the declared §3 gate signature and exact rotation semantics for a
+// run of applications. Grouping applications never creates a new gate.
+pub(in crate::qpf) fn gate_actions(name: &str, arity: usize) -> Res<Vec<super::super::Operation>> {
+    if name.contains(['[', ']', '\n', '\r']) || !matches!(arity, 1 | 2) {
+        return Err("Invalid gate or arity in the verification condition.".into());
+    }
+    super::check_browser_input(name)?;
+    let stub = if arity == 1 {
+        "[x](0_x)"
+    } else {
+        "[x,y](0_x ⊗ 0_y)"
+    };
+    let e = parse(&format!("{name}{stub}"))?;
+    let Kind::Gate(sym, args, targets, _) = &e.0.kind else {
+        return Err("Expected a unitary gate in the circuit.".into());
+    };
+    if targets.len() != arity || sym != name.split('(').next().unwrap_or("").trim() {
+        return Err("Invalid gate name or arity.".into());
+    }
+    lower::gate(sym, args)
+}

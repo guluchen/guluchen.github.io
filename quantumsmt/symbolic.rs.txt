@@ -8,6 +8,20 @@ use index::Colors;
 use serde_json::{Value, json};
 use std::rc::Rc;
 mod compiler;
+pub(super) use compiler::chain::Chain;
+
+struct Theory {
+    parameters: Vec<(String, z3::ast::Real)>,
+    assumptions: Vec<z3::ast::Bool>,
+}
+impl From<Query> for Theory {
+    fn from(query: Query) -> Self {
+        Self {
+            parameters: query.parameters,
+            assumptions: query.assumptions,
+        }
+    }
+}
 mod decision;
 mod gates;
 mod index;
@@ -16,13 +30,16 @@ mod report;
 /// ANF before any Gram product. The signed scalar series and the
 /// amplitude family share a color language even when some columns vanish.
 pub struct NormalForm {
-    query: Query,
+    query: Theory,
     build: compiler::Build,
 }
 impl NormalForm {
     pub(in crate::qpf) fn new(query: Query) -> Res<Self> {
         let build = compiler::compile(&query)?;
-        Ok(Self { query, build })
+        Ok(Self {
+            query: query.into(),
+            build,
+        })
     }
     pub fn column_count(&self) -> &num::BigUint {
         self.build.family.colors.count()
@@ -59,7 +76,7 @@ pub fn normalize_symbolic(source: &str) -> Res<NormalForm> {
 
 /// The reduced form with its original J and D retained for lifting.
 pub struct SymbolicForm {
-    query: Query,
+    query: Theory,
     build: compiler::Build,
     g: Edge,
     gd: Edge,
@@ -167,7 +184,7 @@ impl SymbolicForm {
     }
 }
 
-fn export(q: &Query, b: &compiler::Build, statistics: Value, roots: &[(&str, Edge)]) -> Value {
+fn export(q: &Theory, b: &compiler::Build, statistics: Value, roots: &[(&str, Edge)]) -> Value {
     let mut data = b.s.export(roots);
     data["format"] = json!("quantumsmt-automata-v1");
     data["layout"] = json!({"qubits":b.layout.n,"positionsPerSite":1usize<<b.layout.stride,"tapeLength":1u64<<b.layout.height,"physicalSlot":0});

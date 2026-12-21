@@ -72,7 +72,7 @@ impl Lower {
 // Return operations in the order in which the predicate is rewritten,
 // innermost first. Global phases cancel in U† A U. Rz(kπ/4) therefore
 // acts as T^k, Rx is H Rz H, and Ry is S H Rz H S†.
-fn gate(name: &str, args: &[Scalar]) -> Res<Vec<Operation>> {
+pub(super) fn gate(name: &str, args: &[Scalar]) -> Res<Vec<Operation>> {
     use Operation::*;
     let op = match name {
         "H" => H,

@@ -10,7 +10,7 @@ use z3::{
     ast::{Ast, Bool, Real},
 };
 
-const QUBITS: usize = 19;
+pub(super) const QUBITS: usize = 19;
 const COLUMNS: usize = 1024;
 pub(super) const TRIALS: usize = 48;
 pub(super) const MATRIX_PREVIEW: usize = 12;
@@ -58,12 +58,16 @@ fn budget<'a>(
     if qubits.len() > QUBITS {
         return Err(format!("Demo limit: {QUBITS} qubits."));
     }
-    if size > COLUMNS || size > (1usize << 19) >> qubits.len() {
+    check_columns(size, qubits.len())?;
+    Ok((qubits, size))
+}
+pub(super) fn check_columns(size: usize, width: usize) -> Result<(), String> {
+    if size > COLUMNS || width > QUBITS || size > (1usize << 19) >> width {
         return Err(format!(
             "Demo limit: {COLUMNS} columns and 524,288 amplitude slots after identity expansion."
         ));
     }
-    Ok((qubits, size))
+    Ok(())
 }
 
 pub(super) fn scalar(x: &Real) -> String {
@@ -260,14 +264,24 @@ fn solve_inner(source: &str, sigma: &str, matrix: bool) -> Result<Value, String>
     if !matrix {
         return super::NormalForm::new(query)?.gdg()?.solve_browser();
     }
-    let (_, expanded) = budget(&query.formula, &mut 4096, 0)?;
+    let expanded = matrix_size(&query)?;
     let normal = query.normalize_matrix()?;
+    solve_matrix_form(&query, normal, expanded)
+}
+pub(super) fn matrix_size(query: &super::Query) -> Result<usize, String> {
+    Ok(budget(&query.formula, &mut 4096, 0)?.1)
+}
+pub(super) fn solve_matrix_form(
+    query: &super::Query,
+    normal: super::MatrixNormalForm,
+    expanded: usize,
+) -> Result<Value, String> {
     let terms = normalize::full_terms(&normal)?;
     if expanded != terms.len() {
         return Err("Dense column count differs from input budget.".into());
     }
     let mut report = dense(
-        &query,
+        query,
         normal.qubits,
         terms,
         &normal.assumptions,
@@ -398,7 +412,7 @@ pub fn syntax_with_sigma(source: &str, sigma: &str) -> Value {
     })
 }
 
-fn failure(error: String) -> Value {
+pub(super) fn failure(error: String) -> Value {
     let (field, msg) = match error.strip_prefix("Σ ") {
         Some(s) => ("sigma", s),
         None => ("source", error.as_str()),
@@ -417,7 +431,8 @@ fn request(
     sigma: &str,
     work: impl FnOnce() -> Result<Value, String> + Send + Sync,
 ) -> Value {
-    // A long-lived worker must not share Z3 state between separate requests.
+    // One-shot requests can release their Z3 context after returning.
+    // An incremental request keeps its ASTs alive until end or abort.
     z3::with_z3_config(&z3::Config::new(), || {
         check_inputs(source, sigma)?;
         work()
@@ -439,7 +454,75 @@ pub fn solve_with_sigma(source: &str, sigma: &str, matrix: bool) -> Value {
 
 #[cfg(target_os = "emscripten")]
 mod ffi {
+    use super::super::GateChain;
+    use serde_json::json;
+    use std::cell::RefCell;
     use std::ffi::{CStr, CString, c_char};
+    thread_local! {
+        // A worker executes a single request. Dropping it on cancellation
+        // discards the incomplete chain, including its arithmetic context.
+        static CHAIN: RefCell<Option<GateChain>> = const {RefCell::new(None)};
+    }
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn qsmt_begin(spec: *const c_char, sigma: *const c_char) -> *mut c_char {
+        unsafe {
+            call(spec, sigma, |spec, sigma| {
+                CHAIN.with(|cell| {
+                    cell.borrow_mut().take();
+                });
+                let info = match serde_json::from_str(spec) {
+                    Ok(info) => info,
+                    Err(_) => return super::failure("Invalid QPF stream header.".into()),
+                };
+                match GateChain::new(&info, sigma) {
+                    Ok(chain) => {
+                        CHAIN.with(|cell| *cell.borrow_mut() = Some(chain));
+                        json!({"status":"READY"})
+                    }
+                    Err(e) => super::failure(e),
+                }
+            })
+        }
+    }
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn qsmt_push(batch: *const c_char) -> *mut c_char {
+        if batch.is_null() {
+            return std::ptr::null_mut();
+        }
+        let text = unsafe { CStr::from_ptr(batch) }.to_string_lossy();
+        let result = CHAIN.with(|cell| {
+            let mut slot = cell.borrow_mut();
+            let Some(chain) = slot.as_mut() else {
+                return Err("No active QPF stream.".into());
+            };
+            if let Err(e) = chain.push(&text) {
+                *slot = None;
+                return Err(e);
+            }
+            Ok(())
+        });
+        match result {
+            Ok(()) => std::ptr::null_mut(),
+            Err(e) => CString::new(super::failure(e).to_string())
+                .unwrap()
+                .into_raw(),
+        }
+    }
+    #[unsafe(no_mangle)]
+    pub extern "C" fn qsmt_end() -> *mut c_char {
+        let result = CHAIN
+            .with(|cell| cell.borrow_mut().take())
+            .ok_or_else(|| "No active QPF stream.".to_string())
+            .and_then(GateChain::finish)
+            .unwrap_or_else(super::failure);
+        CString::new(result.to_string()).unwrap().into_raw()
+    }
+    #[unsafe(no_mangle)]
+    pub extern "C" fn qsmt_abort() {
+        CHAIN.with(|cell| {
+            cell.borrow_mut().take();
+        });
+    }
     // Both inputs are independent UTF-8 strings owned by the host.
     // The host releases the JSON result with qsmt_free.
     #[unsafe(no_mangle)]

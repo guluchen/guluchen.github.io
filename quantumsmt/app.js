@@ -1,16 +1,16 @@
-import {compile,isTriple,MAX_SIZE} from './unfold.js?v=ds1';
-import {showQpf} from './section3.js?v=ds1';
-import {mountWalkthrough} from './construction.js?v=ds1';
-import {samples,example,variation} from './cases.js?v=ds1';
-import {esc,icon,overview,trace,matrices,syntax,credits} from './render.js?v=ds1';
-import {request,cancel,loaded} from './engine.js?v=ds1';
+import {compile,verificationPlan,csvChunks,isTriple,MAX_SIZE} from './unfold.js?v=gb1';
+import {showQpf,coreText} from './section3.js?v=gb1';
+import {mountWalkthrough} from './construction.js?v=gb1';
+import {samples,example,variation} from './cases.js?v=gb1';
+import {esc,icon,overview,trace,matrices,syntax,credits} from './render.js?v=gb1';
+import {request,cancel,loaded} from './engine.js?v=gb1';
 
 const $=id=>document.getElementById(id);
 const source=$('source'),sigma=$('sigma'),select=$('examples'),nField=$('n');
 const tabs=[...document.querySelectorAll('[data-tab]')];
 const panel=$('panel'),dialog=$('dialog'),dialogBody=$('dialog-body');
 const drafts=new Map(),lastSize=new Map(),times=new Map();
-let openAfterRun=null;
+let openAfterRun=null,exportJob=null;
 const firstAlgorithm=samples.findIndex(s=>!s.ref);
 const formatTime=ms=>ms>=1000?(ms/1000).toFixed(2)+' s':Math.max(1,Math.round(ms))+' ms';
 let current,selected,backend='swta',stage='',tab='result',key='T';
@@ -27,15 +27,40 @@ const snapshot=()=>({code:source.value,sigma:sigma.value,n:current.n??2});
 // name, macro or loop bound crosses the WebAssembly boundary.
 async function evaluate(method,pair,notify){
   let plan;
-  try{plan=compile(pair.code,pair.n);}
+  const solving=method==='swta'||method==='matrix';
+  try{plan=(solving?verificationPlan:compile)(pair.code,pair.n);}
   catch(e){
     return {result:{backend:method,field:'program',status:'ERROR',message:e.message},ms:null};
   }
-  if(plan.source===null){
-    return {plan,ms:null,result:{backend:method,status:'LIMIT',triple:true,preview:true,
-      message:'The expansion exceeds the in-browser formula budget. Desugar shows the program size and lets you inspect individual operations. No verdict was computed.'}};
+  const stream={program:pair.code,n:pair.n};
+  let reply;
+  if(plan.stream&&solving)reply=await request(method,'',pair.sigma,notify,stream);
+  else if(plan.source==null){
+    reply={ms:null,result:{backend:method,status:'LIMIT',triple:!plan.direct,preview:true,
+      message:'The full formula exceeds the on-screen preview.'}};
+  }else {
+    reply=await request(method,plan.source,pair.sigma,notify);
+    if(solving&&!plan.direct&&reply.result.status==='LIMIT'&&
+       /depth|nested|input limit|QPF|layers|parser/.test(reply.result.message||'')){
+      // Deeply nested assertions can make even a short gate chain too
+      // deep to read in a single pass. Read A, B and the gates separately.
+      reply=await request(method,'',pair.sigma,notify,stream);
+    }
   }
-  const reply=await request(method,plan.source,pair.sigma,notify);
+  if(method==='syntax'&&reply.result.status==='LIMIT'&&(!plan.direct||plan.stream)){
+    reply.result.message='Verification starts at B and applies each gate in reverse order.';
+    if(!plan.basis&&plan.pre!==null&&plan.post!==null){
+      const parts=[];
+      for(const assertion of [plan.pre,plan.post]){
+        const {result}=await request('syntax',assertion,'');
+        if(result.status!=='PARSED')return {plan,result,ms:null};
+        parts.push(result);
+      }
+      const [a,b]=parts.map(coreText);
+      plan.assertions={a:a||parts[0],b:b||parts[1],qv:parts[1].qv,total:a&&b?2+plan.applications:Infinity};
+    }
+    if(!plan.basis&&!plan.assertions)reply.result.message='This assertion needs a register representation that the current translator cannot expand.';
+  }
   if(method==='syntax'&&reply.result.field==='sigma'&&reply.result.status==='ERROR'){
     const parsed=await request('syntax',plan.source,'');
     parsed.result.sigma=pair.sigma;
@@ -43,9 +68,10 @@ async function evaluate(method,pair,notify){
     return {...parsed,plan};
   }
   const result=reply.result;
+  if(result.gates?.tape)result.gates.input=stream;
   if(!plan.direct){
     result.triple=true;
-    if(result.status==='ERROR'&&result.field!=='sigma'){
+    if(result.status==='ERROR'&&result.field!=='sigma'&&result.field!=='program'){
       result.message='In the generated QPF · '+result.message;
       result.field='generated';
     }
@@ -96,11 +122,19 @@ function describe(){
     nField.setAttribute('aria-invalid',String(!valid));
     $('run-size').disabled=!valid;
     $('size-hint').textContent=!valid?'Choose an integer from '+current.min+' to '+current.max+'.':
-      sizePending()?'Showing n = '+current.n+'. Load to change.':'Range '+current.min+'–'+current.max+' · '+(original?'Editable program':'Draft for n = '+current.n);
+      sizePending()?'Showing n = '+current.n+'. Load to change.':'Range '+current.min+'–'+current.max.toLocaleString('en-US')+' · '+(original?'Editable program':'Draft for n = '+current.n);
   }
 }
 
 function highlight(errorLine) {
+  // A large pasted QPF needs one plain editor, not millions of spans.
+  const plain=source.value.length>65536;
+  source.closest('.edit-area').classList.toggle('plain',plain);
+  if(plain){
+    $('highlight').replaceChildren();
+    $('gutter').textContent='';
+    return;
+  }
   const lines=source.value.split('\n');
   $('highlight').innerHTML=lines.map((line,i)=>{
     const parts=line.match(/[\p{L}_][\p{L}\p{N}_]*|\d+(?:[.\/]\d+)?|<=|>=|==|&&|\|\||[^]/gu)||[];
@@ -117,6 +151,7 @@ function highlight(errorLine) {
   measureLines();
 }
 function measureLines(){
+  if(source.closest('.edit-area').classList.contains('plain'))return;
   const pre=$('highlight');
   const style=getComputedStyle(source);
   pre.style.paddingRight=(parseFloat(style.paddingRight)+source.offsetWidth-source.clientWidth)+'px';
@@ -191,6 +226,7 @@ function readURL(){
 function abandon(){
   revision++;openAfterRun=null;
   cancel();
+  exportJob?.terminate();exportJob=null;
   stage='';benchmark=null;inspecting=false;
 }
 function clearReport(){
@@ -322,7 +358,17 @@ async function run(method=backend){
   backend=method;
   const pair=snapshot(),token=revision;
   times.delete(timeKey(pair,method));
-  const reply=await evaluate(method,pair,progress=>{stage=progress;render();});
+  const reply=await evaluate(method,pair,(progress,counts)=>{
+    if(token!==revision)return;
+    if(!counts||stage!==progress){stage=progress;render();}
+    if(counts){
+      const {done,total}=counts;
+      const unit=counts.choices?'applications':'gates';
+      const box=panel.querySelector('.waiting p');
+      if(box)box.textContent=done===total?'All '+total.toLocaleString('en-US')+' '+unit+' complete. Checking for a positive direction…':
+        done.toLocaleString('en-US')+' of '+total.toLocaleString('en-US')+' '+unit+' processed, working backward from B ('+Math.floor(done*100/total)+'%).';
+    }
+  });
   if(token!==revision)return;
   stage='';
   last=reply.result;lastMs=reply.ms;
@@ -334,7 +380,7 @@ async function run(method=backend){
     if(match&&where===source)highlight(Number(match[1]));
   }
   render();
-  if(openAfterRun?.token===token&&last.automata){
+  if(openAfterRun?.token===token&&last.automata&&last.gates?.execution!=='qpf-stream'){
     const step=openAfterRun.step;openAfterRun=null;
     inspect('construction',step);
   }
@@ -383,7 +429,7 @@ function show(which) {
 async function inspect(mode,initial=''){
   if(stage||benchmark||inspecting||dialog.open||sizePending())return;
   const syntaxView=mode==='syntax';
-  if(!syntaxView&&!last?.automata)return;
+  if(!syntaxView&&(!last?.automata||last.gates?.execution==='qpf-stream'))return;
   const owner=last;
   $('dialog-title').textContent=syntaxView?'Desugar · §3 QPF':'Build the SWTA & WFA';
   dialog.classList.add('wide',syntaxView?'s3-inspect':'construction');
@@ -395,7 +441,7 @@ async function inspect(mode,initial=''){
   if(token!==revision||!dialog.open)return;
   inspecting=false;controls();
   if(syntaxView)return showQpf(dialogBody,result,plan,{
-    copy,download:(text,gzip)=>download(current.id+(gzip?'-'+current.n+'.qpf.gz':'.qpf'),text),
+    copy,download:(text,gzip)=>download(current.id+(text instanceof Blob?'-'+current.n:'')+'.qpf'+(gzip?'.gz':''),text),
     run:()=>{dialog.close();explicitRun();}
   });
   dialogBody.innerHTML='<div class="ac-root"></div>';
@@ -427,12 +473,35 @@ function download(filename,content){
   link.download=filename;link.click();
   setTimeout(()=>URL.revokeObjectURL(link.href),2500);
 }
-function sizesCSV(){
-  const history=last?.gates?.history;
-  if(!history)return;
-  const rows=['step,operation,J_before_nodes,J_before_arcs,J_nodes,J_arcs,D_nodes,D_arcs'];
-  history.forEach((s,i)=>rows.push([i+1,'"'+s.operation.replaceAll('"','""')+'"',...s.before,...s.J,...s.D].join(',')));
-  download(current.id+'-gate-sizes.csv',rows.join('\n')+'\n');
+function sizesCSV(button){
+  const g=last?.gates;
+  if(!g||g.tape?.complete===false)return;
+  const name=current.id+'-gate-sizes.csv';
+  if(!g.tape||g.tape.count<=10000){
+    return download(name,new Blob(Array.from(csvChunks(g),chunk=>chunk.text),{type:'text/csv'}));
+  }
+  if(exportJob){
+    exportJob.terminate();exportJob=null;
+    button.textContent='Download gate sizes';
+    return;
+  }
+  const gzip=g.tape.count>500000&&!!globalThis.CompressionStream;
+  const job=exportJob=new Worker('./qpf-export.js?v=gb1',{type:'module'});
+  button.textContent='Cancel export';
+  function stop(){
+    job.terminate();exportJob=null;
+    button.textContent='Download gate sizes';
+  }
+  job.onmessage=({data})=>{
+    if(job!==exportJob)return;
+    if(data.file||data.error){
+      stop();
+      if(data.error)toast(data.error);
+      else download(name+(gzip?'.gz':''),data.file);
+    }else button.textContent='Cancel export · '+data.percent+'%';
+  };
+  job.onerror=()=>{if(job===exportJob){stop();toast('Unable to export gate sizes.');}};
+  job.postMessage({gates:g,gzip});
 }
 function locate(line,column){
   const input=last?.field==='sigma'?sigma:source;
@@ -483,7 +552,7 @@ document.addEventListener('click',e=>{
   if(b.dataset.error)locate(...b.dataset.error.split(',').map(Number));
   if(b.dataset.action==='syntax')show('syntax');
   if(b.dataset.action==='retry')explicitRun();
-  if(b.dataset.action==='csv')sizesCSV();
+  if(b.dataset.action==='csv')sizesCSV(b);
   if(b.dataset.action==='apply'&&clean()){
     const edit=variation(current);
     source.value=edit.code;sigma.value=edit.sigma;

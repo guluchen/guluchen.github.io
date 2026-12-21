@@ -664,3 +664,8 @@ dialog::backdrop{background:#0c232a77}
 .s3-view .s3-outcomes{overflow-wrap:anywhere}
 .s3-view .s3-outcomes>div{min-width:0}
 @media(max-width:520px){.s3-view .s3-outcomes{grid-template-columns:minmax(0,1fr)}}
+
+.edit-area.plain #source{color:#f2f7f8}
+.edit-area.plain #source::selection{color:#fff}
+.edit-area.plain #highlight,.edit-area.plain #gutter{display:none}
+.edit-area.plain{grid-template-columns:12px minmax(0,1fr)}

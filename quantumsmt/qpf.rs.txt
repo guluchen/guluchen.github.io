@@ -1,6 +1,8 @@
 //! Text frontend for the quantum predicate formulas in arXiv:2612.00595.
 
 pub mod browser;
+mod stream;
+pub use stream::Session as GateChain;
 mod normalize;
 mod parser;
 mod symbolic;
@@ -37,7 +39,7 @@ enum Formula {
     Apply(Operation, Vec<String>, Expr),
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Operation {
     H,
     X,

@@ -129,7 +129,7 @@ function grover(n){
   return {code:n===2?twoQubitGrover:largeGrover,
     target:'CZ[q[1],q[2]];',edit:'Z[q[1]];',
     qubits:n+Math.max(0,n-3),
-    note:n>4?'This size can be unfolded, but exceeds the solver’s nesting limit.':n===4?'q[5] is a work qubit.':'',
+    note:n>3?n.toLocaleString('en-US')+' data qubits and '+(n-3).toLocaleString('en-US')+' work qubit'+(n===4?'':'s')+'.':'',
     tip:'Replace the oracle’s CZ with Z on the first qubit.'};
 }
 function deutschJozsa(){
@@ -224,13 +224,13 @@ export const algorithms = [
     'For the uniform product ansatz, is the expectation of −Z₁Z₂ − X₁ at least −1?'],
   ['hhl','HHL · success filter',3,2,4,[2,3,4],hhl,
     'In this HHL-inspired filter, do all n − 1 ancillas read zero with probability at least 5/8?'],
-  ['ghz','GHZ preparation',8,2,26,[2,6,12,18,26],ghz,
+  ['ghz','GHZ preparation',8,2,1000000,[2,6,12,18,26],ghz,
     'Does a nearest-neighbor CNOT chain prepare the GHZ state specified by a star of CNOTs?']
 ].map(([id,name,n,min,max,sizes,build,question])=>({
-  id,name,n,min,max,sizes,question,solveMax:build===grover?4:max,
+  id,name,n,min,max,sizes,question,compactMax:build===grover?4:build===ghz?26:max,
   generate(size){
     if(!Number.isInteger(size)||size<min||size>max)throw RangeError('Choose n from '+min+' to '+max+'.');
-    const item=build(build===grover?size:register(size));
+    const item=build(build===grover||build===ghz?size:register(size));
     const work=item.code.includes('0_work');
     return {sigma:'',qubits:size+Number(work),...item,note:[item.note,work?'One extra qubit named work starts and ends in |0⟩.':''].filter(Boolean).join(' ')};
   }

@@ -76,11 +76,11 @@ pub fn inspect_with_sigma(source: &str, sigma: &str) -> Result<serde_json::Value
 }
 
 #[derive(Default)]
-struct Sigma {
-    parameters: BTreeMap<String, Real>,
-    assumptions: Vec<Bool>,
+pub(super) struct Sigma {
+    pub(super) parameters: BTreeMap<String, Real>,
+    pub(super) assumptions: Vec<Bool>,
 }
-fn constraints(source: &str) -> Result<Sigma, String> {
+pub(super) fn constraints(source: &str) -> Result<Sigma, String> {
     fn read(s: &str) -> Result<Sigma, String> {
         let tokens = tokenize(s);
         if tokens.is_empty() {
@@ -131,12 +131,12 @@ fn check_query_depth(tokens: &[Token<'_>]) -> Result<(), String> {
 // them here makes the browser use exactly the same tokenizer as the CLI.
 pub(super) fn check_browser_input(source: &str) -> Result<(), String> {
     if source.len() > 16_384 {
-        return Err("Demo limit: 16 KiB of source.".into());
+        return Err(
+            "Execution limit: This expression is too large for the recursive parser.".into(),
+        );
     }
     let tokens = tokenize(source);
-    if tokens.len() > 1024 {
-        return Err("Demo limit: 1,024 tokens.".into());
-    }
+
     let mut depth = 0usize;
     for (i, tok) in tokens.iter().enumerate() {
         match tok.text {
@@ -152,7 +152,7 @@ pub(super) fn check_browser_input(source: &str) -> Result<(), String> {
             _ => {}
         }
         if depth > 80 || tok.text.len() > 96 {
-            return Err("Demo limit: 80 nested groups and 96 bytes per token.".into());
+            return Err("Execution limit: This expression is too deeply nested or contains an unusually long name or number.".into());
         }
     }
     Ok(())

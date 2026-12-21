@@ -21,9 +21,9 @@ export function cancel(){
   finish({status:'CANCELLED'});
 }
 function timeout(){
-  const backend=pending.backend;
+  const {backend,incremental}=pending;
   drop();
-  finish({status:'TIMEOUT',message:'The '+(backend==='matrix'?'Matrix':'WebAssembly')+
+  finish({status:'TIMEOUT',message:incremental?'SWTA / WFA reported no progress for 30 seconds. No conclusion was reached.':'The '+(backend==='matrix'?'Matrix':'WebAssembly')+
     ' computation stopped at the '+(budget[backend]/1000)+' second limit. No conclusion was reached.'});
 }
 function interrupted(detail){
@@ -32,7 +32,7 @@ function interrupted(detail){
   clearTimeout(call.timer);
   drop();
   if(call.start!=null)call.elapsed+=performance.now()-call.start;
-  if(call.elapsed>=budget[call.backend])return timeout();
+  if(!call.incremental&&call.elapsed>=budget[call.backend])return timeout();
   if(!call.retry){
     call.retry=true;
     submit();
@@ -41,7 +41,7 @@ function interrupted(detail){
   }
 }
 function startWorker(){
-  const instance=new Worker('./worker.js?v=ds1');
+  const instance=new Worker('./worker.js?v=gb1');
   worker=instance;
   instance.onerror=event=>{
     if(instance!==worker)return;
@@ -58,11 +58,19 @@ function startWorker(){
     if(d.type==='started'){
       clearTimeout(call.timer);
       call.start=performance.now();
-      call.timer=setTimeout(timeout,Math.max(0,budget[call.backend]-call.elapsed));
+      call.timer=setTimeout(timeout,call.incremental?30000:Math.max(0,budget[call.backend]-call.elapsed));
       call.notify(call.retry?'Restarting':'Solving');
     }
+    if(d.type==='progress'){
+      if(call.incremental){
+        clearTimeout(call.timer);
+        call.timer=setTimeout(timeout,30000);
+      }
+      call.notify('Solving',d);
+      return;
+    }
     if(d.type==='done'){
-      if(d.ms+call.elapsed>budget[call.backend])return timeout();
+      if(!call.incremental&&d.ms+call.elapsed>budget[call.backend])return timeout();
       if(!call.retry&&d.result.status==='UNKNOWN'&&/^Z3 could not (evaluate|decide)/.test(d.result.message||'')){
         return interrupted(d.result.message);
       }
@@ -78,13 +86,13 @@ function submit(){
   try{
     if(!worker)startWorker();
     call.timer=setTimeout(()=>interrupted('The solver did not start in time.'),90000);
-    worker.postMessage({id:call.id,backend:call.backend,source:call.source,sigma:call.sigma});
+    worker.postMessage({id:call.id,backend:call.backend,source:call.source,sigma:call.sigma,...(call.stream?{stream:call.stream}:{})});
   }catch(e){interrupted(String(e.message||e));}
 }
-export function request(backend,source,sigma,notify=()=>{}){
+export function request(backend,source,sigma,notify=()=>{},stream=null){
   cancel();
   return new Promise(resolve=>{
-    pending={backend,source,sigma,notify,resolve,elapsed:0,retry:false};
+    pending={backend,source,sigma,stream,incremental:backend==='swta'&&!!stream,notify,resolve,elapsed:0,retry:false};
     submit();
   });
 }

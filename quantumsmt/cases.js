@@ -1,5 +1,5 @@
 // Numbered examples adapted from Prof. Mingsheng Ying, arXiv:2612.00595v1.
-import {algorithms} from './algorithms.js?v=ds1';
+import {algorithms} from './algorithms.js?v=gb1';
 const twoParameters = `{ 1/2 · I_{q,r}
 + 1/4 · (
     x · ((0_q ⊗ 0_r) − (1_q ⊗ 1_r))

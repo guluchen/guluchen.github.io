@@ -7,6 +7,7 @@ use crate::{Complex, Nomial, Report, integer};
 
 type Register = Vec<String>;
 
+#[derive(Clone)]
 struct PartialForm {
     qubits: Register,
     terms: Vec<Term>,
@@ -393,4 +394,97 @@ fn apply(term: Term, qubits: &[String], action: &LocalAction) -> Result<Term, St
         qubits: term.qubits,
         amplitudes,
     })
+}
+
+// Dense reference for a nested sequence. Each operation acts on the
+// entire current postcondition before the next one is consumed.
+pub(super) struct Chain {
+    query: Query,
+    a: PartialForm,
+    b: PartialForm,
+    phase: Option<Real>,
+    assertions: super::GateStats,
+    stats: super::GateStats,
+    expanded: usize,
+    branches: Vec<super::stream::Branch<PartialForm>>,
+}
+impl Chain {
+    pub(super) fn new(query: Query) -> Result<Self, String> {
+        let expanded = super::browser::matrix_size(&query)?;
+        let (a, b) = super::stream::operands(&query)?;
+        let mut phase = None;
+        let mut assertions = super::GateStats::default();
+        let a = normalize(a, &mut phase, &mut assertions)?;
+        let b = normalize(b, &mut phase, &mut assertions)?;
+        Ok(Self {
+            query,
+            a,
+            b,
+            phase,
+            assertions,
+            stats: super::GateStats::default(),
+            expanded,
+            branches: vec![],
+        })
+    }
+    pub(super) fn branch(&mut self, symbol: &str) -> Result<(), String> {
+        if let Some(mut left) =
+            super::stream::Branch::advance(&mut self.branches, &mut self.b, symbol)?
+        {
+            let width = self.query.qpf().qv().len();
+            self.expanded = self
+                .a
+                .terms
+                .iter()
+                .chain(&left.terms)
+                .chain(&self.b.terms)
+                .map(|t| 1usize << (width - t.qubits.len()))
+                .sum::<usize>();
+            super::browser::check_columns(self.expanded, width)?;
+            left.terms.append(&mut self.b.terms);
+            self.b = left;
+        }
+        Ok(())
+    }
+    pub(super) fn index(&self, q: &str) -> Result<usize, String> {
+        self.b
+            .qubits
+            .binary_search_by(|name| name.as_str().cmp(q))
+            .map_err(|_| format!("The postcondition does not include {q}."))
+    }
+    pub(super) fn apply(&mut self, op: Operation, at: [usize; 2]) -> Result<(), String> {
+        let qs: Vec<_> = at[..op.arity()]
+            .iter()
+            .map(|i| self.b.qubits[*i].clone())
+            .collect();
+        let action = local_action(op, &mut self.phase);
+        let mut result = vec![];
+        for term in self.b.terms.drain(..) {
+            for u in extend(term, &qs)? {
+                result.push(apply(u, &qs, &action)?);
+            }
+        }
+        self.stats.record(op, result.len());
+        self.b.terms = result;
+        Ok(())
+    }
+    pub(super) fn finish(mut self, logical: usize) -> Result<serde_json::Value, String> {
+        let qubits = union(&self.a.qubits, &self.b.qubits);
+        for term in &mut self.b.terms {
+            term.weight = (-&term.weight).simplify();
+        }
+        self.a.terms.extend(self.b.terms);
+        let form = MatrixNormalForm {
+            gate_stats: self.stats,
+            qubits,
+            terms: self.a.terms,
+            parameters: self.query.parameters.clone(),
+            assumptions: self.query.assumptions.clone(),
+        };
+        let mut result = super::browser::solve_matrix_form(&self.query, form, self.expanded)?;
+        result["gates"]["execution"] = serde_json::json!("qpf-stream");
+        result["gates"]["logical"] = serde_json::json!(logical);
+        result["gates"]["assertions"] = self.assertions.report();
+        Ok(result)
+    }
 }

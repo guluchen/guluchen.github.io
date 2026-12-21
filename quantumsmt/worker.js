@@ -1,5 +1,5 @@
 // One cancellable worker runs the selected Rust backend and Z3.
-// Each Rust invocation uses a fresh Z3 context.
+// Every streamed solve has its own compiler and live Z3 expressions.
 "use strict";
 const asset=file=>new URL(file+self.location.search,self.location.href).href;
 importScripts(asset("./solver.js"));
@@ -7,6 +7,46 @@ const ready = createQuantumSMT({
   locateFile: asset
 });
 ready.then(() => postMessage({type:"ready"})).catch(() => postMessage({type:"load-error"}));
+const translator=()=>import('./unfold.js?v=gb1');
+
+async function verify(engine,{stream,backend,sigma,id}){
+  const {readProgram,applicationHeads}=await translator();
+  const plan=readProgram(stream.program,stream.n);
+  const {pre,post,basis,applications:count,choices,gate}=plan;
+  const call=(method,...args)=>{
+    const address=engine.ccall('qsmt_'+method,'number',args.map(()=>'string'),args);
+    if(!address&&method==='push')return null;
+    if(!address)throw Error('Missing solver response.');
+    try{return JSON.parse(engine.UTF8ToString(address));}
+    finally{engine._qsmt_free(address);}
+  };
+  const matrix=backend==='matrix';
+  const begin=call('begin',JSON.stringify({pre,post,basis,count,choices,matrix}),sigma);
+  if(begin.status!=='READY')return begin;
+  let batch='',last=0;
+  try{
+    const heads=choices?applicationHeads(plan):null;
+    let left=count;
+    for(let i=count+3*choices-1;i>=0;i--){
+      let op;
+      try{op=heads?heads.next().value:gate(i);}
+      catch(error){return {status:'ERROR',field:'program',message:error.message};}
+      if(op.length>1)left--;
+      batch+=op+'\n';
+      if(batch.length<65536&&i>0)continue;
+      const error=call('push',batch);
+      if(error)return error;
+      batch='';
+      const now=performance.now();
+      if(now-last>=150||i===0){
+        last=now;
+        postMessage({type:'progress',id,done:count-left,total:count,choices});
+      }
+    }
+    return call('end');
+  }finally{engine._qsmt_abort();}
+}
+
 onmessage = async ({data}) => {
   const {source,sigma,id,backend} = data;
   let engine;
@@ -25,6 +65,11 @@ onmessage = async ({data}) => {
   postMessage({type:"started", id});
   const start = performance.now();
   try {
+    if(data.stream&&(backend==='swta'||backend==='matrix')){
+      const result=await verify(engine,data);
+      postMessage({type:"done",id,result,ms:performance.now()-start});
+      return;
+    }
     const entry={swta:'qsmt_solve',matrix:'qsmt_matrix',syntax:'qsmt_syntax',construction:'qsmt_construction'}[backend];
     if(!entry)throw Error("Unknown request.");
     const ptr=engine.ccall(entry,"number",["string","string"],[source,sigma]);
