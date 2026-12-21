@@ -145,6 +145,7 @@ const state = {
   /** Form values while browsing Static (restored when returning to Live). */
   liveFormSnapshot: null,
   staticCaseId: null,
+  staticRequest: null,
 };
 
 const el = (id) => document.getElementById(id);
@@ -929,6 +930,7 @@ function setMode(mode) {
         : "Browse saved runs; settings mirror the case and stay read-only."
     );
     refreshCatalog().then(async () => {
+      if (state.mode !== "static") return;
       fillCaseSelect();
       const id = el("caseSelect").value;
       if (id) await loadCase(id);
@@ -942,6 +944,8 @@ function setMode(mode) {
       }
     });
   } else {
+    state.staticRequest?.abort();
+    state.staticRequest = null;
     setStaticChrome(false);
     applyFormSnapshot(state.liveFormSnapshot);
     state.liveFormSnapshot = null;
@@ -1060,12 +1064,13 @@ async function probeHttpPresets() {
 
 /** Fetch presets + cases; never auto-loads a graph (avoids clobbering Live). */
 async function refreshCatalog() {
-  try {
-    const data = await probeHttpPresets();
+  const pages = location.hostname.endsWith(".github.io");
+  const data = pages ? null : await probeHttpPresets().catch(() => null);
+  if (data) {
     state.presets = data.presets || [];
     state.cases = data.cases || [];
     state.backend = "http";
-  } catch (_) {
+  } else {
     state.backend = "wasm";
     try {
       // Cache-bust so Pages CDN does not keep a stale preset catalog.
@@ -1088,11 +1093,11 @@ async function refreshCatalog() {
   if (state.mode === "live") setModeHint(liveHintForBackend());
 }
 
-async function loadPresets() {
+async function loadPresets(skipDefault = false) {
   await refreshCatalog();
   const hasSession =
     state.live.graph || state.live.logHtml || state.jobId || state.live.layout;
-  if (state.mode === "live" && state.presets.length && !hasSession) {
+  if (!skipDefault && state.mode === "live" && state.presets.length && !hasSession) {
     const preferred =
       state.presets.find((p) => p.id === DEFAULT_PRESET_ID) || state.presets[0];
     el("presetSelect").value = preferred.id;
@@ -1232,17 +1237,31 @@ async function loadGraph(id) {
 }
 
 async function loadCase(id) {
-  if (!id) return;
+  if (!id || state.mode !== "static") return;
+  state.staticRequest?.abort();
+  state.staticRequest = new AbortController();
+  const { signal } = state.staticRequest;
   state.staticCaseId = id;
-  const isCurrent = () => state.mode === "static" && state.staticCaseId === id;
+  const isCurrent = () => !signal.aborted && state.mode === "static" && state.staticCaseId === id;
+  async function readPart(folder, name) {
+    if (state.backend === "http") {
+      try {
+        return await fetchJson(`/api/${folder}/${name}`, { signal });
+      } catch (error) {
+        if (!isCurrent()) throw error;
+      }
+    }
+    return fetchJson(`${folder}/${name}.json?v=${ASSET_V}`, { signal });
+  }
   if (el("caseSelect").value !== id) el("caseSelect").value = id;
   // Static view only — never write into state.live.
   el("log").textContent = "";
   let doc;
   try {
-    doc = await fetchJson(`/api/cases/${id}`);
-  } catch (_) {
-    doc = await fetchJson(`cases/${id}.json`);
+    doc = await readPart("cases", id);
+  } catch (error) {
+    if (isCurrent()) viewLog(`Could not load saved case ${id} (${error.message}).`, "bad");
+    return;
   }
   if (!isCurrent()) return;
   applyCaseParamsToForm(doc);
@@ -1268,12 +1287,7 @@ async function loadCase(id) {
   // Do not dump raw solver logs (they leak SAT jargon). Message above is enough.
   if (doc.graph) {
     try {
-      let g;
-      try {
-        g = await fetchJson(`/api/graphs/${doc.graph}`);
-      } catch (_) {
-        g = await fetchJson(`graphs/${doc.graph}.json?v=${ASSET_V}`);
-      }
+      const g = await readPart("graphs", doc.graph);
       if (!isCurrent()) return;
       state.graph = g;
       const tag = st === "found" ? "case" : st;
@@ -2120,7 +2134,7 @@ async function boot() {
   el("modeStatic").classList.remove("active");
   setStaticChrome(false);
   syncTaskParams();
-  await loadPresets();
+  await loadPresets(example);
   if (example) {
     await bridgeExample();
     const url = new URL(location.href);

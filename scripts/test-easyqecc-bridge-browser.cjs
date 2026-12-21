@@ -159,11 +159,24 @@ async function test() {
     assert.ok(!one.adaptive.probes["S2·S5"]);
     assert.match(await el("adaptiveModel").textContent(), /up to 6 follow-ups/);
     verifyFile(one, graph.edges);
+    // Leave Static before its graph arrives. An obsolete request must
+    // never trigger a new fetch during reload or overwrite the live result.
+    let releaseGraph;
+    const graphPattern = "**/graphs/*.json?v=*";
+    const held = new Promise(resolve => { releaseGraph = resolve; });
+    if (offline) await page.route(graphPattern, async route => {
+      await held;
+      await route.continue().catch(() => {});
+    });
+    const started = page.waitForRequest(graphPattern);
     await el("modeStatic").click();
+    await started;
     await page.waitForFunction(() => document.querySelector("#caseSelect").options.length > 0 &&
       !document.querySelector("#useBridge").checked);
     assert.ok(await el("useBridge").isDisabled());
     await el("modeLive").click();
+    releaseGraph();
+    if (offline) await page.unroute(graphPattern);
     await el("bridgeOpenDecoder").waitFor();
     assert.equal(await el("bridgeLimit").inputValue(), "1");
     await page.reload();
