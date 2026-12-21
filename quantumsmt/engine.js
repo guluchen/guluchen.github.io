@@ -23,7 +23,7 @@ export function cancel(){
 function timeout(){
   const {backend,incremental}=pending;
   drop();
-  finish({status:'TIMEOUT',message:incremental?'SWTA / WFA reported no progress for 30 seconds. No conclusion was reached.':'The '+(backend==='matrix'?'Matrix':'WebAssembly')+
+  finish({status:'TIMEOUT',message:incremental?'SWTA / WFA reported no progress for 30 seconds. No conclusion was reached.':'The '+(backend==='matrix'?'Explicit':'WebAssembly')+
     ' computation stopped at the '+(budget[backend]/1000)+' second limit. No conclusion was reached.'});
 }
 function interrupted(detail){
@@ -41,7 +41,7 @@ function interrupted(detail){
   }
 }
 function startWorker(){
-  const instance=new Worker('./worker.js?v=anf1');
+  const instance=new Worker('./worker.js?v=ex1');
   worker=instance;
   instance.onerror=event=>{
     if(instance!==worker)return;

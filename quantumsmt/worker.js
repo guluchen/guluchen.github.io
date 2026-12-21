@@ -7,7 +7,7 @@ const ready = createQuantumSMT({
   locateFile: asset
 });
 ready.then(() => postMessage({type:"ready"})).catch(() => postMessage({type:"load-error"}));
-const translator=()=>import('./unfold.js?v=anf1');
+const translator=()=>import('./unfold.js?v=ex1');
 
 async function verify(engine,{stream,backend,sigma,id}){
   const {readProgram,applicationHeads}=await translator();

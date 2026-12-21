@@ -3,7 +3,7 @@
 //! Both use a shared family of amplitude trees and a diagonal weight series.
 //!
 //! The lower-level [`solve`] interface takes an explicit list supplied by
-//! the caller. It is retained for the Matrix backend and reference tests.
+//! the caller. It is retained for the Explicit backend and reference tests.
 //!
 //! Give Z3 real parameters and quantifier-free polynomial constraints.
 //! Weights and the real and imaginary parts of amplitudes are real

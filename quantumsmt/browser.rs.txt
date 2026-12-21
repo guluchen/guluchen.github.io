@@ -10,8 +10,11 @@ use z3::{
     ast::{Ast, Bool, Real},
 };
 
-pub(super) const QUBITS: usize = 19;
+// J uses 2^n amplitude slots per column. G and T each use k^2 entries,
+// so a separate column budget also protects inputs with a small register.
+const AMPLITUDE_SLOTS: usize = 524_288;
 const COLUMNS: usize = 1024;
+pub(super) const QUBITS: usize = AMPLITUDE_SLOTS.ilog2() as usize;
 pub(super) const TRIALS: usize = 48;
 pub(super) const MATRIX_PREVIEW: usize = 12;
 pub(super) const STATE_PREVIEW: usize = 256;
@@ -26,15 +29,15 @@ fn budget<'a>(
     depth: usize,
 ) -> Result<(Support<'a>, usize), String> {
     if depth > 100 || *left == 0 {
-        return Err("Demo limit: formula exceeds the Matrix depth or node budget.".into());
+        return Err(
+            "Demo limit: The formula exceeds the depth or node budget for Explicit.".into(),
+        );
     }
     *left -= 1;
     let (qubits, size) = match formula {
         Formula::Atom(_, q) => (BTreeSet::from([q.as_str()]), 1),
         Formula::Identity(q) => {
-            if q.len() > QUBITS {
-                return Err(format!("Demo limit: {QUBITS} qubits."));
-            }
+            check_explicit_width(q.len())?;
             (q.iter().map(String::as_str).collect(), 1 << q.len())
         }
         Formula::Scale(_, expr) | Formula::Apply(_, _, expr) => budget(expr, left, depth + 1)?,
@@ -55,16 +58,30 @@ fn budget<'a>(
             (all, n)
         }
     };
-    if qubits.len() > QUBITS {
-        return Err(format!("Demo limit: {QUBITS} qubits."));
-    }
     check_columns(size, qubits.len())?;
     Ok((qubits, size))
 }
-pub(super) fn check_columns(size: usize, width: usize) -> Result<(), String> {
-    if size > COLUMNS || width > QUBITS || size > (1usize << 19) >> width {
+pub(super) fn check_explicit_width(width: usize) -> Result<(), String> {
+    if width > QUBITS {
         return Err(format!(
-            "Demo limit: {COLUMNS} columns and 524,288 amplitude slots after identity expansion."
+            "Execution limit: Explicit needs 2^{width} amplitudes per column. Even one column exceeds the budget of {AMPLITUDE_SLOTS} amplitudes."
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn check_columns(size: usize, width: usize) -> Result<(), String> {
+    check_explicit_width(width)?;
+    if size > COLUMNS {
+        return Err(format!(
+            "Execution limit: Explicit needs {size} columns after identity expansion. The limit is {COLUMNS} columns because G and T each have one row and one column per factor."
+        ));
+    }
+    let per_column = 1usize << width;
+    if size > AMPLITUDE_SLOTS / per_column {
+        return Err(format!(
+            "Execution limit: Explicit needs {size} columns × {per_column} amplitudes = {} entries in J. The budget is {AMPLITUDE_SLOTS} amplitudes.",
+            size * per_column
         ));
     }
     Ok(())
@@ -278,7 +295,7 @@ pub(super) fn solve_matrix_form(
 ) -> Result<Value, String> {
     let terms = normalize::full_terms(&normal)?;
     if expanded != terms.len() {
-        return Err("Dense column count differs from input budget.".into());
+        return Err("Explicit column count differs from the storage estimate.".into());
     }
     let mut report = dense(
         query,

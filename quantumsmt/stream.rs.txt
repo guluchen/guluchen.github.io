@@ -339,7 +339,7 @@ impl Session {
             && Register::read(&spec["padding"])?.is_some_and(|r| r.n >= browser::QUBITS)
         {
             return Err(format!(
-                "Execution limit: The expanded tensor requires more than {} physical qubits for Matrix. Select SWTA / WFA.",
+                "Execution limit: Explicit needs more than {} physical qubits for this tensor. Even one column exceeds the amplitude budget.",
                 browser::QUBITS
             ));
         }
@@ -348,15 +348,8 @@ impl Session {
         } else {
             None
         };
-        if matrix
-            && let Some(reg) = &reg
-            && reg.n > browser::QUBITS
-        {
-            return Err(format!(
-                "Execution limit: Matrix would need 2^{} amplitudes per vector. This backend stores at most {} qubits. Select SWTA / WFA for a symbolic run.",
-                reg.n,
-                browser::QUBITS
-            ));
+        if matrix && let Some(reg) = &reg {
+            browser::check_explicit_width(reg.n)?;
         }
         let backend = if spec["padding"].is_object() && !matrix {
             let padding = &spec["padding"];

@@ -1,10 +1,10 @@
-import {compile,verificationPlan,csvChunks,isTriple} from './unfold.js?v=anf1';
-import {mountAnf} from './anf-view.js?v=anf1';
-import {showQpf,coreText} from './section3.js?v=anf1';
-import {mountWalkthrough} from './construction.js?v=anf1';
-import {samples,example,variation} from './cases.js?v=anf1';
-import {esc,icon,overview,trace,matrices,syntax,credits} from './render.js?v=anf1';
-import {request,cancel,loaded} from './engine.js?v=anf1';
+import {compile,verificationPlan,csvChunks,isTriple} from './unfold.js?v=ex1';
+import {mountAnf} from './anf-view.js?v=ex1';
+import {showQpf,coreText} from './section3.js?v=ex1';
+import {mountWalkthrough} from './construction.js?v=ex1';
+import {samples,example,variation} from './cases.js?v=ex1';
+import {esc,icon,overview,trace,matrices,syntax,credits} from './render.js?v=ex1';
+import {request,cancel,loaded} from './engine.js?v=ex1';
 
 const $=id=>document.getElementById(id);
 const source=$('source'),sigma=$('sigma'),select=$('examples'),nField=$('n');
@@ -196,7 +196,8 @@ function shareURL(withText){
   const url=new URL(location.href);
   url.search='';url.hash='';
   if(usesN())url.searchParams.set('n',current.n);
-  if(backend==='matrix')url.searchParams.set('backend','matrix');
+  // Keep the original worker identifier and accept existing shared links.
+  if(backend==='matrix')url.searchParams.set('backend','explicit');
   url.hash=withText?new URLSearchParams({q:source.value,s:sigma.value,e:current.id}).toString():current.id;
   return url;
 }
@@ -216,7 +217,7 @@ function readURL(){
   const n=raw===null?s.n:Number(raw);
   const invalid=raw!==null&&!validSize(s,n);
   const size=invalid?s.n:n;
-  const method=url.searchParams.get('backend')==='matrix'?'matrix':'swta';
+  const method=['explicit','matrix'].includes(url.searchParams.get('backend'))?'matrix':'swta';
   const shared=input?{code:input.get('q'),sigma:input.get('s')??''}:null;
   const viewAnf=url.searchParams.get('view')==='anf'&&!invalid&&(i>=0||!!input);
   const viewQpf=['qpf','desugar'].includes(url.searchParams.get('view'))&&!invalid&&!input&&i>=0;
@@ -323,7 +324,7 @@ function comparison(){
     const cell=(method,t)=>{
       const running=benchmark?.n===n&&benchmark.method===method;
       const label=running?'Running':t?(t.ms===null?t.status:formatTime(t.ms)):'Run';
-      return '<button data-size="'+n+'" data-method="'+method+'" aria-label="Run '+method+' for n = '+n+'"'+
+      return '<button data-size="'+n+'" data-method="'+method+'" aria-label="Run '+(method==='matrix'?'Explicit':'SWTA / WFA')+' for n = '+n+'"'+
         (benchmark||stage?' disabled':'')+'>'+esc(label)+'</button>';
     };
     const disagreement=validVerdict(a)&&validVerdict(b)&&a.status!==b.status;
@@ -335,7 +336,7 @@ function comparison(){
   });
   $('sweep').innerHTML='<div class="sweep-head"><small>Original formulas at each n. Select a size to view it. '+(drafts.size?'Saved edits stay separate.':'')+'</small>'+
     '<button data-action="measure"'+(stage?' disabled':'')+'>'+(benchmark?'Stop':'Run all')+icon(benchmark?'stop':'play')+'</button></div>'+
-    '<div class="sweep-cols"><span>n</span><span>Basis size</span><span>Matrix</span><span>SWTA</span><span>Result</span></div>'+rows.join('');
+    '<div class="sweep-cols"><span>n</span><span>Basis size</span><span>Explicit</span><span>SWTA</span><span>Result</span></div>'+rows.join('');
 }
 async function compare(){
   if(benchmark){abandon();render();return;}
@@ -508,7 +509,7 @@ function sizesCSV(button){
     return;
   }
   const gzip=g.tape.count>500000&&!!globalThis.CompressionStream;
-  const job=exportJob=new Worker('./qpf-export.js?v=anf1',{type:'module'});
+  const job=exportJob=new Worker('./qpf-export.js?v=ex1',{type:'module'});
   button.textContent='Cancel export';
   function stop(){
     job.terminate();exportJob=null;

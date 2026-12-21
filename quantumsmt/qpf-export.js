@@ -1,5 +1,5 @@
 // Text export only. The solver never waits for these files.
-import {readProgram,coreChunks,csvChunks,syntaxChunks} from './unfold.js?v=anf1';
+import {readProgram,coreChunks,csvChunks,syntaxChunks} from './unfold.js?v=ex1';
 self.onmessage=async({data:{program,n,assertions,gates,syntax,gzip=true}})=>{
   try{
     const plan=gates||syntax?null:{...readProgram(program,n),assertions};

@@ -1,4 +1,4 @@
-//! Small explicit teaching view and Matrix helpers. The solver uses qpf::symbolic.
+//! Small teaching view and helpers for the Explicit backend. The solver uses qpf::symbolic.
 //! Bounded gate-level QPF compiler. A term starts as an edge to a shared
 //! binary tree. Tensor interleaves variables. A local matrix unit reroutes
 //! selected branches. Neither operation needs a 2^n array of amplitudes.

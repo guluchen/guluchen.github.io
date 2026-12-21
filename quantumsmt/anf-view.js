@@ -1,9 +1,9 @@
 // A separate, on-demand teaching view. Only an explicit export can walk
 // an entire large family. Run always uses the unmodified editor input.
-import {esc,icon} from './render.js?v=anf1';
+import {esc,icon} from './render.js?v=ex1';
 
 const pageSize=8n;
-const startWorker=()=>new Worker('./anf-worker.js?v=anf1',{type:'module'});
+const startWorker=()=>new Worker('./anf-worker.js?v=ex1',{type:'module'});
 const countHTML=s=>esc(s).replace(/\^([0-9]+)/g,'<sup>$1</sup>');
 const paper='https://arxiv.org/html/2612.00595v1';
 const reference=(id,label)=>'<a href="'+paper+'#'+id+'" target="_blank" rel="noopener">'+label+'</a>';

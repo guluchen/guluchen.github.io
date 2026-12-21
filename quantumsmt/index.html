@@ -8,10 +8,10 @@
   <meta name="referrer" content="no-referrer">
   <title>QuantumSMT solver · Mingsheng Ying’s algorithm in WebAssembly</title>
   <link rel="icon" href="./mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=anf1">
-  <link rel="stylesheet" href="./construction.css?v=anf1">
-  <link rel="stylesheet" href="./anf.css?v=anf1">
-  <script type="module" src="./app.js?v=anf1"></script>
+  <link rel="stylesheet" href="./style.css?v=ex1">
+  <link rel="stylesheet" href="./construction.css?v=ex1">
+  <link rel="stylesheet" href="./anf.css?v=ex1">
+  <script type="module" src="./app.js?v=ex1"></script>
 </head>
 <body>
   <svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -86,7 +86,7 @@
         </div>
         <div id="backend" role="group" aria-label="Solver backend">
           <button type="button" data-engine="swta" aria-pressed="true"><strong>SWTA / WFA</strong><span></span></button>
-          <button type="button" data-engine="matrix" aria-pressed="false"><strong>Matrix</strong><span></span></button>
+          <button type="button" data-engine="matrix" aria-pressed="false" title="Store the columns of J and the entries of G and T explicitly"><strong>Explicit</strong><span></span></button>
         </div>
         <nav id="roles" aria-label="Jump to a part of the Hoare triple">
           <button data-jump="a" aria-label="Go to the precondition"><i>{A}</i> Pre</button>
