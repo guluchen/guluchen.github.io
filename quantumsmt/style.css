@@ -495,8 +495,8 @@ dialog::backdrop{background:#0c232a77}
 }
 
 #section3-tools{display:flex;align-items:center;justify-content:space-between;flex:none;gap:6px;flex-wrap:wrap;margin:0 20px 6px;font-size:13px;font-weight:550;color:#a4edd0}
-#desugar svg{width:16px;height:16px}
-#desugar:hover{text-decoration:underline}
+:is(#desugar,#anf) svg{width:16px;height:16px}
+:is(#desugar,#anf):hover{text-decoration:underline}
 .s3-view h3{margin-top:0}
 .s3-view .s3-header{display:flex;gap:10px;align-items:center;justify-content:space-between;margin:15px 0 6px}
 .s3-view .s3-header h3{margin:0}
@@ -523,7 +523,7 @@ dialog::backdrop{background:#0c232a77}
 #source:focus-visible{outline:none}
 .edit-area:focus-within{box-shadow:inset 3px 0 #70d9b0}
 #section3-tools{margin:0;padding:3px 18px 6px 20px;gap:0}
-#desugar{min-height:32px;font-size:12px}
+:is(#desugar,#anf){min-height:32px;font-size:12px}
 .symbols,.sigma-head,.sigma-head label{display:flex;align-items:center}
 .symbols{gap:2px}
 .symbols button{min-height:30px;min-width:29px;border-radius:5px;font:18px var(--math);color:#b6e3d6}
@@ -587,7 +587,7 @@ dialog::backdrop{background:#0c232a77}
   #backend button{flex-direction:column;gap:2px;min-height:44px}
   .symbols{gap:1px}
   .symbols button{min-width:26px}
-  #desugar svg{display:none}
+  :is(#desugar,#anf) svg{display:none}
   .sigma-box{padding-inline:12px}
   .sigma-head label{font-size:12px}
   #sigma{font-size:13px}
@@ -598,7 +598,7 @@ dialog::backdrop{background:#0c232a77}
   #section3-tools{padding-inline:8px}
   .sigma-head label span,#sigma-help{display:none}
   .symbols button{min-width:23px}
-  #desugar{font-size:11px}
+  :is(#desugar,#anf){font-size:11px}
   #sweep .sweep-cols,#sweep .sweep-row{padding:0}
 }
 
@@ -608,9 +608,9 @@ dialog::backdrop{background:#0c232a77}
 #roles i{color:var(--mint);font:italic 17px var(--math)}
 #roles button:hover,#roles button:focus-visible{background:#204345;color:#fff}
 #highlight .keyword{color:#d0b8ff}
-#desugar{padding:0 11px;gap:6px;border:1px solid #50887e;border-radius:7px;color:var(--mint);font-weight:600}
-#desugar:hover{background:#194442;text-decoration:none}
-#desugar:disabled{opacity:.6}
+:is(#desugar,#anf){padding:0 11px;gap:6px;border:1px solid #50887e;border-radius:7px;color:var(--mint);font-weight:600}
+:is(#desugar,#anf):hover{background:#194442;text-decoration:none}
+:is(#desugar,#anf):disabled{opacity:.6}
 .s3-view .s3-triple{margin-top:10px;border:1px solid #d8e4df;border-radius:9px;overflow:hidden}
 .s3-triple>div{display:grid;grid-template-columns:100px minmax(0,1fr);align-items:baseline;padding:9px 13px;gap:10px}
 .s3-triple>div+div{border-top:1px solid #d8e4df}
@@ -638,7 +638,7 @@ dialog::backdrop{background:#0c232a77}
 @media(max-width:590px){
   #roles{margin-inline:9px}
   #roles button{font-size:11.5px;gap:4px}
-  #desugar{min-height:34px;padding-inline:9px}
+  :is(#desugar,#anf){min-height:34px;padding-inline:9px}
   .s3-triple>div{display:block;padding:7px 10px}
   .s3-triple pre{margin-top:3px}
   .s3-view .s3-header{gap:1px 10px}
@@ -647,7 +647,7 @@ dialog::backdrop{background:#0c232a77}
 @media(max-width:370px){
   #roles{margin-inline:2px}
   #roles button{font-size:11px}
-  #desugar{padding-inline:6px}
+  :is(#desugar,#anf){padding-inline:6px}
 }
 .guide-code{font:13px/1.7 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;background:var(--dark);color:#e5f7ef;border-radius:8px;padding:12px 16px;margin:12px 0}
 

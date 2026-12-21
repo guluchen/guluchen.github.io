@@ -1,16 +1,17 @@
-import {compile,verificationPlan,csvChunks,isTriple} from './unfold.js?v=ns1';
-import {showQpf,coreText} from './section3.js?v=ns1';
-import {mountWalkthrough} from './construction.js?v=ns1';
-import {samples,example,variation} from './cases.js?v=ns1';
-import {esc,icon,overview,trace,matrices,syntax,credits} from './render.js?v=ns1';
-import {request,cancel,loaded} from './engine.js?v=ns1';
+import {compile,verificationPlan,csvChunks,isTriple} from './unfold.js?v=anf1';
+import {mountAnf} from './anf-view.js?v=anf1';
+import {showQpf,coreText} from './section3.js?v=anf1';
+import {mountWalkthrough} from './construction.js?v=anf1';
+import {samples,example,variation} from './cases.js?v=anf1';
+import {esc,icon,overview,trace,matrices,syntax,credits} from './render.js?v=anf1';
+import {request,cancel,loaded} from './engine.js?v=anf1';
 
 const $=id=>document.getElementById(id);
 const source=$('source'),sigma=$('sigma'),select=$('examples'),nField=$('n');
 const tabs=[...document.querySelectorAll('[data-tab]')];
 const panel=$('panel'),dialog=$('dialog'),dialogBody=$('dialog-body');
 const drafts=new Map(),lastSize=new Map(),times=new Map();
-let openAfterRun=null,exportJob=null;
+let openAfterRun=null,exportJob=null,closeAnf;
 const firstAlgorithm=samples.findIndex(s=>!s.ref);
 const formatTime=ms=>ms>=1000?(ms/1000).toFixed(2)+' s':Math.max(1,Math.round(ms))+' ms';
 let current,selected,backend='swta',stage='',tab='result',key='T';
@@ -57,6 +58,7 @@ async function evaluate(method,pair,notify){
         if(result.status!=='PARSED')return {plan,result,ms:null};
         parts.push(result);
       }
+      plan.anfParts=parts;
       const [a,b]=parts.map(coreText);
       if(plan.padding){
         const {a:left,b:right,total}=plan.padding;
@@ -116,7 +118,7 @@ function describe(){
   $('dirty').textContent='Modified';
   $('comparison').hidden=!current.generate||!original;
   $('scale-link').querySelector('span').textContent=current.ref?'Algorithms':'Paper examples';
-  $('question').textContent=original?current.question+(current.note?' '+current.note:''):triple?'Select QPF to inspect the verification condition, or run either backend.':'Run either backend on the edited QPF and constraint.';
+  $('question').textContent=original?current.question+(current.note?' '+current.note:''):triple?'Select QPF for the verification condition or ANF for its additive form.':'Run either backend on the edited QPF and constraint.';
   $('tip').innerHTML=original?'<strong>Try it</strong> '+esc(current.tip)+
     ' <button class="textbtn" data-action="apply">Apply &amp; run'+icon('right')+'</button>':
     'Both inputs are kept in this tab for each example and size. <button class="textbtn" data-action="reset">Restore original'+icon('reset')+'</button>';
@@ -216,9 +218,11 @@ function readURL(){
   const size=invalid?s.n:n;
   const method=url.searchParams.get('backend')==='matrix'?'matrix':'swta';
   const shared=input?{code:input.get('q'),sigma:input.get('s')??''}:null;
+  const viewAnf=url.searchParams.get('view')==='anf'&&!invalid&&(i>=0||!!input);
   const viewQpf=['qpf','desugar'].includes(url.searchParams.get('view'))&&!invalid&&!input&&i>=0;
-  change(index,{size,method,shared,auto:!input&&!invalid&&i>=0&&!viewQpf,write:false});
-  if(viewQpf)inspect('syntax');
+  change(index,{size,method,shared,auto:!input&&!invalid&&i>=0&&!viewQpf&&!viewAnf,write:false});
+  if(viewAnf)inspect('anf');
+  else if(viewQpf)inspect('syntax');
   if(stage&&url.searchParams.get('view')==='build')openAfterRun={token:revision,step:url.searchParams.get('step')||''};
   if(invalid){
     nField.value=raw;
@@ -247,7 +251,7 @@ function rememberDraft(){
 }
 function change(index,{size,method=backend,shared,auto=true,write=true}={}){
   abandon();
-  if(dialog.open)dialog.close();
+  if(dialog.open){closeAnf?.();closeAnf=null;dialog.close();dialog.classList.remove('anf-inspect','s3-inspect','construction');}
   const previous=current?.id;
   selected=(index+samples.length)%samples.length;
   const s=samples[selected];
@@ -300,7 +304,7 @@ function controls(){
   $('run').disabled=!!(sizePending()&&!used);
   $('shortcut').hidden=!!used;
   $('run').title=busy||benchmark?'Stop computation':'Run solver';
-  $('desugar').disabled=!!used||!!sizePending();
+  $('anf').disabled=$('desugar').disabled=!!used||!!sizePending();
   for(const b of document.querySelectorAll('#backend button')){
     const m=b.dataset.engine, active=m===backend;
     b.setAttribute('aria-pressed',String(active));
@@ -433,18 +437,27 @@ function show(which) {
 }
 async function inspect(mode,initial=''){
   if(stage||benchmark||inspecting||dialog.open||sizePending())return;
-  const syntaxView=mode==='syntax';
+  const anf=mode==='anf',syntaxView=mode==='syntax'||anf;
   if(!syntaxView&&(!last?.automata||last.gates?.execution==='qpf-stream'))return;
   const owner=last;
-  $('dialog-title').textContent=syntaxView?'Quantum Predicate Formula (QPF) · §3':'Build the SWTA & WFA';
-  dialog.classList.add('wide',syntaxView?'s3-inspect':'construction');
+  $('dialog-title').textContent=anf?'Additive Normal Form (ANF) · §4.3':syntaxView?'Quantum Predicate Formula (QPF) · §3':'Build the SWTA & WFA';
+  dialog.classList.add('wide',anf?'anf-inspect':syntaxView?'s3-inspect':'construction');
   dialogBody.innerHTML='<p role="status">'+(syntaxView?'Checking the formation rules…':'Building the automata from this QPF…')+'</p>';
   dialog.showModal();
   const token=++revision;
   inspecting=true;controls();
-  const {result,plan}=!syntaxView&&owner.buildCache?owner.buildCache:await evaluate(mode,snapshot());
+  const pair=snapshot();
+  const {result,plan}=!syntaxView&&owner.buildCache?owner.buildCache:
+    await evaluate(anf?'syntax':mode,anf?{...pair,sigma:''}:pair);
   if(token!==revision||!dialog.open)return;
   inspecting=false;controls();
+  if(anf){
+    closeAnf=mountAnf(dialogBody,result,plan,{
+      ...pair,copy,download:(file,tag,gzip)=>download(current.id+(current.generate?'-'+pair.n:'')+'-anf'+tag+'.qpf'+(gzip?'.gz':''),file),
+      run:()=>{dialog.close();explicitRun();}
+    });
+    return;
+  }
   if(syntaxView)return showQpf(dialogBody,result,plan,{
     copy,download:(text,gzip)=>download(current.id+(text instanceof Blob?'-'+current.n:'')+'.qpf'+(gzip?'.gz':''),text),
     run:()=>{dialog.close();explicitRun();}
@@ -462,7 +475,8 @@ dialog.addEventListener('close',()=>{
   // event fires. Only discard the view that has actually been closed.
   if(dialog.open)return;
   if(inspecting){abandon();controls();}
-  dialog.classList.remove('wide','construction','s3-inspect');
+  closeAnf?.();closeAnf=null;
+  dialog.classList.remove('wide','construction','s3-inspect','anf-inspect');
   dialogBody.replaceChildren();
 });
 async function copy(text){
@@ -494,7 +508,7 @@ function sizesCSV(button){
     return;
   }
   const gzip=g.tape.count>500000&&!!globalThis.CompressionStream;
-  const job=exportJob=new Worker('./qpf-export.js?v=ns1',{type:'module'});
+  const job=exportJob=new Worker('./qpf-export.js?v=anf1',{type:'module'});
   button.textContent='Cancel export';
   function stop(){
     job.terminate();exportJob=null;
@@ -584,6 +598,7 @@ $('scale-link').onclick=()=>change(current.ref?firstAlgorithm:0,{method:'swta'})
 $('syntax').onclick=()=>show('syntax');
 $('about').onclick=()=>show('about');
 $('desugar').onclick=()=>inspect('syntax');
+$('anf').onclick=()=>inspect('anf');
 $('close').onclick=()=>dialog.close();
 dialog.onclick=e=>{if(e.target===dialog){const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close();}};
 select.onchange=()=>change(select.selectedIndex);

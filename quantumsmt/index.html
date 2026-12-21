@@ -8,9 +8,10 @@
   <meta name="referrer" content="no-referrer">
   <title>QuantumSMT solver · Mingsheng Ying’s algorithm in WebAssembly</title>
   <link rel="icon" href="./mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=ns1">
-  <link rel="stylesheet" href="./construction.css?v=ns1">
-  <script type="module" src="./app.js?v=ns1"></script>
+  <link rel="stylesheet" href="./style.css?v=anf1">
+  <link rel="stylesheet" href="./construction.css?v=anf1">
+  <link rel="stylesheet" href="./anf.css?v=anf1">
+  <script type="module" src="./app.js?v=anf1"></script>
 </head>
 <body>
   <svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -108,7 +109,10 @@
             <button data-insert="¬" title="Complement">¬</button>
             <button data-insert="π" title="Pi">π</button>
           </div>
-          <button id="desugar" type="button" aria-label="View Quantum Predicate Formula (QPF) · §3" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#i-code"/></svg>QPF</button>
+          <div class="formula-views" role="group" aria-label="Inspect the formula">
+            <button id="desugar" type="button" aria-label="View Quantum Predicate Formula (QPF) · §3" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#i-code"/></svg>QPF</button>
+            <button id="anf" type="button" aria-label="View Additive Normal Form (ANF) · §4.3" aria-haspopup="dialog"><span class="anf-symbol" aria-hidden="true">∑</span>ANF</button>
+          </div>
         </div>
         <div class="sigma-box">
           <div class="sigma-head">
