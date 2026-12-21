@@ -1,0 +1,248 @@
+//! Each site has one bit on the physical tape, and on the color tape a
+//! basis digit plus fresh selector/reset digits. Extra physical bits and
+//! all unassigned color bits are fixed to zero. A repeated site interval
+//! is compiled once, even when it spans millions of logical levels.
+use super::*;
+pub(crate) const P0: Letter = [1, 0, 0, 0];
+pub(crate) const P1: Letter = [0, 0, 0, 1];
+pub(crate) const E10: Letter = [0, 0, 1, 0];
+pub(crate) const E01: Letter = [0, 1, 0, 0];
+pub(crate) const ID: Letter = [1, 0, 0, 1];
+pub(crate) const X: Letter = [0, 1, 1, 0];
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Layout {
+    pub height: u8,
+    pub stride: u8,
+    pub n: usize,
+}
+impl Layout {
+    pub fn new(n: usize, slots: usize) -> Self {
+        let stride = slots.next_power_of_two().ilog2() as u8;
+        let height = stride + n.next_power_of_two().ilog2() as u8;
+        Self { height, stride, n }
+    }
+    pub fn key(self, site: usize, slot: usize) -> u64 {
+        ((site as u64) << self.stride) + slot as u64
+    }
+    pub fn span(self, s: &mut Arena, lo: usize, hi: usize, slot: usize, t: Letter) -> Res<Edge> {
+        let tile = s.letter(t)?;
+        self.pattern(s, lo, hi, slot, tile)
+    }
+    pub fn pattern(
+        self,
+        s: &mut Arena,
+        lo: usize,
+        hi: usize,
+        slot: usize,
+        tile: Edge,
+    ) -> Res<Edge> {
+        debug_assert!(hi <= self.n && lo <= hi);
+        if lo >= hi {
+            return s.blank(self.height);
+        }
+        let site = s.digit(self.stride, slot as u64, tile)?;
+        s.interval(self.height, lo, hi, site, self.stride)
+    }
+    pub fn map(
+        self,
+        s: &mut Arena,
+        e: Edge,
+        lo: usize,
+        hi: usize,
+        gate: Letter,
+        reset: Option<usize>,
+    ) -> Res<Edge> {
+        if lo >= hi || e.empty() {
+            return Ok(e);
+        }
+        let mut m = Transform {
+            stride: self.stride,
+            gate,
+            reset,
+            memo: HashMap::new(),
+        };
+        let r = m.apply(s, e.id, lo, hi)?;
+        s.scale(r, e.w)
+    }
+}
+
+impl Arena {
+    pub fn digit(&mut self, h: u8, bit: u64, mut e: Edge) -> Res<Edge> {
+        debug_assert!(bit < 1u64 << h);
+        for i in 0..h {
+            let b = self.blank(i)?;
+            e = if (bit >> i) & 1 == 0 {
+                self.cat(e, b)?
+            } else {
+                self.cat(b, e)?
+            };
+        }
+        Ok(e)
+    }
+    fn interval(&mut self, h: u8, lo: usize, hi: usize, site: Edge, stride: u8) -> Res<Edge> {
+        if lo >= hi {
+            return self.blank(h);
+        }
+        let length = 1usize << (h - stride);
+        if lo == 0 && hi == length {
+            return self.repeat(site, h);
+        }
+        let mid = length / 2;
+        let a = self.interval(h - 1, lo, hi.min(mid), site, stride)?;
+        let b = self.interval(
+            h - 1,
+            lo.saturating_sub(mid),
+            hi.saturating_sub(mid),
+            site,
+            stride,
+        )?;
+        self.cat(a, b)
+    }
+    // Read a bit of a singleton index without translating the word to
+    // an integer. The all-zero subtree denotes a run of forced zeros.
+    pub fn bit(&self, mut id: Id, pos: u64) -> bool {
+        loop {
+            if self.is_blank(id) {
+                return false;
+            }
+            match self.node(id) {
+                Node::Cat(l, r) => {
+                    id = if (pos >> (self.height(id) - 1)) & 1 == 0 {
+                        l
+                    } else {
+                        r
+                    }
+                }
+                Node::Letter(t) => return t == P1,
+                _ => unreachable!("expected a single word"),
+            }
+        }
+    }
+}
+
+struct Transform {
+    stride: u8,
+    gate: Letter,
+    reset: Option<usize>,
+    memo: HashMap<(Id, usize, usize), Edge>,
+}
+impl Transform {
+    fn apply(&mut self, s: &mut Arena, id: Id, lo: usize, hi: usize) -> Res<Edge> {
+        if lo >= hi || id == 0 {
+            return Ok(Edge::unit(id));
+        }
+        if let Some(e) = self.memo.get(&(id, lo, hi)) {
+            return Ok(*e);
+        }
+        let h = s.height(id);
+        let result = if h == self.stride {
+            let base = left(s, id, self.gate)?;
+            if let Some(slot) = self.reset {
+                // |0><0| and |1><0| use the same old color. A fresh
+                // digit distinguishes the new branches in J and D.
+                let other = left(s, base.id, X)?;
+                let other = s.scale(other, base.w)?;
+                let tag = s.letter(E01)?;
+                let tag = s.digit(h, slot as u64, tag)?;
+                let added = s.tensor(other, tag)?;
+                s.sum([base, added])?
+            } else {
+                base
+            }
+        } else {
+            match s.node(id) {
+                Node::Cat(a, b) => {
+                    let mid = 1usize << (h - self.stride - 1);
+                    let l = self.apply(s, a, lo, hi.min(mid))?;
+                    let r = self.apply(s, b, lo.saturating_sub(mid), hi.saturating_sub(mid))?;
+                    s.cat(l, r)?
+                }
+                Node::Union(es) => {
+                    let mut out = Vec::with_capacity(es.len());
+                    for &e in es.iter() {
+                        let t = self.apply(s, e.id, lo, hi)?;
+                        out.push(s.scale(t, e.w)?);
+                    }
+                    s.sum(out)?
+                }
+                _ => unreachable!(),
+            }
+        };
+        self.memo.insert((id, lo, hi), result);
+        Ok(result)
+    }
+}
+fn left(s: &mut Arena, id: Id, gate: Letter) -> Res<Edge> {
+    match s.node(id) {
+        Node::Zero => Ok(ZERO),
+        Node::Letter(_) => {
+            let a = s.letter(gate)?;
+            s.product(a, Edge::unit(id))
+        }
+        Node::Cat(l, r) => {
+            let a = left(s, l, gate)?;
+            s.cat(a, Edge::unit(r))
+        }
+        Node::Union(es) => {
+            let mut v = Vec::new();
+            for &e in es.iter() {
+                let a = left(s, e.id, gate)?;
+                v.push(s.scale(a, e.w)?);
+            }
+            s.sum(v)
+        }
+    }
+}
+
+// Recover a single coordinate from an accepted singleton word. The
+// same subword on a repeated interval is packed just once.
+impl Arena {
+    pub fn read_track(
+        &self,
+        id: Id,
+        start: usize,
+        end: usize,
+        stride: u8,
+        slot: usize,
+    ) -> num::BigUint {
+        use num::{BigUint, Zero};
+        struct Reader<'a> {
+            s: &'a Arena,
+            stride: u8,
+            slot: usize,
+            cache: HashMap<(Id, usize, usize), BigUint>,
+        }
+        impl Reader<'_> {
+            fn read(&mut self, id: Id, start: usize, end: usize) -> BigUint {
+                if start >= end || self.s.is_blank(id) {
+                    return BigUint::zero();
+                }
+                if let Some(x) = self.cache.get(&(id, start, end)) {
+                    return x.clone();
+                }
+                let h = self.s.height(id);
+                if h == self.stride {
+                    return BigUint::from(u8::from(self.s.bit(id, self.slot as u64)));
+                }
+                let mid = 1usize << (h - self.stride - 1);
+                let Node::Cat(l, r) = self.s.node(id) else {
+                    unreachable!()
+                };
+                let x = self.read(l, start, end.min(mid));
+                let lo = start.saturating_sub(mid);
+                let hi = end.saturating_sub(mid);
+                let result = (x << (hi - lo)) + self.read(r, lo, hi);
+                self.cache.insert((id, start, end), result.clone());
+                result
+            }
+        }
+        Reader {
+            s: self,
+            stride,
+            slot,
+            cache: HashMap::new(),
+        }
+        .read(id, start, end)
+    }
+}

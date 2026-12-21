@@ -3,16 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="Edit and solve quantum predicate formulas locally in WebAssembly. An independent implementation of Prof. Mingsheng Ying’s quantum SAT/SMT algorithm, arXiv:2612.00595.">
+  <meta name="description" content="Verify quantum Hoare triples and solve quantum predicate formulas locally in WebAssembly. An independent implementation of Prof. Mingsheng Ying’s quantum SAT/SMT algorithm, arXiv:2612.00595.">
   <meta name="theme-color" content="#f6f8f7">
   <meta name="referrer" content="no-referrer">
   <title>QuantumSMT solver · Mingsheng Ying’s algorithm in WebAssembly</title>
   <link rel="icon" href="./mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=gt1">
-  <link rel="stylesheet" href="./construction.css?v=gt1">
-  <link rel="stylesheet" href="./loop.css?v=gt1">
-  <link rel="stylesheet" href="./gate-sizes.css?v=gt1">
-  <script type="module" src="./app.js?v=gt1"></script>
+  <link rel="stylesheet" href="./style.css?v=ds1">
+  <link rel="stylesheet" href="./construction.css?v=ds1">
+  <script type="module" src="./app.js?v=ds1"></script>
 </head>
 <body>
   <svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -66,9 +64,9 @@
       </div>
       <div id="register" hidden>
         <div class="size-field">
-          <label for="n">Qubits <i>n</i></label>
-          <input id="n" type="number" min="1" max="2000000" step="1" required inputmode="numeric" enterkeyhint="go" autocomplete="off" aria-describedby="size-hint">
-          <button type="button" id="run-size" aria-label="Run solver at this size"><svg aria-hidden="true"><use href="#i-play"/></svg>Run</button>
+          <label for="n">Size <i>n</i></label>
+          <input id="n" type="number" min="1" max="192" step="1" required inputmode="numeric" enterkeyhint="go" autocomplete="off" aria-describedby="size-hint">
+          <button type="button" id="run-size" aria-label="Load the example at this size">Load size</button>
         </div>
         <span id="size-hint"></span>
       </div>
@@ -77,32 +75,60 @@
     <div class="workbench">
       <section class="editor" aria-labelledby="editor-label">
         <div class="editor-head">
-          <div class="edtitle"><svg><use href="#i-code"/></svg><h2 id="editor-label">QPF editor</h2><span id="dirty" hidden></span></div>
+          <div class="edtitle"><svg><use href="#i-code"/></svg><h2 id="editor-label">Hoare triple</h2><span id="dirty" hidden></span></div>
           <div class="tools">
-            <button id="restore" aria-label="Reset example"><svg><use href="#i-reset"/></svg></button>
-            <button id="copy" aria-label="Copy formula"><svg><use href="#i-copy"/></svg></button>
-            <button id="save" aria-label="Download QPF"><svg><use href="#i-download"/></svg></button>
+            <button id="restore" aria-label="Reset both inputs"><svg><use href="#i-reset"/></svg></button>
+            <button id="copy" aria-label="Copy editor text"><svg><use href="#i-copy"/></svg></button>
+            <button id="save" aria-label="Download editor text"><svg><use href="#i-download"/></svg></button>
             <button id="share" aria-label="Copy share link"><svg><use href="#i-share"/></svg></button>
           </div>
         </div>
         <div id="backend" role="group" aria-label="Solver backend">
-          <button type="button" data-engine="swta" aria-pressed="true"><strong>SWTA</strong><span></span></button>
+          <button type="button" data-engine="swta" aria-pressed="true"><strong>SWTA / WFA</strong><span></span></button>
           <button type="button" data-engine="matrix" aria-pressed="false"><strong>Matrix</strong><span></span></button>
         </div>
-        <nav id="outline" aria-label="Jump within this program" hidden></nav>
+        <nav id="roles" aria-label="Jump to a part of the Hoare triple">
+          <button data-jump="a" aria-label="Go to the precondition"><i>{A}</i> Pre</button>
+          <button data-jump="p" aria-label="Go to the program"><i>P</i> Program</button>
+          <button data-jump="b" aria-label="Go to the postcondition"><i>{B}</i> Post</button>
+        </nav>
         <div class="edit-area">
           <div id="gutter" aria-hidden="true"></div>
           <div class="viewport">
             <pre id="highlight" aria-hidden="true"></pre>
-            <textarea id="source" aria-labelledby="editor-label" aria-describedby="edit-help" wrap="soft" autocapitalize="off" autocomplete="off" spellcheck="false" autocorrect="off" placeholder="check 0[q] <= I[q];"></textarea>
+            <textarea id="source" aria-labelledby="editor-label" aria-describedby="edit-help" wrap="soft" autocapitalize="off" autocomplete="off" spellcheck="false" autocorrect="off" placeholder="{ 0_q } H[q]; { H[q](0_q) }"></textarea>
           </div>
         </div>
-        <div id="definitions" hidden>
-          <button id="show-body" type="button"><svg aria-hidden="true"><use href="#i-code"/></svg><span>How it runs</span></button>
-          <button id="compare-jump" type="button" aria-controls="sweep" aria-expanded="false" hidden><span>Compare sizes</span><svg aria-hidden="true"><use href="#i-down"/></svg></button>
+        <div id="section3-tools">
+          <div class="symbols" aria-label="Insert a QPF symbol">
+            <button data-insert="⊗" title="Tensor product">⊗</button>
+            <button data-insert="·" title="Scalar multiplication">·</button>
+            <button data-insert="−" title="Difference">−</button>
+            <button data-insert="▷" title="Basis transfer">▷</button>
+            <button data-insert="¬" title="Complement">¬</button>
+            <button data-insert="π" title="Pi">π</button>
+          </div>
+          <button id="desugar" type="button" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#i-code"/></svg>Desugar</button>
         </div>
-        <button id="toggle-sweep" type="button" hidden aria-expanded="false" aria-controls="sweep"><svg aria-hidden="true"><use href="#i-scale"/></svg><span>Compare sizes</span><svg aria-hidden="true"><use href="#i-down"/></svg></button>
-        <section id="sweep" aria-label="Compare register sizes" hidden></section>
+        <div class="sigma-box">
+          <div class="sigma-head">
+            <label for="sigma"><i>Σ</i> Classical constraint <span>Optional</span></label>
+            <div class="tools">
+              <button id="copy-sigma" aria-label="Copy Σ"><svg><use href="#i-copy"/></svg></button>
+              <button id="save-sigma" aria-label="Download Σ"><svg><use href="#i-download"/></svg></button>
+            </div>
+          </div>
+          <textarea id="sigma" rows="2" wrap="soft" autocapitalize="off" autocomplete="off" spellcheck="false" autocorrect="off" placeholder="Empty means true" aria-label="Classical constraint Σ"></textarea>
+          <div class="symbols" aria-label="Insert a constraint symbol">
+            <button data-insert="∧" title="And">∧</button>
+            <button data-insert="∨" title="Or">∨</button>
+            <button data-insert="¬" title="Negation">¬</button>
+            <button data-insert="≤" title="At most">≤</button>
+            <button data-insert="≥" title="At least">≥</button>
+            <button data-insert="≠" title="Different">≠</button>
+            <span id="sigma-help">Real variables</span>
+          </div>
+        </div>
         <div class="editor-foot">
           <span id="engine"><i></i><span>WebAssembly</span></span>
           <div class="run-wrap"><kbd id="shortcut">Ctrl ↵</kbd><button id="run" type="button" aria-keyshortcuts="Control+Enter Meta+Enter"><svg><use href="#i-play"/></svg><span>Run solver</span></button></div>
@@ -120,7 +146,10 @@
       </section>
     </div>
     <aside class="hint" id="edit-help"><svg><use href="#i-light"/></svg><div id="tip"></div></aside>
-    <div id="proc-comparison" hidden></div>
+    <details id="comparison" hidden>
+      <summary>Compare sizes</summary>
+      <section id="sweep" aria-label="Compare example sizes"></section>
+    </details>
     <footer>
       <div><span>Independent WebAssembly demo</span><span class="separator">·</span><a href="https://arxiv.org/abs/2612.00595" target="_blank" rel="noopener">arXiv:2612.00595</a></div>
       <div><span>Runs locally in your browser</span><span class="separator">·</span><a href="./notices.txt" target="_blank" rel="noopener">Licenses</a></div>

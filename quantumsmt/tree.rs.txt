@@ -1,3 +1,4 @@
+//! Small explicit teaching view and Matrix helpers. The solver uses qpf::symbolic.
 //! Bounded gate-level QPF compiler. A term starts as an edge to a shared
 //! binary tree. Tensor interleaves variables. A local matrix unit reroutes
 //! selected branches. Neither operation needs a 2^n array of amplitudes.
@@ -8,7 +9,7 @@ use super::{
     normalize::{Coefficient, adjoint_entries},
 };
 use crate::{
-    Complex, Matrix, Nomial, integer,
+    Complex, Matrix, integer,
     swta::{
         automata::Level,
         numbers::{Number, h, integer as exact},
@@ -16,9 +17,8 @@ use crate::{
     },
 };
 use num::{BigRational, Zero};
-use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use z3::ast::{Ast, Bool, Real};
+use z3::ast::{Ast, Real};
 
 #[derive(Clone, Debug, Hash, Eq, PartialEq)]
 struct Edge {
@@ -263,9 +263,6 @@ impl Forest {
             Ok(set)
         };
         let sum = match f.as_ref() {
-            Formula::Indexed(_) => {
-                return Err("Expected a gate-level formula.".into());
-            }
             Formula::Atom(bit, q) => {
                 let register = Register::from([q.clone()]);
                 let edge = self.basis(&register, *bit);
@@ -460,7 +457,7 @@ impl Forest {
     }
 }
 
-pub(super) fn real_number(z: &Number, phase: &mut Option<Real>) -> Complex {
+pub(crate) fn real_number(z: &Number, phase: &mut Option<Real>) -> Complex {
     let (a, b) = z.parts();
     let ratio = |x: &BigRational| {
         Real::from_rational_str(&x.numer().to_string(), &x.denom().to_string())
@@ -521,102 +518,4 @@ impl RootWeights {
         }
         (out, paths)
     }
-}
-
-pub(super) struct Compiled {
-    pub names: Vec<String>,
-    pub count: usize,
-    pub basis: Vec<usize>,
-    pub terms: Vec<Nomial>,
-    pub gram: Matrix,
-    pub form: Matrix,
-    pub assumptions: Vec<Bool>,
-    pub stats: Value,
-    pub gates: Value,
-}
-
-pub(super) fn compile(query: &Query, expanded: usize) -> Result<Compiled, String> {
-    let mut forest = Forest::default();
-    let mut gates = super::GateStats::default();
-    let sum = forest.compile(&query.formula, &mut |f, s| {
-        if let Formula::Apply(op, _, _) = f.as_ref() {
-            gates.record(*op, s.terms.len());
-        }
-        Ok(())
-    })?;
-    let mut gates = gates.report();
-    gates["reused"] = json!(forest.reused);
-    gates["zeroed"] = json!(forest.zeroed);
-    let count = sum.terms.len();
-    let (register, roots, weights, total) = forest.columns(sum, |_, _, _, _| {});
-    let n = register.len();
-    if expanded != total {
-        return Err("SWTA column count differs from the input budget.".into());
-    }
-    let levels = forest.levels(&roots, n);
-    let j = product::columns(&levels).ok_or("Undefined SWTA branch")?;
-    let (raw, contractions) = j.adjoint().product(&j);
-    let g = raw.share_suffixes();
-    let data = g.root_table(roots.len());
-    let mut phase = None;
-    let gram: Matrix = data
-        .iter()
-        .map(|row| row.iter().map(|z| real_number(z, &mut phase)).collect())
-        .collect();
-    let (form, paths) = weights.gdg(&gram);
-    let swta_states = levels.iter().map(|l| l.swta.len()).sum::<usize>() + 1;
-    let rules = levels
-        .iter()
-        .flat_map(|l| &l.swta)
-        .map(Vec::len)
-        .sum::<usize>();
-    let stats = json!({"swta":[swta_states,rules],"J":j.size(),"G":g.size(),"G_raw":raw.size(),
-        "W":[n+1,roots.len()+n-1],"gram_products":contractions,"gdg_products":paths});
-
-    // Only the physical support needed for the witness and the inspector.
-    // G and T have already been computed without flattening any vector.
-    let sparse: Vec<_> = roots
-        .iter()
-        .map(|e| {
-            let mut map = BTreeMap::new();
-            forest.amplitudes(e, 0, &mut map);
-            map
-        })
-        .collect();
-    let basis: Vec<_> = if n <= 3 {
-        (0..1 << n).collect()
-    } else {
-        sparse
-            .iter()
-            .flat_map(|m| m.keys().copied())
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect()
-    };
-    let terms = sparse
-        .iter()
-        .zip(weights.0)
-        .map(|(m, weight)| Nomial {
-            weight,
-            amplitudes: basis
-                .iter()
-                .map(|i| {
-                    m.get(i)
-                        .map_or_else(Complex::zero, |z| real_number(z, &mut phase))
-                })
-                .collect(),
-        })
-        .collect();
-    let assumptions = query.assumptions.clone();
-    Ok(Compiled {
-        gates,
-        names: register.into_iter().collect(),
-        count,
-        basis,
-        terms,
-        gram,
-        form,
-        assumptions,
-        stats,
-    })
 }

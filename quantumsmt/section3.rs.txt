@@ -1,0 +1,275 @@
+//! The named QPF language of §3. The seven introduction rules are
+//! independent of the solver. Branch indices, qubit order and classical
+//! expressions survive parsing, including symbols with no implementation.
+use super::{Parser, Query, Sigma, constraints, tokenize};
+use crate::qpf::{Expr, Formula, Operation};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    rc::Rc,
+};
+use z3::ast::Real;
+mod lower;
+pub(super) mod read;
+mod scalar;
+mod syntax;
+use scalar::Scalar;
+
+type Res<T> = Result<T, String>;
+type Names = BTreeSet<String>;
+
+/// The paper fixes the symbol sets before defining formulas. Custom
+/// declarations extend syntax checking only. No interpretation is guessed.
+#[derive(Clone, Debug)]
+pub struct Signature {
+    // gate -> (qubit arity, classical arity)
+    gates: BTreeMap<String, (usize, usize)>,
+    measurements: BTreeMap<String, (usize, Names)>,
+    functions: BTreeMap<String, usize>,
+    computational: bool,
+}
+impl Default for Signature {
+    fn default() -> Self {
+        let mut s = Self::empty();
+        for name in ["H", "X", "Y", "Z", "S", "T"] {
+            s.gates.insert(name.into(), (1, 0));
+        }
+        for name in ["CNOT", "CZ", "SWAP"] {
+            s.gates.insert(name.into(), (2, 0));
+        }
+        for name in ["R_x", "R_y", "R_z"] {
+            s.gates.insert(name.into(), (1, 1));
+        }
+        s.computational = true;
+        s
+    }
+}
+impl Signature {
+    /// Start with just atoms, arithmetic, addition, tensor and transfer.
+    fn empty() -> Self {
+        Self {
+            gates: BTreeMap::new(),
+            measurements: BTreeMap::new(),
+            functions: BTreeMap::new(),
+            computational: false,
+        }
+    }
+    fn unique(&self, name: &str) -> Res<()> {
+        let valid = name.starts_with(char::is_alphabetic)
+            && name.chars().all(|c| c.is_alphanumeric() || c == '_');
+        if !valid
+            || matches!(
+                name,
+                "I" | "Init0"
+                    | "π"
+                    | "pi"
+                    | "assume"
+                    | "let"
+                    | "check"
+                    | "qubits"
+                    | "def"
+                    | "for"
+                    | "circuit"
+            )
+            || name.starts_with("I_")
+            || name.starts_with("M_")
+            || name.starts_with("M₀")
+            || name.starts_with("M₁")
+            || (self.computational && name == "M")
+            || self.gates.contains_key(name)
+            || self.measurements.contains_key(name)
+            || self.functions.contains_key(name)
+            || self
+                .measurements
+                .keys()
+                .any(|m| name.starts_with(&format!("{m}_")))
+        {
+            return Err(format!("Invalid, reserved or duplicate symbol '{name}'."));
+        }
+        Ok(())
+    }
+    /// Declare a gate with k qubits and p real arguments for syntax checking.
+    pub fn gate(&mut self, name: &str, k: usize, p: usize) -> Res<()> {
+        self.unique(name)?;
+        if k == 0 {
+            return Err("A gate needs at least one qubit.".into());
+        }
+        self.gates.insert(name.into(), (k, p));
+        Ok(())
+    }
+    /// Declare a measurement and its legal outcome labels. The family
+    /// of operators and the completeness proof belong to its interpretation.
+    pub fn measurement(&mut self, name: &str, k: usize, outcomes: &[&str]) -> Res<()> {
+        self.unique(name)?;
+        let labels: Names = outcomes.iter().map(|s| s.to_string()).collect();
+        if k == 0
+            || name.contains('_')
+            || labels.is_empty()
+            || labels.len() != outcomes.len()
+            || labels
+                .iter()
+                .any(|s| s.is_empty() || !s.chars().all(char::is_alphanumeric))
+            || self
+                .gates
+                .keys()
+                .chain(self.functions.keys())
+                .any(|s| s.starts_with(&format!("{name}_")))
+        {
+            return Err(
+                "Provide a measurement name, positive arity and distinct outcome labels.".into(),
+            );
+        }
+        self.measurements.insert(name.into(), (k, labels));
+        Ok(())
+    }
+    /// Declare a real-valued function in the coefficient language.
+    pub fn real_function(&mut self, name: &str, arity: usize) -> Res<()> {
+        self.unique(name)?;
+        self.functions.insert(name.into(), arity);
+        Ok(())
+    }
+    /// Parse exactly one §3 formula under this signature.
+    pub fn parse(&self, source: &str) -> Res<Qpf> {
+        self.parse_on(source, &[])
+    }
+    /// Set the support of the abbreviation 0 := A - A when no adjacent
+    /// operand supplies it. This does not extend any other subformula.
+    pub fn parse_on(&self, source: &str, zero_support: &[&str]) -> Res<Qpf> {
+        let mut names = vec![];
+        for &q in zero_support {
+            if !super::is_name(q)
+                || !q.chars().all(|c| c.is_alphanumeric() || c == '_')
+                || names.iter().any(|x| x == q)
+            {
+                return Err(format!("Expected distinct qubit identifiers, got '{q}'."));
+            }
+            names.push(q.to_owned());
+        }
+        let p = Parser::new(source, tokenize(source));
+        read::parse(p, self, names)
+    }
+}
+
+/// Parse one QPF with the default gate and measurement symbols.
+pub fn parse(source: &str) -> Res<Qpf> {
+    Signature::default().parse(source)
+}
+
+#[derive(Clone, Debug)]
+pub struct Qpf(Rc<Node>);
+#[derive(Debug)]
+struct Node {
+    kind: Kind,
+    qv: Names,
+    cv: Names,
+    depth: usize,
+}
+#[derive(Debug)]
+enum Kind {
+    Atom(usize, String),
+    Scale(Scalar, Qpf),
+    Tensor(Qpf, Qpf),
+    Add(Qpf, Qpf),
+    Transfer(usize, usize, String, Qpf),
+    Gate(String, Vec<Scalar>, Vec<String>, Qpf),
+    Measure(String, String, Vec<String>, Qpf),
+    // Retain common abbreviations for the fast identity and complement
+    // constructors. The syntax export expands them into rules (1)..(7).
+    Identity(Vec<String>),
+    Complement(Qpf),
+}
+impl Qpf {
+    pub fn qv(&self) -> &BTreeSet<String> {
+        &self.0.qv
+    }
+    pub fn cv(&self) -> &BTreeSet<String> {
+        &self.0.cv
+    }
+    pub fn is_closed(&self) -> bool {
+        self.cv().is_empty()
+    }
+    fn new(kind: Kind) -> Res<Self> {
+        use Kind::*;
+        let (qv, mut cv, depth) = match &kind {
+            Atom(_, q) => (Names::from([q.clone()]), Names::new(), 1),
+            Identity(qs) => {
+                distinct(qs)?;
+                (qs.iter().cloned().collect(), Names::new(), 1)
+            }
+            Scale(_, a)
+            | Complement(a)
+            | Transfer(_, _, _, a)
+            | Gate(_, _, _, a)
+            | Measure(_, _, _, a) => (a.qv().clone(), a.cv().clone(), 1 + a.0.depth),
+            Add(a, b) | Tensor(a, b) => {
+                if matches!(kind, Tensor(..))
+                    && let Some(q) = a.qv().intersection(b.qv()).next()
+                {
+                    return Err(format!("§3.1(3) tensor operands share qubit '{q}'"));
+                }
+                (
+                    a.qv().union(b.qv()).cloned().collect(),
+                    a.cv().union(b.cv()).cloned().collect(),
+                    1 + a.0.depth.max(b.0.depth),
+                )
+            }
+        };
+        if depth > 100 {
+            return Err("Execution limit: QPF syntax exceeds 100 layers.".into());
+        }
+        match &kind {
+            Scale(w, _) => w.variables(&mut cv),
+            Transfer(_, _, q, a) => support(std::slice::from_ref(q), a, 5)?,
+            Gate(_, args, qs, a) => {
+                support(qs, a, 6)?;
+                for x in args {
+                    x.variables(&mut cv)
+                }
+            }
+            Measure(_, _, qs, a) => support(qs, a, 7)?,
+            _ => (),
+        }
+        Ok(Self(Rc::new(Node {
+            kind,
+            qv,
+            cv,
+            depth,
+        })))
+    }
+    fn negative(self) -> Res<Self> {
+        Self::new(Kind::Scale(Scalar::neg_one(), self))
+    }
+    fn difference(self, rhs: Qpf) -> Res<Self> {
+        Self::new(Kind::Add(self, rhs.negative()?))
+    }
+    /// Resolve the symbols supported by the exact backend. This step
+    /// never constructs a matrix or iterates over a family of nomials.
+    pub fn query(&self) -> Res<Query> {
+        self.query_with_sigma("")
+    }
+    /// Interpret this predicate subject to a separately supplied classical formula.
+    pub fn query_with_sigma(&self, sigma: &str) -> Res<Query> {
+        self.lower(constraints(sigma)?)
+    }
+    pub fn normalize(&self) -> Res<crate::qpf::NormalForm> {
+        self.query()?.normalize()
+    }
+}
+fn distinct(qs: &[String]) -> Res<()> {
+    let mut seen = BTreeSet::new();
+    for q in qs {
+        if !seen.insert(q) {
+            return Err(format!("qubit '{q}' occurs more than once"));
+        }
+    }
+    Ok(())
+}
+fn support(qs: &[String], a: &Qpf, rule: usize) -> Res<()> {
+    distinct(qs)?;
+    if let Some(q) = qs.iter().find(|q| !a.qv().contains(*q)) {
+        return Err(format!(
+            "§3.1({rule}) qubit '{q}' is absent from the operand"
+        ));
+    }
+    Ok(())
+}

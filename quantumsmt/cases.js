@@ -1,131 +1,147 @@
-import {gatePrograms} from "./loop-cases.js?v=gt1";
-// The numbered problems are adaptations of Mingsheng Ying, arXiv:2612.00595v1.
-const bell = 'let Eplus = CNOT[q,r](H[q](0[q]) @ 0[r]);';
-const minus = 'let Eminus = CNOT[q,r](H[q](1[q]) @ 0[r]);';
-const parity = 'let D = (0[q] @ 0[r]) + (1[q] @ 1[r]);';
-
-function problem52(assumption) {
-  return `assume ${assumption};
-
-${bell}
-${minus}
-let Ze = (0[q] @ 0[r]) - (1[q] @ 1[r]);
-let Xe = Eplus - Eminus;
-
-let A = 1/2 * I[q,r] + 1/4 * (x * Ze + y * Xe);
-let B = 3/4 * I[q,r];
-
-check A <= B;`;
-}
-
-export const samples = [
+// Numbered examples adapted from Prof. Mingsheng Ying, arXiv:2612.00595v1.
+import {algorithms} from './algorithms.js?v=ds1';
+const twoParameters = `{ 1/2 · I_{q,r}
++ 1/4 · (
+    x · ((0_q ⊗ 0_r) − (1_q ⊗ 1_r))
+  + y · (CNOT[q,r](H[q](0_q) ⊗ 0_r)
+         − CNOT[q,r](H[q](1_q) ⊗ 0_r))
+  ) }
+skip;
+{ 3/4 · I_{q,r} }`;
+const paper = [
   {
     id:'square', ref:'5.2', name:'Two parameters on a square',
-    question:'Can any pair of parameters in the unit square violate A ⪯ B?',
-    try:'Add', edit:'assume x + y <= 1;', effect:'to restrict the search to a triangle.',
-    code:problem52('x >= 0 && y >= 0 && x <= 1 && y <= 1')
+    question:'Can any pair in the unit square give a positive expectation?',
+    code:twoParameters, sigma:'x ≥ 0 ∧ y ≥ 0 ∧ x ≤ 1 ∧ y ≤ 1',
+    tip:'Restrict Σ to the triangle.', field:'sigma',
+    target:"x ≤ 1 ∧ y ≤ 1", edit:"x + y ≤ 1"
   },
   {
     id:'triangle', ref:'5.2', name:'Two parameters on a triangle',
-    question:'Does the extra constraint on x + y rule out every counterexample?',
-    try:'Change the upper bound to',edit:'x + y <= 3/2',effect:'and solve again.',
-    code:problem52('x >= 0 && y >= 0 && x + y <= 1')
+    question:'Does the constraint x + y ≤ 1 rule out all counterexamples?',
+    code:twoParameters, sigma:'x ≥ 0 ∧ y ≥ 0 ∧ x + y ≤ 1',
+    tip:'Relax the upper bound in Σ.', field:'sigma',
+    target:"x + y ≤ 1", edit:"x + y ≤ 3/2"
   },
   {
-    id:'point',ref:'5.2',name:'The witness at (1, 1)',
-    question:'Reproduce the entangled witness in Eq. (18) of the paper.',
-    try:'Keep x fixed and set',edit:'y == 0',effect:'to test the boundary.',
-    code:problem52('x == 1 && y == 1')
+    id:'point', ref:'5.2', name:'The witness at (1, 1)',
+    question:'Can we find a witness for the assignment from Eq. (18)?',
+    code:twoParameters, sigma:'x = 1 ∧ y = 1',
+    tip:'Move the point in Σ to the boundary at y = 0.', field:'sigma',
+    target:"y = 1", edit:"y = 0"
   },
   {
-    id:'bell',ref:'3.1',name:'Bell state preparation',
+    id:'bell', ref:'3.1', name:'Bell state preparation',
     question:'Do H and CNOT prepare the Bell state Φ⁺ from |00⟩?',
-    try:'Replace the right side with',edit:'H[q](Eplus)',effect:'to omit the CNOT.',
-    code:`${bell}
-let input = 0[q] @ 0[r];
+    code:`{ 0_q ⊗ 0_r }
 
-# Backward propagation through CNOT, then H
-let before = H[q](CNOT[q,r](Eplus));
+H[q];
+CNOT[q,r];
 
-check input <= before;`
+{ CNOT[q,r](H[q](0_q) ⊗ 0_r) }`, sigma:'',
+    tip:'Omit the CNOT from the preparation circuit.', field:'code',
+    target:"CNOT[q,r];\n", edit:""
   },
   {
-    id:'addition',ref:'3.1',name:'Addition across registers',
-    question:'Is the sum of two local projectors always bounded by the identity?',
-    try:'Replace + with',edit:'@',effect:'to take a tensor product.',
-    code:'check 0[q] + 1[r] <= I[q,r];'
+    id:'addition', ref:'3.1', name:'Addition across registers',
+    question:'Is the sum of two local projectors bounded by the identity?',
+    code:`{ 0_q + 1_r }
+skip;
+{ I_{q,r} }`, sigma:'',
+    tip:'Take the tensor product of the local projectors.', field:'code',
+    target:"+", edit:"⊗"
   },
   {
-    id:'parity',ref:'4.1',name:'Bell parity',
-    question:'Must the two computational-basis outcomes agree for Φ⁺?',
-    try:'Reverse the order with',edit:'check D <= Eplus;',effect:'to test the converse.',
-    code:`${bell}
-${parity}
-
-check Eplus <= D;`
+    id:'parity', ref:'4.1', name:'Bell parity',
+    question:'Must the computational-basis outcomes agree for Φ⁺?',
+    code:`{ CNOT[q,r](H[q](0_q) ⊗ 0_r) }
+skip;
+{ (0_q ⊗ 0_r) + (1_q ⊗ 1_r) }`, sigma:'',
+    tip:'Reverse the inequality.', field:'code',
+    target:null, edit:"{ (0_q ⊗ 0_r) + (1_q ⊗ 1_r) }\nskip;\n{ CNOT[q,r](H[q](0_q) ⊗ 0_r) }"
   },
   {
-    id:'correction',ref:'4.2',name:'Measurement and correction',
+    id:'correction', ref:'4.2', name:'Measurement and correction',
     question:'After measuring q, does a conditional bit flip always reset r to zero?',
-    try:'Replace the second branch with',edit:'M1[q](B)',effect:'to skip the correction.',
-    code:`${bell}
-let B = I[q] @ 0[r];
-let branch0 = M0[q](B);
-let branch1 = M1[q](X[r](B));
+    code:`{ CNOT[q,r](H[q](0_q) ⊗ 0_r) }
 
-check Eplus <= branch0 + branch1;`
+if M[q] = 0 then
+  skip;
+else
+  X[r];
+fi;
+
+{ I_q ⊗ 0_r }`, sigma:'',
+    tip:'Omit the bit flip in the second branch.', field:'code',
+    target:"X[r];", edit:"skip;"
   },
   {
-    id:'measurement',ref:'4.3',name:'Losing coherence',
-    question:'Does measuring q and forgetting the result preserve the Bell predicate?',
-    try:'Reverse the comparison with',edit:'check measured <= Eplus;',effect:'to find a different witness.',
-    code:`${bell}
-let measured = M0[q](Eplus) + M1[q](Eplus);
+    id:'measurement', ref:'4.3', name:'Losing coherence',
+    question:'Does the initial Bell predicate lie below its image after measuring q and forgetting the result?',
+    code:`{ CNOT[q,r](H[q](0_q) ⊗ 0_r) }
 
-check Eplus <= measured;`
+if M[q] = 0 then
+  skip;
+else
+  skip;
+fi;
+
+{ CNOT[q,r](H[q](0_q) ⊗ 0_r) }`, sigma:'',
+    tip:'Reverse the comparison to get a different witness.', field:'code',
+    target:null, edit:"{ M_0[q](CNOT[q,r](H[q](0_q) ⊗ 0_r))\n + M_1[q](CNOT[q,r](H[q](0_q) ⊗ 0_r)) }\nskip;\n{ CNOT[q,r](H[q](0_q) ⊗ 0_r) }"
   },
   {
-    id:'flag',ref:'4.4',name:'A flag and a second Bell pair',
-    question:'Does parity hold in both flag branches? Here F is a second Bell projector.',
-    try:'Swap D for',edit:'Eplus',effect:'in the final check.',
-    code:`${bell}
-${minus}
-${parity}
-let F = CNOT[u,v](H[u](0[u]) @ 0[v]);
-let flag = (0[s] @ Eplus) + (1[s] @ Eminus);
-
-check flag @ F <= (I[s] @ D) @ F;`
+    id:'flag', ref:'4.4', name:'A flag and a second Bell pair',
+    question:'Does even parity hold in both branches? F is a second Bell projector, with identity on all additional qubits.',
+    code:`{ ((0_s ⊗ CNOT[q,r](H[q](0_q) ⊗ 0_r))
+ + (1_s ⊗ CNOT[q,r](H[q](1_q) ⊗ 0_r)))
+⊗ CNOT[u,v](H[u](0_u) ⊗ 0_v) }
+skip;
+{ (I_s ⊗ ((0_q ⊗ 0_r) + (1_q ⊗ 1_r)))
+  ⊗ CNOT[u,v](H[u](0_u) ⊗ 0_v) }`, sigma:'',
+    tip:'Replace even parity by the stricter Φ⁺ predicate.', field:'code',
+    target:"((0_q ⊗ 0_r) + (1_q ⊗ 1_r))", edit:"CNOT[q,r](H[q](0_q) ⊗ 0_r)"
   },
   {
-    id:'signed',ref:'4.5',name:'Signed normalization',
-    question:'Can this signed sum be bounded by the projector onto |1⟩?',
-    try:'Also check',edit:'check 1[q] <= A;', effect:'to establish equality.',
-    code:`let A = H[q](0[q]) + H[q](1[q]) - 0[q];
-
-check A <= 1[q];`
+    id:'signed', ref:'4.5', name:'Signed normalization',
+    question:'Is the signed sum bounded by the projector onto |1⟩?',
+    code:`{ H[q](0_q) + H[q](1_q) − 0_q }
+skip;
+{ 1_q }`, sigma:'',
+    tip:'Test the opposite inequality to establish equality.', field:'code',
+    target:null, edit:"{ 1_q }\nskip;\n{ H[q](0_q) + H[q](1_q) − 0_q }"
   },
   {
-    id:'entangled',ref:'5.1',name:'An entangled witness',
+    id:'entangled', ref:'5.1', name:'An entangled witness',
     question:'Can a quantum state have Bell overlap greater than one half?',
-    try:'Raise the threshold to',edit:'I[q,r]',effect:'and test strict positivity.',
-    code:`${bell}
-let C = Eplus - 1/2 * I[q,r];
-
-check C;`
-  },
-  ...gatePrograms
+    code:`{ CNOT[q,r](H[q](0_q) ⊗ 0_r) }
+skip;
+{ 1/2 · I_{q,r} }`, sigma:'',
+    tip:'Raise the threshold to one.', field:'code',
+    target:"1/2 · I_{q,r}", edit:"I_{q,r}"
+  }
 ];
-
-// These edits change the source, never the answer. The WASM engine is
-// called on the new text in exactly the same way as a manual edit.
-export function variation(s) {
-  if(s.target)return s.code.replace(s.target,s.replacement||s.edit);
-  if (s.id === 'square') return s.code.replace(';',';\n'+s.edit);
-  const target={
-    triangle:'x + y <= 1', point:'y == 1', bell:'<= before', addition:'+', parity:'check Eplus <= D;',
-    correction:'M1[q](X[r](B))', measurement:'check Eplus <= measured;', flag:'I[s] @ D',
-    signed:'check A <= 1[q];', entangled:'1/2 * I[q,r]'
-  };
-  const edit=s.id==='bell'?'<= '+s.edit:s.id==='flag'?'I[s] @ '+s.edit:s.edit;
-  return s.code.replace(target[s.id],edit);
+// Example 4.4 permits an arbitrary disjoint predicate F. Add explicit
+// identity factors to the second Bell projector to demonstrate sharing.
+const flag=paper.find(s=>s.id==='flag');
+Object.assign(flag,{
+  n:5,min:5,max:192,sizes:[5,8,16,32,128],
+  generate(n){
+    if(!Number.isInteger(n)||n<this.min||n>this.max)throw RangeError('Choose n from 5 to 192.');
+    const names=Array.from({length:n-5},(_,i)=>'w'+(i+6));
+    const extra=names.length?' ⊗ I_{'+names.join(',')+'}':'';
+    const f='CNOT[u,v](H[u](0_u) ⊗ 0_v)';
+    return {code:this.code.replaceAll(f,f+extra),qubits:n};
+  }
+});
+export const samples=[...paper,...algorithms];
+export function example(s,n=s.n){
+  return s.generate?{...s,...s.generate(n),n}:s;
+}
+// Edits are applied visibly, then sent through the same two input fields.
+export function variation(s){
+  const out={code:s.code,sigma:s.sigma,n:s.n};
+  const field=s.field||'code';
+  out[field]=s.target===null?s.edit:out[field].replace(s.target,s.edit);
+  return out;
 }

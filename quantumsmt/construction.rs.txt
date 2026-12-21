@@ -83,8 +83,8 @@ fn gate_name(op: Operation) -> String {
         Operation::Cnot => "CNOT".into(),
         Operation::Cz => "CZ".into(),
         Operation::Swap => "SWAP".into(),
-        Operation::Transfer { to, from } if to == from => format!("M{to}"),
-        Operation::Transfer { to, from } => format!("[{to}>{from}]"),
+        Operation::Measure(m) => format!("M_{m}"),
+        Operation::Transfer { to, from } => format!("[{to} ▷ {from}]"),
         _ => format!("{op:?}"),
     }
 }
@@ -94,10 +94,14 @@ fn operation(f: &Expr, ids: &HashMap<ExprId, usize>) -> Value {
     let reference = |e: &Expr| ids[&Rc::as_ptr(e)];
     match f.as_ref() {
         Formula::Atom(bit, q) => {
-            json!({"op":"basis","label":format!("{bit}[{q}]"),"bit":bit,"inputs":[]})
+            json!({"op":"basis","label":format!("{bit}_{q}"),"bit":bit,"inputs":[]})
         }
         Formula::Identity(names) => {
-            json!({"op":"identity","label":format!("I[{}]",names.join(",")),"inputs":[]})
+            let label = match names.as_slice() {
+                [q] => format!("I_{q}"),
+                _ => format!("I_{{{}}}", names.join(",")),
+            };
+            json!({"op":"identity","label":label,"inputs":[]})
         }
         Formula::Scale(w, a) => {
             json!({"op":"scale","label":"Scale","factor":polynomial(w),"inputs":[reference(a)]})
@@ -121,11 +125,13 @@ fn operation(f: &Expr, ids: &HashMap<ExprId, usize>) -> Value {
                 })
                 .collect();
             let name = gate_name(*op);
-            json!({"op":"apply","label":format!("{name}[{}]",targets.join(",")),"gate":name,
+            let label = if matches!(op, Operation::Transfer { .. }) {
+                format!("{name}_{}", targets[0])
+            } else {
+                format!("{name}[{}]", targets.join(","))
+            };
+            json!({"op":"apply","label":label,"gate":name,
              "targets":targets,"entries":entries,"inputs":[reference(a)]})
-        }
-        Formula::Indexed(_) => {
-            unreachable!("Only gate QPFs are recorded")
         }
     }
 }
@@ -259,7 +265,6 @@ fn inputs(
             }
             unreachable!("A gate has one input per expanded term")
         }
-        _ => unreachable!("Only gate QPFs are recorded"),
     }
 }
 
@@ -290,17 +295,10 @@ pub(in crate::qpf) fn build(query: &Query, depth: usize, expanded: usize) -> Res
     let mut previous = vec![];
     let mut remaining = MAX_DISPLAYED_ENTRIES;
     let mut rule_budget = MAX_TOTAL_RULES;
-    let mut result = json!({"status":"BUILT","order":query.order_check});
+    let mut result = json!({"status":"BUILT"});
     for (expr, sum) in nodes {
         let last = Rc::ptr_eq(&expr, &query.formula);
         let mut frame = operation(&expr, &ids);
-        let names: Vec<_> = query
-            .definitions
-            .iter()
-            .filter(|(_, e)| Rc::ptr_eq(e, &expr))
-            .map(|(name, _)| name)
-            .collect();
-        frame["names"] = json!(names);
         frame["terms"] = json!(sum.terms.len());
         let mut map = OriginMap {
             missing: missing(&sum.register, &sum),
@@ -335,8 +333,8 @@ pub(in crate::qpf) fn build(query: &Query, depth: usize, expanded: usize) -> Res
                 .map(|root| column(&forest, root, &mut remaining))
                 .collect::<Result<Vec<_>, _>>()?,
         );
-        // W has a single state at every level. Expose the unit suffix
-        // explicitly for teaching, while the solver stores just the root.
+        // The teaching view gives each column one root color. The actual
+        // solver uses a separate language of binary color words.
         let mut wfa = vec![Value::Array(weights.0.iter().map(polynomial).collect())];
         wfa.extend((1..n).map(|_| json!(["1"])));
         frame["wfa"] = Value::Array(wfa);
@@ -367,6 +365,28 @@ pub(in crate::qpf) fn build(query: &Query, depth: usize, expanded: usize) -> Res
                             .collect()
                     })
                     .collect();
+                // The inspector can extend a missing bit at an intermediate
+                // gate, hence its column order may differ from the solver.
+                // Never pair a sampled T entry with the wrong list of factors.
+                let mut symbolic = query.normalize()?.gdg()?;
+                let mut aligned = true;
+                'check: for (i, row) in exact.iter().enumerate() {
+                    let d = symbolic.entry("D", i as u64, i as u64)?;
+                    if d.re.eq(&weights.0[i]).simplify().as_bool() != Some(true) {
+                        aligned = false;
+                        break;
+                    }
+                    for (j, value) in row.iter().enumerate() {
+                        let z = symbolic.entry("G", i as u64, j as u64)?;
+                        if z.re.eq(&value.re).simplify().as_bool() != Some(true)
+                            || z.im.eq(&value.im).simplify().as_bool() != Some(true)
+                        {
+                            aligned = false;
+                            break 'check;
+                        }
+                    }
+                }
+                result["aligned"] = json!(aligned);
                 let (form, _) = weights.gdg(&exact);
                 result["form"] = json!(
                     form.iter()

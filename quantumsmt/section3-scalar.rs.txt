@@ -1,0 +1,196 @@
+//! Real syntax is kept until interpretation so cv records occurrences,
+//! even in x^0, x - x or a gate angle that has no exact implementation.
+use super::*;
+use num::{BigRational as Rat, One, ToPrimitive, Zero};
+use std::fmt;
+use z3::ast::Ast;
+
+#[derive(Debug, Clone)]
+pub(super) enum Scalar {
+    Number(String),
+    Pi,
+    Variable(String),
+    Function(String, Vec<Self>),
+    Neg(Box<Self>),
+    Binary(char, Box<Self>, Box<Self>),
+    Power(Box<Self>, u32),
+}
+pub(super) fn args(list: &[Scalar]) -> String {
+    list.iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+impl fmt::Display for Scalar {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        use Scalar::*;
+        match self {
+            Number(s) | Variable(s) => f.write_str(s),
+            Pi => f.write_str("π"),
+            Function(n, a) => write!(f, "{n}({})", args(a)),
+            Neg(a) => write!(f, "(-{a})"),
+            Binary(op, a, b) => write!(f, "({a} {op} {b})"),
+            Power(a, n) => write!(f, "({a}^{n})"),
+        }
+    }
+}
+fn number(s: &str) -> Rat {
+    if let Some((a, b)) = s.split_once('.') {
+        Rat::new(
+            format!("{a}{b}").parse().unwrap(),
+            num::BigInt::from(10u8).pow(b.len() as u32),
+        )
+    } else {
+        Rat::from_integer(s.parse().unwrap())
+    }
+}
+fn rational(n: &Rat) -> Res<Real> {
+    Real::from_rational_str(&n.numer().to_string(), &n.denom().to_string())
+        .ok_or_else(|| "Invalid rational coefficient.".into())
+}
+impl Scalar {
+    pub fn neg_one() -> Self {
+        Self::Neg(Box::new(Self::Number("1".into())))
+    }
+    pub fn variables(&self, v: &mut Names) {
+        use Scalar::*;
+        match self {
+            Variable(n) => {
+                v.insert(n.clone());
+            }
+            Number(_) | Pi => (),
+            Function(_, args) => {
+                for a in args {
+                    a.variables(v)
+                }
+            }
+            Neg(a) | Power(a, _) => a.variables(v),
+            Binary(_, a, b) => {
+                a.variables(v);
+                b.variables(v);
+            }
+        }
+    }
+    pub fn literal_zero(&self) -> bool {
+        matches!(self,Self::Number(t) if t=="0")
+    }
+    // A closed affine multiple of pi is represented by (a,b) for a+b*pi.
+    // Never approximate pi or treat it as an unconstrained SMT variable.
+    fn affine(&self) -> Option<(Rat, Rat)> {
+        use Scalar::*;
+        let zero = Rat::zero();
+        let out = match self {
+            Number(s) => (number(s), zero),
+            Pi => (zero, Rat::one()),
+            Variable(_) | Function(..) => return None,
+            Neg(a) => {
+                let (x, y) = a.affine()?;
+                (-x, -y)
+            }
+            Power(a, n) => {
+                // A gate angle or denominator must be closed even under ^0.
+                let (x, y) = a.affine()?;
+                if *n == 0 {
+                    return Some((Rat::one(), zero));
+                }
+                if *n == 1 {
+                    return Some((x, y));
+                }
+                if !y.is_zero() || *n > 64 {
+                    return None;
+                }
+                (x.pow(*n as i32), zero)
+            }
+            Binary(op, a, b) => {
+                let (x, y) = a.affine()?;
+                let (u, v) = b.affine()?;
+                match op {
+                    '+' => (x + u, y + v),
+                    '-' => (x - u, y - v),
+                    '*' if y.is_zero() || v.is_zero() => (&x * &u, x * v + y * u),
+                    '/' if v.is_zero() && !u.is_zero() => (x / &u, y / u),
+                    _ => return None,
+                }
+            }
+        };
+        [&out.0, &out.1]
+            .iter()
+            .all(|v| v.numer().bits().max(v.denom().bits()) <= 16384)
+            .then_some(out)
+    }
+    pub fn is_zero_constant(&self) -> bool {
+        self.affine()
+            .is_some_and(|(a, b)| a.is_zero() && b.is_zero())
+    }
+    pub fn pi_over_four_units(&self) -> Option<u8> {
+        let (x, y) = self.affine()?;
+        let turns = y * num::BigInt::from(4u8);
+        if !x.is_zero() || !turns.is_integer() {
+            return None;
+        }
+        Some(
+            (turns.to_integer() % num::BigInt::from(8))
+                .to_i32()?
+                .rem_euclid(8) as u8,
+        )
+    }
+    /// Also bound left-associated chains. The Pratt recursion limit on
+    /// parenthesized input alone does not bound the resulting tree.
+    pub fn depth(&self) -> usize {
+        use Scalar::*;
+        match self {
+            Number(_) | Pi | Variable(_) => 1,
+            Neg(a) | Power(a, _) => 1 + a.depth(),
+            Function(_, args) => 1 + args.iter().map(Self::depth).max().unwrap_or(0),
+            Binary(_, a, b) => 1 + a.depth().max(b.depth()),
+        }
+    }
+    pub fn lower(&self, vars: &mut BTreeMap<String, Real>) -> Res<Real> {
+        use Scalar::*;
+        match self {
+            Number(s) => rational(&number(s)),
+            Pi => Err(concat!(
+                "Unsupported interpretation: π is allowed in exact rotation angles. ",
+                "The coefficient solver needs real polynomials over rational constants."
+            )
+            .into()),
+            Function(name, _) => Err(format!(
+                "Unsupported interpretation: no exact real implementation for '{name}'."
+            )),
+            Variable(n) => Ok(vars
+                .entry(n.clone())
+                .or_insert_with(|| Real::new_const(n.as_str()))
+                .clone()),
+            Neg(a) => Ok(-a.lower(vars)?),
+            Power(a, n) => {
+                // Even x^0 records x as a classical variable.
+                let value = a.lower(vars)?;
+                Ok(if *n == 0 {
+                    crate::integer(1)
+                } else {
+                    value.power(crate::integer(i64::from(*n)))
+                })
+            }
+            Binary('/', a, b) => {
+                let x = a.lower(vars)?;
+                let (den, _) = b.affine().filter(|(_, z)| z.is_zero()).ok_or(
+                    "Unsupported interpretation: the denominator must be a nonzero rational constant."
+                )?;
+                if den.is_zero() {
+                    return Err("rational denominator is zero".into());
+                }
+                Ok((x * rational(&den.recip())?).simplify())
+            }
+            Binary(op, a, b) => {
+                let x = a.lower(vars)?;
+                let y = b.lower(vars)?;
+                Ok(match op {
+                    '+' => x + y,
+                    '-' => x - y,
+                    '*' => x * y,
+                    _ => unreachable!(),
+                })
+            }
+        }
+    }
+}

@@ -1,4 +1,9 @@
-//! Exact QSMT for a sum of weighted, full-register rank-one terms.
+//! Quantum predicate solver. The default QPF API is [`qpf::normalize_symbolic`]
+//! for J and D, or [`qpf::compile_symbolic`] for the full symbolic GDG.
+//! Both use a shared family of amplitude trees and a diagonal weight series.
+//!
+//! The lower-level [`solve`] interface takes an explicit list supplied by
+//! the caller. It is retained for the Matrix backend and reference tests.
 //!
 //! Give Z3 real parameters and quantifier-free polynomial constraints.
 //! Weights and the real and imaginary parts of amplitudes are real
@@ -17,7 +22,7 @@ fn integer(value: i64) -> Real {
     Real::from_rational(value, 1)
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Hash, Eq, PartialEq)]
 pub struct Complex {
     pub re: Real,
     pub im: Real,
@@ -165,7 +170,7 @@ enum Step {
 // At a negative pivot a, multiplying denominators by -num(a) preserves
 // that invariant. Sign tests on numerators are the polynomial guards of
 // Figs. 5–6. The earlier pivot tests are retained, even after cancellation.
-#[derive(Clone)]
+#[derive(Clone, Hash, Eq, PartialEq)]
 struct Entry {
     num: Complex,
     den: Real,

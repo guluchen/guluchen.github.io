@@ -8,23 +8,26 @@ const ready = createQuantumSMT({
 });
 ready.then(() => postMessage({type:"ready"})).catch(() => postMessage({type:"load-error"}));
 onmessage = async ({data}) => {
-  const {source,id,backend} = data;
+  const {source,sigma,id,backend} = data;
   let engine;
   try { engine = await ready; } catch { return; }
-  if (typeof source !== "string" || source.includes("\x00")) {
-    postMessage({type:"done",id,result:{status:"ERROR",message:"Unexpected null character."},ms:0});
-    return;
-  }
-  if (new TextEncoder().encode(source).byteLength > 16384) {
-    postMessage({type:"done",id,result:{status:"UNKNOWN",message:"Demo limit: 16 KiB of source."},ms:0});
-    return;
+  for (const [field,text] of Object.entries({source,sigma})) {
+    const name=field==='source'?'C':'Σ';
+    if (typeof text!=='string'||text.includes('\x00')) {
+      postMessage({type:"done",id,result:{status:"ERROR",field,message:name+" must be text without null characters."},ms:0});
+      return;
+    }
+    if (new TextEncoder().encode(text).byteLength > 16384) {
+      postMessage({type:"done",id,result:{status:"LIMIT",field,message:name+" exceeds the 16 KiB input limit."},ms:0});
+      return;
+    }
   }
   postMessage({type:"started", id});
   const start = performance.now();
   try {
-    const ptr = backend==="gate-window"?
-      engine.ccall("qsmt_gate_window","number",["string","number"],[source,data.first]):
-      engine.ccall(backend==="construction"?"qsmt_construction":backend==="matrix"?"qsmt_matrix":"qsmt_solve","number",["string"],[source]);
+    const entry={swta:'qsmt_solve',matrix:'qsmt_matrix',syntax:'qsmt_syntax',construction:'qsmt_construction'}[backend];
+    if(!entry)throw Error("Unknown request.");
+    const ptr=engine.ccall(entry,"number",["string","string"],[source,sigma]);
     if (!ptr) throw new Error("Missing result");
     let result;
     try { result = JSON.parse(engine.UTF8ToString(ptr)); }

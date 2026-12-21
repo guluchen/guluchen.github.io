@@ -1,0 +1,211 @@
+//! Export just the seven rules of Definition 3.1. Shared subformulas
+//! point to earlier nodes. No computations on J, G or T are performed.
+use super::*;
+
+#[derive(Default)]
+struct Table {
+    rows: Vec<Value>,
+    cache: HashMap<*const Node, usize>,
+}
+impl Table {
+    fn emit(&mut self, mut v: Value, qs: &Names, cv: &Names) -> usize {
+        let i = self.rows.len();
+        v["id"] = json!(i);
+        v["qv"] = json!(qs);
+        v["cv"] = json!(cv);
+        self.rows.push(v);
+        i
+    }
+    fn atom(&mut self, b: usize, q: &str) -> usize {
+        self.emit(
+            json!({"rule":1,"op":"atom","bit":b,"qubit":q,"inputs":[]}),
+            &Names::from([q.to_owned()]),
+            &Names::new(),
+        )
+    }
+    fn identity(&mut self, qs: &[String]) -> usize {
+        let qv = qs.iter().cloned().collect();
+        let (rule, op, l, r) = if qs.len() == 1 {
+            (4, "add", self.atom(0, &qs[0]), self.atom(1, &qs[0]))
+        } else {
+            let (a, b) = qs.split_at(qs.len() / 2);
+            (3, "tensor", self.identity(a), self.identity(b))
+        };
+        self.emit(
+            json!({"rule":rule,"op":op,"inputs":[l,r]}),
+            &qv,
+            &Names::new(),
+        )
+    }
+    fn visit(&mut self, x: &Qpf) -> usize {
+        let key = Rc::as_ptr(&x.0);
+        if let Some(i) = self.cache.get(&key) {
+            return *i;
+        }
+        let qv = x.qv();
+        let cv = x.cv();
+        let i = match &x.0.kind {
+            Kind::Atom(b, q) => self.atom(*b, q),
+            Kind::Scale(w, a) => {
+                let id = self.visit(a);
+                self.emit(
+                    json!({"rule":2,"op":"scale","coefficient":w.to_string(),"inputs":[id]}),
+                    qv,
+                    cv,
+                )
+            }
+            Kind::Tensor(a, b) | Kind::Add(a, b) => {
+                let (rule, op) = if matches!(x.0.kind, Kind::Add(..)) {
+                    (4, "add")
+                } else {
+                    (3, "tensor")
+                };
+                let ids = [self.visit(a), self.visit(b)];
+                self.emit(json!({"rule":rule,"op":op,"inputs":ids}), qv, cv)
+            }
+            Kind::Transfer(i, j, q, a) => {
+                let id = self.visit(a);
+                self.emit(
+                    json!({"rule":5,"op":"transfer","to":i,"from":j,"qubit":q,"inputs":[id]}),
+                    qv,
+                    cv,
+                )
+            }
+            Kind::Gate(g, args, qs, a) => {
+                let id = self.visit(a);
+                let terms = args.iter().map(ToString::to_string).collect::<Vec<_>>();
+                self.emit(json!({"rule":6,"op":"gate","symbol":g,"arguments":terms,"qubits":qs,"inputs":[id]}),qv,cv)
+            }
+            Kind::Measure(m, out, qs, a) => {
+                let id = self.visit(a);
+                self.emit(json!({"rule":7,"op":"measurement","symbol":m,"outcome":out,"qubits":qs,"inputs":[id]}),qv,cv)
+            }
+            Kind::Identity(qs) => self.identity(qs),
+            Kind::Complement(a) => {
+                let id = self.visit(a);
+                let i = self.identity(&qv.iter().cloned().collect::<Vec<_>>());
+                let j = self.emit(
+                    json!({"rule":2,"op":"scale","coefficient":"(-1)","inputs":[id]}),
+                    qv,
+                    cv,
+                );
+                self.emit(json!({"rule":4,"op":"add","inputs":[i,j]}), qv, cv)
+            }
+        };
+        self.cache.insert(key, i);
+        i
+    }
+}
+impl Qpf {
+    /// JSON syntax DAG. Every node records its formation rule, input IDs,
+    /// qubit support and syntactically occurring classical variables.
+    pub fn syntax(&self) -> Value {
+        let mut tbl = Table::default();
+        let root = tbl.visit(self);
+        json!({"qv":self.qv(),"cv":self.cv(),"closed":self.is_closed(),"root":root,"nodes":tbl.rows})
+    }
+}
+impl Qpf {
+    /// Include the status of the built-in interpretation. Syntax remains
+    /// available for declared symbols that have no exact implementation.
+    pub fn inspect(&self) -> Value {
+        self.details(Sigma::default(), "")
+    }
+
+    pub fn inspect_with_sigma(&self, sigma: &str) -> Res<Value> {
+        Ok(self.details(constraints(sigma)?, sigma))
+    }
+    fn details(&self, sigma: Sigma, source: &str) -> Value {
+        let mut data = self.syntax();
+        data["core"] = json!(self.core_text());
+        data["sigma"] = json!(source);
+        data["sigmaVariables"] = json!(sigma.parameters.keys().collect::<Vec<_>>());
+        if let Err(reason) = self.lower(sigma) {
+            data["unsupported"] = json!(reason);
+        }
+        data
+    }
+}
+
+// Only presentation expands identity and complement abbreviations.
+struct Writer(String);
+impl Writer {
+    fn put(&mut self, s: &str) -> Option<()> {
+        if self.0.len() + s.len() > 16384 {
+            return None;
+        }
+        self.0.push_str(s);
+        Some(())
+    }
+    fn visit(&mut self, q: &Qpf, depth: usize) -> Option<()> {
+        if depth > 90 {
+            return None;
+        }
+        match &q.0.kind {
+            Kind::Atom(b, name) => self.put(&format!("{b}_{name}")),
+            Kind::Scale(w, a) => {
+                self.put(&format!("({w} · "))?;
+                self.visit(a, depth + 1)?;
+                self.put(")")
+            }
+            Kind::Add(a, b) | Kind::Tensor(a, b) => {
+                self.put("(")?;
+                self.visit(a, depth + 1)?;
+                self.put(if matches!(q.0.kind, Kind::Add(..)) {
+                    " + "
+                } else {
+                    " ⊗ "
+                })?;
+                self.visit(b, depth + 1)?;
+                self.put(")")
+            }
+            Kind::Identity(qs) => self.identity(qs),
+            Kind::Complement(a) => {
+                self.put("(")?;
+                self.identity(&a.qv().iter().cloned().collect::<Vec<_>>())?;
+                self.put(" + ((-1) · ")?;
+                self.visit(a, depth + 1)?;
+                self.put("))")
+            }
+            Kind::Transfer(i, j, name, a) => {
+                self.put(&format!("[{i} ▷ {j}]_{name}("))?;
+                self.visit(a, depth + 1)?;
+                self.put(")")
+            }
+            Kind::Gate(name, args, qs, a) => {
+                self.put(name)?;
+                if !args.is_empty() {
+                    self.put(&format!("({})", scalar::args(args)))?;
+                }
+                self.put(&format!("[{}](", qs.join(",")))?;
+                self.visit(a, depth + 1)?;
+                self.put(")")
+            }
+            Kind::Measure(name, label, qs, a) => {
+                self.put(&format!("{name}_{label}[{}](", qs.join(",")))?;
+                self.visit(a, depth + 1)?;
+                self.put(")")
+            }
+        }
+    }
+    fn identity(&mut self, qs: &[String]) -> Option<()> {
+        if let [q] = qs {
+            return self.put(&format!("(0_{q} + 1_{q})"));
+        }
+        let (l, r) = qs.split_at(qs.len() / 2);
+        self.put("(")?;
+        self.identity(l)?;
+        self.put(" ⊗ ")?;
+        self.identity(r)?;
+        self.put(")")
+    }
+}
+impl Qpf {
+    /// A single formula with only the seven §3 constructors. Very large
+    /// expansions are available only in DAG form via syntax().
+    pub fn core_text(&self) -> Option<String> {
+        let mut out = Writer(String::new());
+        out.visit(self, 0)?;
+        Some(out.0)
+    }
+}

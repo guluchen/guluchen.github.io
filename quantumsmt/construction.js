@@ -1,6 +1,6 @@
 // All coefficients, branch weights, color assignments and Gram entries
 // come from Rust. These functions only select paths and typeset the data.
-import {esc, icon, num, compact, complex, fraction, vector, assignments, machineTable} from './render.js?v=gt1';
+import {esc, icon, num, compact, complex, fraction, vector, assignments, machineTable} from './render.js?v=ds1';
 
 const word=(x,n)=>x.toString(2).padStart(n,'0');
 const ket=(x,n)=>'|'+word(x,n)+'⟩';
@@ -79,15 +79,14 @@ function column(f,c){
 }
 
 
-function label(f,last,order){
-  if(last&&order)return 'Difference A − B';
+function label(f){
   const title={basis:'Basis '+f.label,identity:'Identity '+f.label,apply:f.label,
     scale:f.factor==='-1'?'Negate weights':'Scale weights',add:'Add terms',tensor:'Tensor product',complement:'Complement'}[f.op];
-  return (f.names.length?f.names.join(' = ')+' · ':'')+title;
+  return title;
 }
 function formula(data,i){
   const f=data.frames[i];
-  const [a,b]=f.inputs.map(j=>go(j,'Step '+(j+1)+(data.frames[j].names.length?' · '+esc(data.frames[j].names[0]):'')));
+  const [a,b]=f.inputs.map(j=>go(j,'Step '+(j+1)));
   let body;
   switch(f.op){
     case 'add':body=a+' + '+b;break;
@@ -97,7 +96,7 @@ function formula(data,i){
     case 'apply':body=code(f.label)+'('+a+')';break;
     default:body=code(f.label)+' = '+(f.op==='basis'?kernel(f.bit,f.bit):'∑<sub>x</sub> '+kernel('x','x'));
   }
-  const prefix=f.names.map(s=>code(s)+' = ').join('')+(i===data.frames.length-1&&data.order?'C = A − B = ':'');
+  const prefix=i===data.frames.length-1?'C = ':'';
   return '<div class="ac-formula">'+prefix+body+'</div>';
 }
 function describe(f){
@@ -112,7 +111,7 @@ function describe(f){
       if(f.gate==='H')return 'Replace the branch amplitudes '+math('(a, b)')+' by '+math(fraction('(a + b, a − b)','√2'))+'. This factor stays in the vector. Its outer-product weight is unchanged.';
       if(f.gate==='CNOT')return 'Swap the 0 and 1 branches of '+code(f.targets[1])+' when '+code(f.targets[0])+' is 1. Keep the outer-product weight.';
       if(f.gate==='Z')return 'Negate amplitudes with '+code(f.targets[0])+' = 1. The weight stays fixed. A probability factor enters through a separate scaling step.';
-      if(/^M[01]$/.test(f.gate))return 'Keep the '+f.gate[1]+' branch of '+code(f.targets[0])+' and set the other amplitudes to zero. Leave the weight unchanged.';
+      if(/^M_?[01]$/.test(f.gate))return 'Keep the '+f.gate.slice(-1)+' branch of '+code(f.targets[0])+' and set the other amplitudes to zero. Leave the weight unchanged.';
       if(f.gate.startsWith('['))return 'Move the selected input amplitudes to the indicated output branch. All other branches vanish. Keep the weight.';
       return 'Apply the adjoint of '+code(f.label)+' to each column. The local action below gives the new branch amplitudes. Keep the weight.';
   }
@@ -386,8 +385,9 @@ function gram(data,i,j){
 }
 function contraction(data,r,i,j){
   const f=data.frames.at(-1), m=r.matrices, n=f.vectors.length;
-  const gs=data.gram, t=m?.T?.[i]?.[j], symbolicT=data.form?.[i]?.[j];
-  const params=m?.values.length;
+  const aligned=data.aligned!==false&&m?.D?.length===n;
+  const gs=data.gram, t=aligned?m?.T?.[i]?.[j]:null, symbolicT=data.form?.[i]?.[j];
+  const params=aligned&&m.values.length;
   const at=params?(r.status==='SAT'?'Witness assignment':'Last excluded assignment'):'';
   const products=[];
   const rows=f.vectors.map((_,k)=>{
@@ -416,8 +416,8 @@ function contraction(data,r,i,j){
     <div class="ac-factors">${math(result+' = ∑<sub>k</sub> '+sub('G',(i+1)+', k')+' W(κ<sub>k</sub>) '+sub('G','k, '+(j+1)))}</div>
     ${params?`<p>The WFA keeps the variables symbolic. Z3 chooses values that satisfy the assumptions.</p><div class="ac-params">${at} ${assignments(m.values)}</div>`:''}
     ${tabulate(['k',math(sub('G',(i+1)+', k')),math('W(κ<sub>k</sub>)'),...(params?['At sample']:[]),math(sub('G','k, '+(j+1)))],rows,'ac-t')}
-    ${symbolicT&&params?`<div class="ac-factors">Before substitution &nbsp; ${math(result+' = '+symbolic(symbolicT))}</div>`:''}
-    ${t?out:!m?'<p>The assumptions have no solution. There is no evaluated T.</p>':'<p>The evaluated matrix preview contains only the first '+m.T.length+' rows and columns.</p>'}
+    ${symbolicT&&(params||!aligned)?`<div class="ac-factors">Before substitution &nbsp; ${math(result+' = '+symbolic(symbolicT))}</div>`:''}
+    ${t?out:!m?'<p>Σ has no solution. There is no evaluated T.</p>':data.aligned===false?'<p>The teaching view pads missing qubits in a different order. Values in the solver preview use its own color order.</p>':'<p>The evaluated preview covers '+m.T.length+' columns. This sum uses all '+n+' teaching colors, so only its factors are shown.</p>'}
     ${testing}`;
 }
 function endFrame(data,r,i,j){
@@ -430,7 +430,7 @@ function endFrame(data,r,i,j){
     ${gram(data,i,j)}
     ${contraction(data,r,i,j)}
     ${summary('Automaton sizes for J and G',machineTable([['Column SWTA',f.swta],['Weights W',f.W],['J · bit and color',data.J],['G · product',data.G_raw],['G · shared suffixes',data.G]])+
-      '<p>J and G count nonzero transitions. Matching bits used '+data.gram_products+' edge products. Summing over colors used '+r.automata.gdg_products+' products. The gate solver stores the resulting finite T as a matrix.</p>','sizes')}
+      '<p>This small teaching view uses explicit root colors. Matching basis bits used '+data.gram_products+' edge products here. The solver keeps the colors symbolic and represents T with '+r.automata.T[0]+' shared nodes.</p>','sizes')}
     <div class="ac-return"><button class="secondary" data-ac-trace>Continue to solver trace ${icon('right')}</button></div>
     </div>`;
 }
@@ -442,7 +442,7 @@ function stepsTable(data,position){
   const size=([s,t])=>'<span class="ac-nowrap">'+s+' / '+t+'</span>';
   const frames=data.frames;
   const rows=frames.map((f,i)=>{
-    const title=label(f,i===frames.length-1,data.order);
+    const title=label(f);
     const operands=f.inputs.length?'<small>Uses '+f.inputs.map(k=>k+1).join(', ')+'</small>':'';
     return [position===i,go(i,(i+1)+'. '+esc(title))+operands,f.vectors.length,size(f.swta),size(f.W)];
   });
@@ -461,7 +461,7 @@ export function mountWalkthrough(root,r,src,initial=''){
   const data=r.walkthrough, frames=data.frames, total=frames.length;
   let pos=initial==='gdg'?total:['pair','layers'].includes(initial)?total-1:0;
   let c=0, x=0, gi=0, gj=0, layer=initial==='layers'?0:null, indexOpen=false;
-  const names=frames.map((f,k)=>label(f,k===total-1,data.order)).concat('From J and D to G and T');
+  const names=frames.map(label).concat('From J and D to G and T');
   root.innerHTML=`<nav class="ac-steps" aria-label="Construction steps">
     <div class="ac-jump"><span role="status" id="ac-position"></span>
       <button data-ac-index aria-pressed="false">All steps</button> ${go(total-1,'Final pair')} ${go(total,'G &amp; T')}</div>
@@ -497,8 +497,8 @@ export function mountWalkthrough(root,r,src,initial=''){
     root.querySelector('[data-ac-index]').setAttribute('aria-pressed',String(indexOpen));
     root.querySelectorAll('.ac-jump [data-ac-step]').forEach(el=>el.setAttribute('aria-current',String(!indexOpen&&+el.dataset.acStep===pos)));
     section.innerHTML=(indexOpen?stepsTable(data,pos):pos===total?endFrame(data,r,gi,gj):buildFrame(data,pos,c,x,layer))+
-      summary('QPF source and reading order',`<pre>${esc(src)}</pre>
-        <p>Start at the checked expression. Visit its operands first, from left to right. A shared definition has one step. For A ≤ B the compiler negates B and adds it to A.</p>
+      summary('QPF source and reading order',`<pre>${esc(src)}</pre><p>Classical constraint Σ</p><pre>${esc(r.sigma?.trim()||"⊤")}</pre>
+        <p>Start at C. Visit its operands first, from left to right. For A − B the compiler negates the weights of B and adds the result to A.</p>
         <p>Each step shows that subexpression on its own register. The compiler can defer identity expansion on missing qubits until a gate or the final query needs them. State labels restart at each step.</p>`,'source')+
       (!indexOpen&&pos<total?`<div class="ac-return">${go(pos+1,'Next · '+esc(names[pos+1])+icon('right'))}</div>`:'');
     if(!reset){

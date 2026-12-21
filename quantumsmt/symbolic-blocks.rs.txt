@@ -1,0 +1,175 @@
+//! Partition a Hermitian two-tape automaton into distinct residual blocks.
+//!
+//! A coordinate is a block label when *all* transitions at that position
+//! require equal tape bits. Condition all parallel alternatives on the
+//! same bit. Memoize tuples of residuals rather than individual words.
+//! A nonzero block needs just one representative for lifting a witness.
+//! The original T is never replaced by this decision-only quotient.
+use super::*;
+type Residual = (Vec<Edge>, Id);
+type Table = Rc<[Residual]>;
+const MAX_CLASSES: usize = 8192;
+
+impl Arena {
+    pub fn blocks(&mut self, t: Edge) -> Res<Vec<(Edge, Id)>> {
+        if t.empty() {
+            return Ok(Vec::new());
+        }
+        let mut ctx = Partition {
+            cache: HashMap::new(),
+            joins: 0,
+            entries: 0,
+        };
+        let rows = ctx.split(self, &[t.id])?;
+        let mut result = vec![];
+        for (v, word) in rows.iter() {
+            let e = self.scale(v[0], t.w)?;
+            if !e.empty() {
+                result.push((e, *word));
+            }
+        }
+        Ok(result)
+    }
+}
+struct Partition {
+    cache: HashMap<Vec<Id>, Table>,
+    joins: usize,
+    entries: usize,
+}
+fn limit() -> String {
+    "Execution limit: GDG is complete, but there are too many distinct residual blocks for PosDir."
+        .into()
+}
+// A common positive real multiple of the entire residual tuple
+// preserves the sign of every enclosing block. Each parent combines
+// exactly one left and one right residual in each summand. Keep an
+// original tuple and word, and use the sign only for deduplication.
+// Never compare independent signs within a sum, or assume a parameter
+// is positive. All entries of the original T remain available.
+fn signature(a: &Arena, v: &[Edge]) -> (bool, Vec<Edge>) {
+    let mut nonzero = v.iter().filter(|e| !e.empty());
+    let w = nonzero.next().expect("nonzero residual").w;
+    if nonzero.any(|e| e.w != w) {
+        return (false, v.to_vec());
+    }
+    let Scalar::Exact(n) = &a.scalars[w as usize] else {
+        return (false, v.to_vec());
+    };
+    let negative = if n.positive_real() {
+        false
+    } else if (n.as_ref() * &crate::swta::numbers::integer(-1)).positive_real() {
+        true
+    } else {
+        return (false, v.to_vec());
+    };
+    (negative, v.iter().map(|e| Edge::unit(e.id)).collect())
+}
+
+impl Partition {
+    fn split(&mut self, a: &mut Arena, ids: &[Id]) -> Res<Table> {
+        if let Some(t) = self.cache.get(ids) {
+            return Ok(t.clone());
+        }
+        let h = a.height(ids[0]);
+        let identity = a.blank(h)?.id;
+        let mut rows = vec![];
+        if h == 0 {
+            let letters = ids
+                .iter()
+                .map(|&id| {
+                    let Node::Letter(t) = a.node(id) else {
+                        unreachable!()
+                    };
+                    t
+                })
+                .collect::<Vec<_>>();
+            if letters.iter().all(|t| t[1] == 0 && t[2] == 0) {
+                let mut seen = HashSet::new();
+                for b in [0, 3] {
+                    let key = letters
+                        .iter()
+                        .map(|t| a.scale(Edge::unit(identity), t[b]))
+                        .collect::<Res<Vec<_>>>()?;
+                    if key.iter().all(|e| e.empty()) || !seen.insert(signature(a, &key)) {
+                        continue;
+                    }
+                    let word = if b == 0 {
+                        identity
+                    } else {
+                        a.letter(sites::P1)?.id
+                    };
+                    rows.push((key, word));
+                }
+            } else {
+                rows.push((ids.iter().map(|&id| Edge::unit(id)).collect(), identity));
+            }
+        } else {
+            // For each input root remember the sum of all aligned cuts
+            // through that root. Duplicate child ids are evaluated once.
+            let mut l = Vec::new();
+            let mut r = Vec::new();
+            let mut li = HashMap::new();
+            let mut ri = HashMap::new();
+            let mut cuts = Vec::new();
+            let mut lengths = Vec::new();
+            for &id in ids {
+                let mut push = |e: Edge| {
+                    let Node::Cat(x, y) = a.node(e.id) else {
+                        unreachable!()
+                    };
+                    let i = *li.entry(x).or_insert_with(|| {
+                        l.push(x);
+                        l.len() - 1
+                    });
+                    let j = *ri.entry(y).or_insert_with(|| {
+                        r.push(y);
+                        r.len() - 1
+                    });
+                    cuts.push((i, j, e.w));
+                };
+                match a.node(id) {
+                    Node::Union(v) => v.iter().copied().for_each(push),
+                    _ => push(Edge::unit(id)),
+                }
+                lengths.push(cuts.len());
+            }
+            let left = self.split(a, &l)?;
+            let right = self.split(a, &r)?;
+            let mut seen = HashSet::new();
+            for (x, px) in left.iter() {
+                for (y, py) in right.iter() {
+                    self.joins += cuts.len();
+                    if self.joins > MAX_CROSS {
+                        return Err(limit());
+                    }
+                    let mut values = Vec::with_capacity(ids.len());
+                    let mut start = 0;
+                    for &end in &lengths {
+                        let mut sum = Vec::with_capacity(end - start);
+                        for &(i, j, w) in &cuts[start..end] {
+                            let e = a.cat(x[i], y[j])?;
+                            sum.push(a.scale(e, w)?);
+                        }
+                        values.push(a.sum(sum)?);
+                        start = end;
+                    }
+                    if values.iter().all(|v| v.empty()) || !seen.insert(signature(a, &values)) {
+                        continue;
+                    }
+                    let word = a.cat(Edge::unit(*px), Edge::unit(*py))?.id;
+                    rows.push((values, word));
+                    if rows.len() > MAX_CLASSES {
+                        return Err(limit());
+                    }
+                }
+            }
+        }
+        self.entries += ids.len() * rows.len();
+        if self.entries > MAX_NODES {
+            return Err(limit());
+        }
+        let table = Table::from(rows);
+        self.cache.insert(ids.to_vec(), table.clone());
+        Ok(table)
+    }
+}

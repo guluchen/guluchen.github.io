@@ -1,5 +1,0 @@
-//! Numeric ranges and gate macros abbreviate ordinary QPF syntax.
-//! After expansion only the additive normal form, U† actions, Gram
-//! product and the shared QSMT procedure are used.
-pub(super) mod loops;
-pub(super) use loops::solve;

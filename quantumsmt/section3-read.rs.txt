@@ -1,0 +1,398 @@
+//! Read a single formula of Definition 3.1. Parsing a
+//! real expression and a QPF together resolves e.g. (x + y) (0_q + 1_q)
+//! without speculatively creating SMT variables for predicate names.
+use super::super::{is_decimal, is_integer, is_name};
+use super::*;
+use std::ops::{Deref, DerefMut};
+
+enum Term {
+    Real(Scalar),
+    Pred(Qpf),
+}
+use Term::{Pred, Real as Coeff};
+
+struct Reader<'a, 'g> {
+    p: &'g mut Parser<'a>,
+    symbols: &'g Signature,
+    zero: Vec<String>,
+}
+impl<'a> Deref for Reader<'a, '_> {
+    type Target = Parser<'a>;
+    fn deref(&self) -> &Self::Target {
+        self.p
+    }
+}
+impl DerefMut for Reader<'_, '_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.p
+    }
+}
+
+pub(super) fn parse(mut p: Parser<'_>, symbols: &Signature, zero: Vec<String>) -> Res<Qpf> {
+    if p.tokens.len() > 16384 || p.tokens.iter().any(|t| t.text.len() > 4096) {
+        return Err("Execution limit: QPF input exceeds the parser budget.".into());
+    }
+    let mut r = Reader {
+        p: &mut p,
+        symbols,
+        zero,
+    };
+    let term = r.term(0, 0)?;
+    if r.peek().is_some() {
+        return Err(r.error("expected the end of one §3 QPF"));
+    }
+    r.predicate(term, None)
+}
+/// Reuse precisely the precedence, coefficient syntax and constant
+/// evaluation of rule (2) in the two operands of a Σ comparison.
+pub(in crate::qpf::parser) fn real(p: &mut Parser<'_>) -> Res<Real> {
+    let symbols = Signature::default();
+    let mut r = Reader {
+        p,
+        symbols: &symbols,
+        zero: vec![],
+    };
+    let term = r.term(0, 0)?;
+    let scalar = r.scalar(term)?;
+    scalar.lower(&mut r.parameters)
+}
+impl Reader<'_, '_> {
+    fn located<T>(&self, index: usize, result: Res<T>) -> Res<T> {
+        result.map_err(|msg| {
+            if msg.starts_with("Execution limit:") {
+                msg
+            } else {
+                self.p.error_at(index, &msg)
+            }
+        })
+    }
+    fn predicate(&self, e: Term, other: Option<&Qpf>) -> Res<Qpf> {
+        match e {
+            Pred(a) => Ok(a),
+            Coeff(z) if z.literal_zero() => {
+                // 0 := A-A is support dependent. Use an explicit context
+                // if supplied, otherwise the other operand of + or −.
+                let qs = if !self.zero.is_empty() {
+                    self.zero.clone()
+                } else if let Some(a) = other {
+                    a.qv().iter().cloned().collect()
+                } else {
+                    return Err(self.error("the abbreviation 0 needs a qubit support. Write A − A or supply a support with parse_on"));
+                };
+                let i = Qpf::new(Kind::Identity(qs))?;
+                i.clone().difference(i)
+            }
+            Coeff(Scalar::Variable(x)) => {
+                Err(self.error(&format!("real coefficient '{x}' needs a QPF operand")))
+            }
+            _ => Err(self.error("expected a QPF, found a real expression")),
+        }
+    }
+    fn pair(&self, a: Term, b: Term) -> Res<(Qpf, Qpf)> {
+        let other = if let Pred(x) = &b { Some(x) } else { None };
+        let a = self.predicate(a, other)?;
+        let b = self.predicate(b, Some(&a))?;
+        Ok((a, b))
+    }
+    fn scalar(&self, e: Term) -> Res<Scalar> {
+        match e {
+            Coeff(w) => Ok(w),
+            Pred(_) => Err(self.error("expected a real expression, found a QPF")),
+        }
+    }
+    fn term(&mut self, min: u8, depth: usize) -> Res<Term> {
+        if depth > 90 {
+            return Err("Execution limit: too many nested expression groups.".into());
+        }
+        let mut left = self.primary(depth + 1)?;
+        let mut steps = 0;
+        loop {
+            let start = self.position;
+            let (op, prec, explicit) = match self.peek() {
+                Some("+") => ('+', 10, true),
+                Some("-" | "−") => ('-', 10, true),
+                Some("⊗") => ('⊗', 20, true),
+                Some("·" | "*") => ('*', 30, true),
+                Some("/") => ('/', 30, true),
+                Some("^") => ('^', 50, true),
+                Some(s)
+                    if matches!(left, Coeff(_))
+                        && (is_name(s)
+                            || is_integer(s)
+                            || is_decimal(s)
+                            || matches!(s, "(" | "¬" | "[")) =>
+                {
+                    ('*', 30, false)
+                }
+                _ => break,
+            };
+            if prec < min {
+                break;
+            }
+            steps += 1;
+            if steps > 128 {
+                return Err(
+                    "Execution limit: too many consecutive operations in one expression.".into(),
+                );
+            }
+            if explicit {
+                self.advance();
+            }
+            if op == '^' {
+                let x = self.scalar(left)?;
+                let n = self
+                    .natural()?
+                    .parse::<u32>()
+                    .map_err(|_| self.error("polynomial exponent is too large"))?;
+                left = Coeff(Scalar::Power(Box::new(x), n));
+                continue;
+            }
+            let right = self.term(prec + 1, depth + 1)?;
+            left = match (op, left, right) {
+                ('⊗', a, b) => {
+                    let a = self.predicate(a, None)?;
+                    let b = self.predicate(b, None)?;
+                    Pred(self.located(start, Qpf::new(Kind::Tensor(a, b)))?)
+                }
+                (_, Coeff(a), Coeff(b)) => {
+                    if !explicit && !matches!(b, Scalar::Pi) {
+                        return Err(self
+                            .error_at(start, "separate real factors with a multiplication sign"));
+                    }
+                    if op == '/' && b.is_zero_constant() {
+                        return Err(self.error_at(start, "rational denominator is zero"));
+                    }
+                    Coeff(Scalar::Binary(op, Box::new(a), Box::new(b)))
+                }
+                ('+' | '-', a, b) => {
+                    let (x, y) = self.pair(a, b)?;
+                    Pred(if op == '+' {
+                        Qpf::new(Kind::Add(x, y))?
+                    } else {
+                        x.difference(y)?
+                    })
+                }
+                ('*', Coeff(w), Pred(a)) => {
+                    if explicit && self.tokens[start].text == "*" {
+                        return Err(self
+                            .error_at(start, "use λ A or λ · A for scalar multiplication in §3"));
+                    }
+                    Pred(Qpf::new(Kind::Scale(w, a))?)
+                }
+                _ => return Err(self.error_at(
+                    start,
+                    "a QPF product needs a real coefficient on the left or ⊗ on disjoint qubits",
+                )),
+            }
+        }
+        if let Coeff(w) = &left
+            && w.depth() > 128
+        {
+            return Err("Execution limit: real expression exceeds 128 layers.".into());
+        }
+        Ok(left)
+    }
+    fn primary(&mut self, depth: usize) -> Res<Term> {
+        let start = self.position;
+        if self.take_one(&["-", "−"]) {
+            return Ok(match self.term(40, depth)? {
+                Pred(a) => Pred(a.negative()?),
+                Coeff(x) => Coeff(Scalar::Neg(Box::new(x))),
+            });
+        }
+        if self.take("¬") {
+            let a = self.term(25, depth)?;
+            return Ok(Pred(Qpf::new(Kind::Complement(self.predicate(a, None)?))?));
+        }
+        if self.take("(") {
+            let e = self.term(0, depth)?;
+            self.expect(")")?;
+            return Ok(e);
+        }
+        if self.take("[") {
+            let to = self.bit()?;
+            self.expect("▷")?;
+            let from = self.bit()?;
+            self.expect("]")?;
+            let q = self.subscript()?;
+            let a = self.operand_qpf(depth)?;
+            return Ok(Pred(
+                self.located(start, Qpf::new(Kind::Transfer(to, from, q, a)))?,
+            ));
+        }
+        if let Some(t) = self.peek().filter(|s| is_integer(s) || is_decimal(s)) {
+            self.advance();
+            if matches!(t, "0" | "1") && self.peek().is_some_and(|s| s.starts_with('_')) {
+                let q = self.subscript()?;
+                return Ok(Pred(Qpf::new(Kind::Atom(usize::from(t == "1"), q))?));
+            }
+            return Ok(Coeff(Scalar::Number(t.to_owned())));
+        }
+        let name = self.name()?;
+        if let Some(s) = name.strip_prefix("I_") {
+            let qs = if s.is_empty() {
+                self.names("{", "}")?
+            } else {
+                vec![self.identifier(s)?]
+            };
+            return Ok(Pred(self.located(start, Qpf::new(Kind::Identity(qs)))?));
+        }
+        if matches!(name, "π" | "pi") {
+            return Ok(Coeff(Scalar::Pi));
+        }
+        if let Some(&n) = self.symbols.functions.get(name) {
+            return Ok(Coeff(Scalar::Function(
+                name.to_owned(),
+                self.arguments(n, depth)?,
+            )));
+        }
+        if let Some(&(k, p)) = self.symbols.gates.get(name) {
+            let args = if p == 0 {
+                vec![]
+            } else {
+                self.arguments(p, depth)?
+            };
+            let qs = self.names("[", "]")?;
+            self.arity(start, 6, k, qs.len())?;
+            let a = self.operand_qpf(depth)?;
+            return Ok(Pred(self.located(
+                start,
+                Qpf::new(Kind::Gate(name.to_owned(), args, qs, a)),
+            )?));
+        }
+        if let Some((m, label, k)) = self.measure_symbol(name)? {
+            let qs = self.names("[", "]")?;
+            self.arity(start, 7, k, qs.len())?;
+            let a = self.operand_qpf(depth)?;
+            return Ok(Pred(
+                self.located(start, Qpf::new(Kind::Measure(m, label, qs, a)))?,
+            ));
+        }
+        if self.peek() == Some("[") {
+            return Err(self.error_at(
+                start,
+                &format!("unknown gate or measurement branch '{name}'"),
+            ));
+        }
+        if matches!(
+            name,
+            "def" | "let" | "check" | "assume" | "qubits" | "circuit" | "for" | "Init0" | "I" | "M"
+        ) {
+            return Err(self.error_at(
+                start,
+                &format!("expected a declared QPF operation, found '{name}'"),
+            ));
+        }
+        Ok(Coeff(Scalar::Variable(name.to_owned())))
+    }
+    fn arity(&self, pos: usize, rule: u8, want: usize, got: usize) -> Res<()> {
+        if got != want {
+            return Err(self.error_at(
+                pos,
+                &format!("§3.1({rule}) operation needs {want} qubit(s), got {got}"),
+            ));
+        }
+        Ok(())
+    }
+    fn operand_qpf(&mut self, depth: usize) -> Res<Qpf> {
+        self.expect("(")?;
+        let a = self.term(0, depth)?;
+        self.expect(")")?;
+        self.predicate(a, None)
+    }
+    fn arguments(&mut self, want: usize, depth: usize) -> Res<Vec<Scalar>> {
+        self.expect("(")?;
+        let mut args = vec![];
+        if !self.take(")") {
+            loop {
+                let e = self.term(0, depth)?;
+                args.push(self.scalar(e)?);
+                if self.take(")") {
+                    break;
+                }
+                self.expect(",")?;
+            }
+        }
+        if args.len() != want {
+            return Err(self.error(&format!(
+                "expected {want} real argument(s), got {}",
+                args.len()
+            )));
+        }
+        Ok(args)
+    }
+    fn names(&mut self, left: &str, right: &str) -> Res<Vec<String>> {
+        self.expect(left)?;
+        let mut qs = vec![self.name()?.to_owned()];
+        while self.take(",") {
+            qs.push(self.name()?.to_owned())
+        }
+        self.expect(right)?;
+        Ok(qs)
+    }
+    fn identifier(&self, s: &str) -> Res<String> {
+        if super::super::is_name(s) {
+            Ok(s.to_owned())
+        } else {
+            Err(self.error("expected a qubit name"))
+        }
+    }
+    fn subscript(&mut self) -> Res<String> {
+        if let Some(s) = self.peek().and_then(|s| s.strip_prefix('_')) {
+            self.advance();
+            if !s.is_empty() {
+                return self.identifier(s);
+            }
+            let brace = self.take("{");
+            let q = self.name()?.to_owned();
+            if brace {
+                self.expect("}")?;
+            }
+            return Ok(q);
+        }
+        Err(self.error("expected a qubit subscript such as _q"))
+    }
+    fn measure_symbol(&mut self, name: &str) -> Res<Option<(String, String, usize)>> {
+        let (family, mut label) = if let Some((m, d)) = name.split_once('_') {
+            if m != "M" && !self.symbols.measurements.contains_key(m) {
+                return Ok(None);
+            }
+            (m, d.to_owned())
+        } else if let Some(d) = name
+            .strip_prefix('M')
+            .filter(|s| !s.is_empty() && s.chars().all(|c| matches!(c, '₀' | '₁')))
+        {
+            ("M", d.replace('₀', "0").replace('₁', "1"))
+        } else {
+            return Ok(None);
+        };
+        if label.is_empty() {
+            self.expect("{")?;
+            label = self
+                .advance()
+                .ok_or_else(|| self.error("expected a measurement outcome"))?
+                .to_owned();
+            self.expect("}")?;
+        }
+        let k = if family == "M" && self.symbols.computational {
+            if label.is_empty() || !label.bytes().all(|b| matches!(b, b'0' | b'1')) {
+                return Err(self
+                    .error("§3.1(7) expected a binary outcome of the computational measurement"));
+            }
+            label.len()
+        } else {
+            let (k, labels) = self
+                .symbols
+                .measurements
+                .get(family)
+                .ok_or_else(|| self.error("unknown measurement family"))?;
+            if !labels.contains(&label) {
+                return Err(
+                    self.error(&format!("§3.1(7) unknown outcome '{label}' for '{family}'"))
+                );
+            }
+            *k
+        };
+        Ok(Some((family.to_owned(), label, k)))
+    }
+}

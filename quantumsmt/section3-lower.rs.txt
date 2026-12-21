@@ -1,0 +1,126 @@
+//! Lower a checked syntax DAG once. Only this module resolves the
+//! interpretation of the standard gate and measurement symbols.
+use super::*;
+
+struct Lower {
+    vars: BTreeMap<String, Real>,
+    memo: HashMap<*const Node, Expr>,
+}
+impl Qpf {
+    pub(super) fn lower(&self, sigma: Sigma) -> Res<Query> {
+        let mut cx = Lower {
+            vars: sigma.parameters,
+            memo: HashMap::new(),
+        };
+        let formula = cx.visit(self)?;
+        Ok(Query {
+            root: self.clone(),
+            formula,
+            parameters: cx.vars.into_iter().collect(),
+            assumptions: sigma.assumptions,
+        })
+    }
+}
+
+impl Lower {
+    fn visit(&mut self, a: &Qpf) -> Res<Expr> {
+        let key = Rc::as_ptr(&a.0);
+        if let Some(e) = self.memo.get(&key) {
+            return Ok(e.clone());
+        }
+        let out: Expr = match &a.0.kind {
+            Kind::Atom(b, q) => Formula::Atom(*b, q.clone()).into(),
+            Kind::Scale(w, x) => Formula::Scale(w.lower(&mut self.vars)?, self.visit(x)?).into(),
+            Kind::Add(x, y) => Formula::Add(self.visit(x)?, self.visit(y)?).into(),
+            Kind::Tensor(x, y) => Formula::Tensor(self.visit(x)?, self.visit(y)?).into(),
+            Kind::Transfer(i, j, q, x) => Formula::Apply(
+                Operation::Transfer { to: *i, from: *j },
+                vec![q.clone()],
+                self.visit(x)?,
+            )
+            .into(),
+            Kind::Gate(name, args, qs, x) => {
+                let ops = gate(name, args)?;
+                let mut e = self.visit(x)?;
+                for op in ops {
+                    e = Formula::Apply(op, qs.clone(), e).into();
+                }
+                e
+            }
+            Kind::Measure(name, label, qs, x) => {
+                if name != "M" {
+                    return Err(format!(
+                        "Unsupported interpretation: measurement '{name}' was declared for syntax checking only."
+                    ));
+                }
+                // The product-basis outcome m has a tensor of projectors.
+                // Each projector acts once, with no probability division.
+                let mut e = self.visit(x)?;
+                for (q, b) in qs.iter().zip(label.bytes()) {
+                    e = Formula::Apply(Operation::Measure((b - b'0') as usize), vec![q.clone()], e)
+                        .into();
+                }
+                e
+            }
+            Kind::Identity(names) => Formula::Identity(names.clone()).into(),
+            Kind::Complement(x) => Formula::Complement(self.visit(x)?).into(),
+        };
+        self.memo.insert(key, out.clone());
+        Ok(out)
+    }
+}
+// Return operations in the order in which the predicate is rewritten,
+// innermost first. Global phases cancel in U† A U. Rz(kπ/4) therefore
+// acts as T^k, Rx is H Rz H, and Ry is S H Rz H S†.
+fn gate(name: &str, args: &[Scalar]) -> Res<Vec<Operation>> {
+    use Operation::*;
+    let op = match name {
+        "H" => H,
+        "X" => X,
+        "Y" => Y,
+        "Z" => Z,
+        "S" => S,
+        "T" => T,
+        "CZ" => Cz,
+        "CNOT" => Cnot,
+        "SWAP" => Swap,
+        "R_x" | "R_y" | "R_z" => {
+            let angle = &args[0];
+            let k = angle.pi_over_four_units().ok_or_else(|| {
+                format!(
+                    "Unsupported interpretation: {name}({angle}) is valid syntax. \
+                     Exact rotations require a constant integer multiple of π/4."
+                )
+            })?;
+            let mut v = vec![];
+            if name == "R_y" {
+                v.push(S)
+            }
+            if name != "R_z" {
+                v.push(H)
+            }
+            if k & 1 != 0 {
+                v.push(T)
+            }
+            if k & 2 != 0 {
+                v.push(S)
+            }
+            if k & 4 != 0 {
+                v.push(Z)
+            }
+            if name != "R_z" {
+                v.push(H)
+            }
+            if name == "R_y" {
+                v.extend([S, Z])
+            }
+            return Ok(v);
+        }
+        _ => {
+            return Err(format!(
+                "Unsupported interpretation: gate '{name}' was declared for syntax checking only."
+            ));
+        }
+    };
+    Ok(vec![op])
+}

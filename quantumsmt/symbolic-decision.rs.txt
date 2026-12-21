@@ -1,0 +1,574 @@
+//! A suffix-sharing, ordered two-tape automaton for the **decision**
+//! stage. A missing digit forces 00. Conditioning a row or column, and
+//! the three-way Schur update, all operate on reachable state tuples.
+//! No table of colors or table of pairs of colors is allocated.
+use super::*;
+use crate::swta::series::{Node, W};
+use crate::{Complex, Entry, integer, simplify::Simplifier};
+use std::collections::{HashMap, HashSet};
+use z3::ast::{Ast, Bool, Real};
+
+const END: u64 = u64::MAX;
+const MAX_STATES: usize = 160_000;
+const MAX_DIGITS: usize = 192;
+const MAX_PIVOTS: usize = 512;
+fn limit(why: &str) -> String {
+    format!("Execution limit: GDG is complete. PosDir exceeded the budget for {why}.")
+}
+type Bits = Vec<u64>; // sorted positions of ones in a single active word
+type Branch = [Id; 4];
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum State {
+    End(Entry),
+    Next(u64, Branch),
+}
+
+pub(super) enum Event {
+    Positive(Id, Real),
+    Pivot(Id, Real),
+    Pair(Id, Id, Complex),
+    Zero,
+}
+pub(super) type Direction = Vec<(Id, Complex)>;
+type Local = Vec<(Bits, Complex)>;
+pub(super) struct Decision {
+    states: Vec<State>,
+    table: HashMap<State, Id>,
+    converted: HashMap<(Id, u64, Id), Id>,
+    sums: HashMap<(Id, Id), Id>,
+    scales: HashMap<(Id, W), Id>,
+    simp: Simplifier,
+    roots: Vec<(Id, Id, Vec<u64>)>,
+    operations: usize,
+}
+
+impl Decision {
+    pub(super) fn new(s: &mut Arena, t: Edge) -> Res<Self> {
+        let mut d = Self {
+            states: vec![],
+            table: HashMap::new(),
+            converted: HashMap::new(),
+            sums: HashMap::new(),
+            scales: HashMap::new(),
+            simp: Simplifier::new(),
+            roots: vec![],
+            operations: 0,
+        };
+        d.intern(State::End(Entry {
+            num: Complex::zero(),
+            den: integer(1),
+        }))?;
+        let unit = d.constant(Complex::real(integer(1)))?;
+
+        for (block, representative) in s.blocks(t)? {
+            let mut digits = HashSet::new();
+            check_depth(s, block.id, 0, &mut HashSet::new(), &mut digits)?;
+            let id = d.convert(s, block, 0, unit)?;
+            if id != 0 {
+                d.roots
+                    .push((id, representative, digits.into_iter().collect()));
+            }
+        }
+        Ok(d)
+    }
+    pub(super) fn stats(&self) -> Value {
+        json!({"blocks":self.roots.len(),"states":self.states.len(),"operations":self.operations})
+    }
+    fn work(&mut self) -> Res<()> {
+        self.operations += 1;
+        if self.operations > 2_000_000 {
+            return Err(limit("synchronized state tuples"));
+        }
+        Ok(())
+    }
+    fn intern(&mut self, state: State) -> Res<Id> {
+        if let Some(&id) = self.table.get(&state) {
+            return Ok(id);
+        }
+        if self.states.len() >= MAX_STATES {
+            return Err(limit("ordered automaton states"));
+        }
+        let id = self.states.len() as Id;
+        self.states.push(state.clone());
+        self.table.insert(state, id);
+        Ok(id)
+    }
+    fn constant(&mut self, z: Complex) -> Res<Id> {
+        self.intern(State::End(Entry {
+            num: self.simp.complex(z),
+            den: integer(1),
+        }))
+    }
+    fn fork(&mut self, k: u64, b: Branch) -> Res<Id> {
+        if b[1..] == [0; 3] {
+            return Ok(b[0]);
+        }
+        self.intern(State::Next(k, b))
+    }
+    fn key(&self, id: Id) -> u64 {
+        match self.states[id as usize] {
+            State::End(_) => END,
+            State::Next(k, _) => k,
+        }
+    }
+    fn branch(&self, id: Id, k: u64) -> Branch {
+        if let State::Next(i, b) = self.states[id as usize]
+            && i == k
+        {
+            return b;
+        }
+        [id, 0, 0, 0]
+    }
+    fn end(&self, id: Id) -> &Entry {
+        let State::End(z) = &self.states[id as usize] else {
+            unreachable!()
+        };
+        z
+    }
+    fn sum(&mut self, a: Id, b: Id) -> Res<Id> {
+        if a == 0 {
+            return Ok(b);
+        }
+        if b == 0 {
+            return Ok(a);
+        }
+        let key = (a.min(b), a.max(b));
+        if let Some(&id) = self.sums.get(&key) {
+            return Ok(id);
+        }
+        self.work()?;
+        let k = self.key(a).min(self.key(b));
+        let id = if k == END {
+            self.constant(self.end(a).num.add(&self.end(b).num))?
+        } else {
+            let l = self.branch(a, k);
+            let r = self.branch(b, k);
+            let mut v = [0; 4];
+            for i in 0..4 {
+                v[i] = self.sum(l[i], r[i])?;
+            }
+            self.fork(k, v)?
+        };
+        self.sums.insert(key, id);
+        Ok(id)
+    }
+    fn scale(&mut self, s: &mut Arena, a: Id, w: W) -> Res<Id> {
+        if w == 0 || a == 0 {
+            return Ok(0);
+        }
+        if w == 1 {
+            return Ok(a);
+        }
+        if let Some(&r) = self.scales.get(&(a, w)) {
+            return Ok(r);
+        }
+        self.work()?;
+        let k = self.key(a);
+        let id = if k == END {
+            self.constant(self.end(a).num.mul(&s.complex(w)))?
+        } else {
+            let mut b = self.branch(a, k);
+            for t in &mut b {
+                *t = self.scale(s, *t, w)?;
+            }
+            self.fork(k, b)?
+        };
+        self.scales.insert((a, w), id);
+        Ok(id)
+    }
+    fn convert(&mut self, s: &mut Arena, e: Edge, offset: u64, tail: Id) -> Res<Id> {
+        if e.empty() || tail == 0 {
+            return Ok(0);
+        }
+        if s.is_blank(e.id) {
+            return self.scale(s, tail, e.w);
+        }
+        let key = (e.id, offset, tail);
+        let id = if let Some(&id) = self.converted.get(&key) {
+            id
+        } else {
+            self.work()?;
+            let x = match s.node(e.id) {
+                Node::Zero => 0,
+                Node::Letter(t) => {
+                    let mut b = [0; 4];
+                    for i in 0..4 {
+                        b[i] = self.scale(s, tail, t[i])?;
+                    }
+                    self.fork(offset, b)?
+                }
+                Node::Cat(l, r) => {
+                    let next =
+                        self.convert(s, Edge::unit(r), offset + (1u64 << s.height(l)), tail)?;
+                    self.convert(s, Edge::unit(l), offset, next)?
+                }
+                Node::Union(es) => {
+                    let mut v = 0;
+                    for &part in es.iter() {
+                        let next = self.convert(s, part, offset, tail)?;
+                        v = self.sum(v, next)?;
+                    }
+                    v
+                }
+            };
+            self.converted.insert(key, x);
+            x
+        };
+        self.scale(s, id, e.w)
+    }
+    // Keep (erase=false) or remove (erase=true) the specified row or
+    // column. When keeping it, force that tape to zero in the output.
+    fn slice(&mut self, root: Id, word: &[u64], mask: usize, erase: bool) -> Res<Id> {
+        struct Slice<'a> {
+            word: &'a [u64],
+            mask: usize,
+            erase: bool,
+            cache: HashMap<(Id, usize), Id>,
+        }
+        impl Slice<'_> {
+            fn go(&mut self, d: &mut Decision, id: Id, p: usize) -> Res<Id> {
+                if id == 0 {
+                    return Ok(0);
+                }
+                let bit = self.word.get(p).copied().unwrap_or(END);
+                let k = d.key(id);
+                if bit < k {
+                    return Ok(if self.erase { id } else { 0 });
+                }
+                if k == END {
+                    return Ok(if self.erase { 0 } else { id });
+                }
+                if let Some(&v) = self.cache.get(&(id, p)) {
+                    return Ok(v);
+                }
+                d.work()?;
+                let want = bit == k;
+                let children = d.branch(id, k);
+                let mut v = [0; 4];
+                for (i, c) in children.into_iter().enumerate() {
+                    if (i & self.mask != 0) == want {
+                        v[if self.erase { i } else { i & !self.mask }] =
+                            self.go(d, c, p + usize::from(want))?;
+                    } else if self.erase {
+                        v[i] = c;
+                    }
+                }
+                let result = d.fork(k, v)?;
+                self.cache.insert((id, p), result);
+                Ok(result)
+            }
+        }
+        Slice {
+            word,
+            mask,
+            erase,
+            cache: HashMap::new(),
+        }
+        .go(self, root, 0)
+    }
+    // A'_{ij} = A_{ij} - x_i y_j / p. x, y and A omit the pivot.
+    fn schur(
+        &mut self,
+        a: Id,
+        x: Id,
+        y: Id,
+        p: &Entry,
+        cache: &mut HashMap<(Id, Id, Id), Id>,
+    ) -> Res<Id> {
+        if x == 0 || y == 0 {
+            return Ok(a);
+        }
+        if let Some(&v) = cache.get(&(a, x, y)) {
+            return Ok(v);
+        }
+        self.work()?;
+        let k = self.key(a).min(self.key(x)).min(self.key(y));
+        let result = if k == END {
+            let z = self.end(a).schur(self.end(x), self.end(y), p, &self.simp);
+            if z.zero() {
+                0
+            } else {
+                self.intern(State::End(z))?
+            }
+        } else {
+            let m = self.branch(a, k);
+            let l = self.branch(x, k);
+            let r = self.branch(y, k);
+            let mut v = [0; 4];
+            for i in 0..4 {
+                v[i] = self.schur(m[i], l[i & 2], r[i & 1], p, cache)?;
+            }
+            self.fork(k, v)?
+        };
+        cache.insert((a, x, y), result);
+        Ok(result)
+    }
+    fn at_row(&self, mut id: Id, word: &[u64]) -> Complex {
+        let mut pos = 0;
+        while let State::Next(k, b) = self.states[id as usize] {
+            let bit = word.get(pos).copied().unwrap_or(END);
+            if bit < k {
+                return Complex::zero();
+            }
+            let one = usize::from(bit == k);
+            pos += one;
+            id = b[one];
+        }
+        if word.len() == pos {
+            self.end(id).value()
+        } else {
+            Complex::zero()
+        }
+    }
+
+    // Choose a reproducible pivot without scanning colors. For each
+    // reachable suffix state, remember its least successful continuation.
+    // Earlier sites and outer choices at a site take priority over inner
+    // choices and the site's physical basis digit.
+    fn find(
+        &self,
+        root: Id,
+        mode: Test,
+        priority: &[u64],
+        observe: &mut impl FnMut(Bool) -> Res<bool>,
+    ) -> Res<Option<(Bits, Bits, Entry)>> {
+        type Score = [u64; MAX_DIGITS.div_ceil(64)];
+        type Hit = (Score, Score, Id);
+        struct Search<'a> {
+            memo: HashMap<Id, Option<Hit>>,
+            positions: HashMap<u64, usize>,
+            mode: Test,
+            d: &'a Decision,
+        }
+        impl Search<'_> {
+            fn walk(
+                &mut self,
+                id: Id,
+                observe: &mut impl FnMut(Bool) -> Res<bool>,
+            ) -> Res<Option<Hit>> {
+                if id == 0 {
+                    return Ok(None);
+                }
+                if let Some(&v) = self.memo.get(&id) {
+                    return Ok(v);
+                }
+                let hit = match &self.d.states[id as usize] {
+                    State::End(z) => {
+                        let test = match self.mode {
+                            Test::Positive => z.num.re.gt(integer(0)),
+                            Test::Negative => z.num.re.lt(integer(0)),
+                            Test::Nonzero => z.num.abs_squared().gt(integer(0)),
+                        };
+                        observe(test)?.then_some((Score::default(), Score::default(), id))
+                    }
+                    State::Next(k, b) => {
+                        let pos = self.positions[k];
+                        let bit = 1u64 << (63 - pos % 64);
+                        let mut best = None;
+                        for (i, &next) in b.iter().enumerate() {
+                            if next == 0
+                                || (matches!(self.mode, Test::Positive | Test::Negative)
+                                    && (i == 1 || i == 2))
+                            {
+                                continue;
+                            }
+                            if let Some(mut path) = self.walk(next, observe)? {
+                                if i & 2 != 0 {
+                                    path.0[pos / 64] |= bit;
+                                }
+                                if i & 1 != 0 {
+                                    path.1[pos / 64] |= bit;
+                                }
+                                if best.is_none_or(|old| path < old) {
+                                    best = Some(path);
+                                }
+                            }
+                        }
+                        best
+                    }
+                };
+                self.memo.insert(id, hit);
+                Ok(hit)
+            }
+        }
+        let positions = priority
+            .iter()
+            .copied()
+            .enumerate()
+            .map(|(i, k)| (k, i))
+            .collect();
+        let mut f = Search {
+            memo: HashMap::new(),
+            positions,
+            mode,
+            d: self,
+        };
+        let decode = |score: Score| {
+            let mut bits = Bits::new();
+            for (p, &k) in priority.iter().enumerate() {
+                if score[p / 64] & (1u64 << (63 - p % 64)) != 0 {
+                    bits.push(k);
+                }
+            }
+            bits.sort_unstable();
+            bits
+        };
+        Ok(f.walk(root, observe)?
+            .map(|(x, y, z)| (decode(x), decode(y), self.end(z).clone())))
+    }
+    fn block(
+        &mut self,
+        mut root: Id,
+        priority: &[u64],
+        observe: &mut impl FnMut(Bool) -> Res<bool>,
+        mut full: impl FnMut(&[u64]) -> Res<Id>,
+        events: &mut Vec<Event>,
+    ) -> Res<Option<Local>> {
+        let mut pivots = vec![];
+        let one = Complex::real(integer(1));
+        let mut c = loop {
+            if let Some((i, _, z)) = self.find(root, Test::Positive, priority, observe)? {
+                events.push(Event::Positive(full(&i)?, z.value().re));
+                break vec![(i, one)];
+            }
+            if let Some((i, _, p)) = self.find(root, Test::Negative, priority, observe)? {
+                if pivots.len() >= MAX_PIVOTS {
+                    return Err(limit("Schur pivots"));
+                }
+                let pivot = p.value().re;
+                events.push(Event::Pivot(full(&i)?, pivot.clone()));
+                let row = self.slice(root, &i, 2, false)?;
+                let col = self.slice(root, &i, 1, false)?;
+                let y = self.slice(row, &i, 1, true)?;
+                let x = self.slice(col, &i, 2, true)?;
+                let b = self.slice(root, &i, 1, true)?;
+                let a = self.slice(b, &i, 2, true)?;
+                root = self.schur(a, x, y, &p, &mut HashMap::new())?;
+                pivots.push((i, row, pivot));
+                continue;
+            }
+            // With all diagonals zero, any nonzero entry is off-diagonal.
+            if let Some((i, j, z)) = self.find(root, Test::Nonzero, priority, observe)? {
+                let z = z.value();
+                events.push(Event::Pair(full(&i)?, full(&j)?, z.clone()));
+                break vec![(i, one), (j, z.conj())];
+            }
+            events.push(Event::Zero);
+            return Ok(None);
+        };
+        for (i, row, p) in pivots.into_iter().rev() {
+            let mut z = Complex::zero();
+            for (word, value) in &c {
+                z = z.add(&self.at_row(row, word).mul(value));
+            }
+            let v = Complex {
+                re: (-&z.re / &p).simplify(),
+                im: (-&z.im / &p).simplify(),
+            };
+            if v.re != integer(0) || v.im != integer(0) {
+                c.push((i, v));
+            }
+        }
+        Ok(Some(c))
+    }
+    pub(super) fn run(
+        &mut self,
+        s: &mut Arena,
+        layout: Layout,
+        mut observe: impl FnMut(Bool) -> Res<bool>,
+        events: &mut Vec<Event>,
+    ) -> Res<Option<Direction>> {
+        for i in 0..self.roots.len() {
+            let (root, label, mut priority) = self.roots[i].clone();
+            priority.sort_unstable_by_key(|k| k ^ ((1u64 << layout.stride) - 1));
+            let mut full = |bits: &[u64]| {
+                let word = index::word(s, layout, bits)?;
+                Ok(s.tensor(Edge::unit(label), Edge::unit(word))?.id)
+            };
+            if let Some(c) = self.block(root, &priority, &mut observe, &mut full, events)? {
+                let mut direction = Vec::with_capacity(c.len());
+                for (bits, z) in c {
+                    direction.push((full(&bits)?, z));
+                }
+                return Ok(Some(direction));
+            }
+        }
+        if self.roots.is_empty() {
+            events.push(Event::Zero);
+        }
+        Ok(None)
+    }
+}
+enum Test {
+    Positive,
+    Negative,
+    Nonzero,
+}
+fn check_depth(
+    s: &Arena,
+    id: Id,
+    offset: u64,
+    seen: &mut HashSet<(Id, u64)>,
+    digits: &mut HashSet<u64>,
+) -> Res<()> {
+    if id == 0 || s.is_blank(id) || !seen.insert((id, offset)) {
+        return Ok(());
+    }
+    match s.node(id) {
+        Node::Letter(_) => {
+            digits.insert(offset);
+            if digits.len() > MAX_DIGITS {
+                return Err(limit("coupled index digits"));
+            }
+        }
+        Node::Cat(l, r) => {
+            check_depth(s, l, offset, seen, digits)?;
+            check_depth(s, r, offset + (1u64 << s.height(l)), seen, digits)?;
+        }
+        Node::Union(v) => {
+            for e in v.iter() {
+                check_depth(s, e.id, offset, seen, digits)?;
+            }
+        }
+        Node::Zero => (),
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::swta::numbers::{Number, integer as exact};
+    #[test]
+    fn positive_direction_survives_complex_pairs_and_schur_back_substitution() {
+        for diagonal in [0, -1] {
+            let mut a = Arena::new();
+            a.blank(0).unwrap();
+            let d = a.num(exact(diagonal)).unwrap();
+            let z = a.num(&Number::i() * &exact(2)).unwrap();
+            let w = a.num(&Number::i().conj() * &exact(2)).unwrap();
+            let t = a.letter([d, z, w, d]).unwrap();
+            let mut dd = Decision::new(&mut a, t).unwrap();
+            let mut events = vec![];
+            let c = dd
+                .run(
+                    &mut a,
+                    Layout::new(1, 1),
+                    |x| Ok(x.simplify().as_bool().unwrap()),
+                    &mut events,
+                )
+                .unwrap()
+                .unwrap();
+            assert_eq!(c.len(), 2);
+            assert_eq!(matches!(events[0], Event::Pair(..)), diagonal == 0);
+            let mut value = Complex::zero();
+            for (i, x) in &c {
+                for (j, y) in &c {
+                    value = value.add(&x.conj().mul(&a.value(t, *i, *j).unwrap()).mul(y));
+                }
+            }
+            assert_eq!(value.re.gt(integer(0)).simplify().as_bool(), Some(true));
+            assert_eq!(value.im.simplify().as_rational(), Some((0, 1)));
+        }
+    }
+}

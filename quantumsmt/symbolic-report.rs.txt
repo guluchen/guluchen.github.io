@@ -1,0 +1,315 @@
+//! Solve directly from the symbolic product. Only a sparse successful
+//! direction is probed during lift. Browser previews are a separate,
+//! bounded read of the finished automata after the solver has stopped.
+use super::*;
+use crate::qpf::browser::{self, eval_pair, guard, inputs, pair, scalar};
+use crate::swta::series::Node;
+use crate::{Complex, evaluate, integer, truth};
+use decision::{Decision, Direction, Event};
+use std::collections::HashMap;
+use z3::{
+    Model, SatResult, Solver,
+    ast::{Ast, Bool},
+};
+
+fn evaluate_z(m: &Model, z: &Complex) -> Res<Complex> {
+    Ok(Complex {
+        re: evaluate(m, &z.re)?,
+        im: evaluate(m, &z.im)?,
+    })
+}
+impl SymbolicForm {
+    fn label(&self, id: Id, base: u64) -> Value {
+        let b = &self.build;
+        let value = index::display(&(b.family.colors.rank(&b.s, b.layout, id) + base));
+        if value.as_str().is_some_and(|x| x.ends_with("-bit count")) {
+            json!(format!("word-{id}"))
+        } else {
+            value
+        }
+    }
+    // A large sparse direction may have a coordinate whose rank is
+    // larger than a JSON integer. Supply its exact compressed bit word.
+    fn word_definition(&self, id: Id) -> Value {
+        fn encode(s: &Arena, id: Id, m: &mut HashMap<Id, Value>) {
+            if m.contains_key(&id) {
+                return;
+            }
+            let value = match s.node(id) {
+                Node::Letter(t) => json!(t[3]),
+                Node::Cat(l, r) => {
+                    encode(s, l, m);
+                    encode(s, r, m);
+                    json!([l, r])
+                }
+                _ => unreachable!(),
+            };
+            m.insert(id, value);
+        }
+        let mut m = HashMap::new();
+        encode(&self.build.s, id, &mut m);
+        json!({"root":id,"nodes":m,"ordinal":self.label(id,1)})
+    }
+    fn steps(&self, m: &Model, events: &[Event]) -> Res<Vec<Value>> {
+        let mut steps = vec![];
+        for e in events {
+            let event = match e {
+                Event::Positive(id, a) => {
+                    json!(["positive", self.label(*id, 1), scalar(&evaluate(m, a)?)])
+                }
+                Event::Pivot(id, a) => {
+                    json!(["pivot", self.label(*id, 1), scalar(&evaluate(m, a)?)])
+                }
+                Event::Pair(i, j, z) => json!([
+                    "pair",
+                    self.label(*i, 1),
+                    self.label(*j, 1),
+                    eval_pair(m, z)?
+                ]),
+                Event::Zero => json!(["zero", 0]),
+            };
+            steps.push(event);
+        }
+        Ok(steps)
+    }
+    // c is sparse in actual accepted words (one residual block). Compute
+    // and check both quadratic forms against the unmodified G and T.
+    fn lift(
+        &mut self,
+        m: &Model,
+        direction: Direction,
+        out: &mut Value,
+        physical: bool,
+    ) -> Res<()> {
+        let mut c = vec![];
+        let mut labels = vec![];
+        let mut definitions = serde_json::Map::new();
+        for (id, z) in direction {
+            let v = evaluate_z(m, &z)?;
+            if v.re == integer(0) && v.im == integer(0) {
+                continue;
+            }
+            let label = self.label(id, 0);
+            if let Some(k) = label.as_str() {
+                definitions.insert(k.into(), self.word_definition(id));
+            }
+            labels.push(json!([label, pair(&v)]));
+            c.push((id, v));
+        }
+        let b = &mut self.build;
+        let mut quadratic = |a| -> Res<Complex> {
+            let mut z = Complex::zero();
+            for (i, u) in &c {
+                for (j, v) in &c {
+                    let x = b.s.value(a, *i, *j)?;
+                    z = z.add(&u.conj().mul(&x).mul(v));
+                }
+            }
+            evaluate_z(m, &z.simplified())
+        };
+        let norm = quadratic(self.g)?;
+        let test = quadratic(self.t)?;
+        if norm.im != integer(0)
+            || test.im != integer(0)
+            || !truth(m, &norm.re.gt(integer(0)))?
+            || !truth(m, &test.re.gt(integer(0)))?
+        {
+            return Err("Could not validate the lifted direction against G and T.".into());
+        }
+        let gap = (&test.re / &norm.re).simplify();
+        out["direction"] = json!(labels);
+        if !definitions.is_empty() {
+            out["indexWords"] = Value::Object(definitions);
+        }
+        out["witness"] = json!({"amplitudes":[],"support":null,"encoded":true,
+            "norm2":scalar(&norm.re),"gap":scalar(&gap),"decimal":gap.approx(12),
+            "values":inputs(m,&self.query.parameters)?});
+        if physical && b.layout.n <= 12 {
+            let mut amplitudes = vec![];
+            let mut support = 0;
+            for row in 0..1u64 << b.layout.n {
+                let x = index::basis(&mut b.s, b.layout, row)?;
+                let mut z = Complex::zero();
+                for (i, u) in &c {
+                    z = z.add(&b.s.value(b.family.j, x, *i)?.mul(u));
+                }
+                let z = evaluate_z(m, &z)?;
+                if z.re == integer(0) && z.im == integer(0) {
+                    continue;
+                }
+                support += 1;
+                if amplitudes.len() < browser::STATE_PREVIEW {
+                    let p = (z.abs_squared() / &norm.re).simplify();
+                    amplitudes.push(json!([
+                        row,
+                        pair(&z),
+                        scalar(&p),
+                        p.approx(12).parse::<f64>().ok()
+                    ]));
+                }
+            }
+            out["witness"]["encoded"] = json!(false);
+            out["witness"]["support"] = json!(support);
+            out["witness"]["amplitudes"] = json!(amplitudes);
+        }
+        Ok(())
+    }
+    fn preview(&mut self, m: &Model) -> Res<Value> {
+        let b = &mut self.build;
+        let l = b.layout;
+        let mut keys = vec![];
+        for i in 0..b.family.colors.preview_len(browser::MATRIX_PREVIEW) {
+            keys.push(b.family.colors.at(&mut b.s, l, i as u64)?);
+        }
+        let mut j = vec![];
+        let mut d = vec![];
+        let mut basis = vec![];
+        if l.n <= 12 {
+            for i in 0..1u64 << l.n {
+                basis.push(index::basis(&mut b.s, l, i)?);
+            }
+        }
+        for &id in &keys {
+            let z = b.s.value(b.family.d, id, id)?;
+            d.push(scalar(&evaluate(m, &z.re)?));
+            let mut entries = vec![];
+            for (i, &x) in basis.iter().enumerate() {
+                let z = eval_pair(m, &b.s.value(b.family.j, x, id)?)?;
+                if z[0] != "0" || z[1] != "0" {
+                    entries.push(json!([i, z]));
+                }
+                if entries.len() >= browser::STATE_PREVIEW {
+                    break;
+                }
+            }
+            j.push(entries);
+        }
+        let c = if l.n <= 3 {
+            let jd = b.s.product(b.family.j, b.family.d)?;
+            let jt = b.s.adjoint(b.family.j)?;
+            Some(b.s.product(jd, jt)?)
+        } else {
+            None
+        };
+        let mut read = |a, ids: &[Id]| -> Res<Value> {
+            let mut rows = vec![];
+            for &i in ids {
+                let mut row = vec![];
+                for &j in ids {
+                    row.push(eval_pair(m, &b.s.value(a, i, j)?)?);
+                }
+                rows.push(row);
+            }
+            Ok(json!(rows))
+        };
+        Ok(
+            json!({"G":read(self.g,&keys)?,"T":read(self.t,&keys)?,"J":j,"D":d,
+            "C":c.map(|a|read(a,&basis)).transpose()?,"values":inputs(m,&self.query.parameters)?}),
+        )
+    }
+
+    /// Solve using the automata alone. The witness is a sparse color
+    /// direction. No physical amplitudes or display matrices are requested.
+    pub fn solve(&mut self) -> Res<Value> {
+        self.run(false)
+    }
+    pub(in crate::qpf) fn solve_browser(&mut self) -> Res<Value> {
+        match self.run(true) {
+            Err(msg) if msg.starts_with("Execution limit: ") => Ok(json!({
+                 "status":"LIMIT","runLimit":true,"automata":self.stats,"columns":self.build.family.colors.len(),
+                 "message":format!("{} The completed T uses {} shared nodes and {} stored arcs. No verdict was inferred.",
+                    msg.trim_start_matches("Execution limit: "),self.stats["T"][0],self.stats["T"][1])
+            })),
+            result => result,
+        }
+    }
+    fn run(&mut self, previews: bool) -> Res<Value> {
+        let solver = Solver::new_for_logic("QF_NRA").expect("Z3 supports QF_NRA");
+        for a in &self.query.assumptions {
+            solver.assert(a);
+        }
+        let columns = self.build.family.colors.len();
+        let mut out = json!({"columns":columns,"terms":columns,"expanded":columns,
+            "kind":"positive",
+            "n":self.build.layout.n,"qubits":self.build.names,"automata":self.stats,
+            "matrices":null,"direction":null,"backend":"swta"});
+        out["gates"] = self.build.gates.clone();
+        out["encoded"] = json!(!previews || self.build.layout.n > 12);
+        let mut trials = vec![];
+        let mut blocked = 0;
+        let mut last = None;
+        let mut decision = None;
+        let mut solution = None;
+        let reads = self.build.s.probes;
+        loop {
+            match solver.check() {
+                SatResult::Unsat => {
+                    out["status"] = json!("UNSAT");
+                    break;
+                }
+                SatResult::Unknown => {
+                    out["status"] = json!("UNKNOWN");
+                    out["message"] = json!(solver.get_reason_unknown().unwrap_or_default());
+                    break;
+                }
+                SatResult::Sat => {
+                    if trials.len() >= browser::TRIALS {
+                        return Err(format!(
+                            "Demo limit: {} classical candidates.",
+                            browser::TRIALS
+                        ));
+                    }
+                    let m = solver
+                        .get_model()
+                        .ok_or("Z3 returned SAT without a model")?;
+                    let d = match &mut decision {
+                        Some(v) => v,
+                        None => decision.insert(Decision::new(&mut self.build.s, self.t)?),
+                    };
+                    let mut trace = vec![];
+                    let mut events = vec![];
+                    let dir = d.run(
+                        &mut self.build.s,
+                        self.build.layout,
+                        |test| {
+                            let test = test.simplify();
+                            let answer = truth(&m, &test)?;
+                            trace.push(if answer { test } else { test.not() });
+                            Ok(answer)
+                        },
+                        &mut events,
+                    )?;
+                    trials.push(json!({"values":inputs(&m,&self.query.parameters)?,
+                        "tests":trace.len(),"found":dir.is_some(),"steps":self.steps(&m,&events)?,"gamma":guard(&trace)}));
+                    last = Some(m);
+                    if let Some(c) = dir {
+                        solution = Some(c);
+                        out["status"] = json!("SAT");
+                        break;
+                    }
+                    // All distinct blocks failed under this same guard.
+                    solver.assert(Bool::and(&trace).not());
+                    blocked += 1;
+                }
+            }
+        }
+        out["blocked"] = json!(blocked);
+        out["trials"] = json!(trials);
+        out["automata"]["decisionReads"] = json!(self.build.s.probes - reads);
+        if let Some(d) = decision {
+            out["automata"]["posDir"] = d.stats();
+        }
+        if let Some(m) = last {
+            if let Some(c) = solution {
+                self.lift(&m, c, &mut out, previews)?;
+            }
+            if previews {
+                match self.preview(&m) {
+                    Ok(v) => out["matrices"] = v,
+                    Err(msg) => out["previewWarning"] = json!(msg),
+                }
+            }
+        }
+        Ok(out)
+    }
+}

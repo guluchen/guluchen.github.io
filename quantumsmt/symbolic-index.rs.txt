@@ -1,0 +1,208 @@
+//! A grammar for the accepted colors. Its job is to count columns and
+//! translate a *single* position for the inspector. Neither multiplication
+//! nor the decision algorithm uses an iterator over this language.
+use super::*;
+use num::{BigUint, Integer, One, ToPrimitive, Zero};
+
+#[derive(Clone)]
+pub(super) struct Colors(Rc<(BigUint, Language)>);
+enum Language {
+    EmptyWord,
+    Bits {
+        start: usize,
+        len: usize,
+        slot: usize,
+    },
+    Choice(u64, Colors, Colors),
+    Concat(Colors, Colors),
+}
+pub(super) fn display(n: &BigUint) -> Value {
+    if n.bits() <= 53 {
+        return json!(n.to_u64().unwrap());
+    }
+    if n.bits() < 80 {
+        return json!(n.to_string());
+    }
+    fn power(v: &BigUint) -> Option<String> {
+        let k = v.trailing_zeros()?;
+        let m = (v >> k).to_u64()?;
+        Some(if m == 1 {
+            format!("2^{k}")
+        } else {
+            format!("{m} × 2^{k}")
+        })
+    }
+    if let Some(t) = power(n) {
+        return json!(t);
+    }
+    // A basis family plus a small number of exceptional terms.
+    let low = n.iter_u64_digits().next().unwrap() as i64;
+    if low != 0 {
+        let base = if low > 0 {
+            n - low as u64
+        } else {
+            n + low.unsigned_abs()
+        };
+        if let Some(v) = power(&base) {
+            return json!(format!(
+                "{} {} {}",
+                v,
+                if low > 0 { "+" } else { "−" },
+                low.unsigned_abs()
+            ));
+        }
+    }
+    json!(format!("{}-bit count", n.bits()))
+}
+impl Colors {
+    fn build(n: BigUint, l: Language) -> Self {
+        Self(Rc::new((n, l)))
+    }
+    pub fn unit() -> Self {
+        Self::build(BigUint::one(), Language::EmptyWord)
+    }
+    pub fn bits(start: usize, len: usize, slot: usize) -> Self {
+        if len == 0 {
+            return Self::unit();
+        }
+        Self::build(BigUint::one() << len, Language::Bits { start, len, slot })
+    }
+    pub fn times(self, b: Self) -> Self {
+        if self.count().is_one() {
+            return b;
+        }
+        if b.count().is_one() {
+            return self;
+        }
+        Self::build(self.count() * b.count(), Language::Concat(self, b))
+    }
+    pub fn choice(bit: u64, a: Self, b: Self) -> Self {
+        Self::build(a.count() + b.count(), Language::Choice(bit, a, b))
+    }
+    pub fn count(&self) -> &BigUint {
+        &self.0.0
+    }
+    pub fn len(&self) -> Value {
+        display(self.count())
+    }
+    pub fn preview_len(&self, cap: usize) -> usize {
+        self.count().to_usize().unwrap_or(cap).min(cap)
+    }
+    /// Return a zero-based rank using the word grammar, without
+    /// visiting any of the preceding words.
+    pub fn rank(&self, s: &Arena, l: Layout, id: Id) -> BigUint {
+        match &self.0.1 {
+            Language::EmptyWord => BigUint::zero(),
+            Language::Bits { start, len, slot } => {
+                s.read_track(id, *start, start + len, l.stride, *slot)
+            }
+            Language::Choice(bit, a, b) => {
+                if s.bit(id, *bit) {
+                    a.count() + b.rank(s, l, id)
+                } else {
+                    a.rank(s, l, id)
+                }
+            }
+            Language::Concat(a, b) => a.rank(s, l, id) * b.count() + b.rank(s, l, id),
+        }
+    }
+    pub fn at(&self, s: &mut Arena, l: Layout, i: u64) -> Res<Id> {
+        self.at_big(s, l, &BigUint::from(i))
+    }
+    pub fn at_big(&self, s: &mut Arena, l: Layout, i: &BigUint) -> Res<Id> {
+        if i >= self.count() {
+            return Err("Color index outside the family.".into());
+        }
+        if i.is_zero() {
+            return Ok(s.blank(l.height)?.id);
+        }
+        match &self.0.1 {
+            Language::EmptyWord => unreachable!(),
+            Language::Bits { start, len, slot } => pack(s, l, *start + len, *slot, i),
+            Language::Choice(bit, a, b) => {
+                if i < a.count() {
+                    return a.at_big(s, l, i);
+                }
+                let y = b.at_big(s, l, &(i - a.count()))?;
+                let tag = word(s, l, &[*bit])?;
+                Ok(s.tensor(Edge::unit(y), Edge::unit(tag))?.id)
+            }
+            Language::Concat(a, b) => {
+                if i < b.count() {
+                    return b.at_big(s, l, i);
+                }
+                let (left, right) = i.div_rem(b.count());
+                let x = a.at_big(s, l, &left)?;
+                let y = b.at_big(s, l, &right)?;
+                Ok(s.tensor(Edge::unit(x), Edge::unit(y))?.id)
+            }
+        }
+    }
+}
+// Read one specified index, joining runs of 1 digits to the blank word.
+pub(super) fn pack(s: &mut Arena, l: Layout, mut end: usize, slot: usize, i: &BigUint) -> Res<Id> {
+    if i.bits() > end as u64 {
+        return Err("Basis index outside the register.".into());
+    }
+    let mut e = s.blank(l.height)?;
+    let mut v = i.clone();
+    while let Some(zeros) = v.trailing_zeros() {
+        v >>= zeros;
+        end -= zeros as usize;
+        let ones = (&v + 1u32).trailing_zeros().unwrap() as usize;
+        let part = l.span(s, end - ones, end, slot, digit::P1)?;
+        e = s.tensor(e, part)?;
+        v >>= ones;
+        end -= ones;
+    }
+    Ok(e.id)
+}
+pub(super) fn word(s: &mut Arena, l: Layout, ones: &[u64]) -> Res<Id> {
+    let mut e = s.blank(l.height)?;
+    let p = s.letter(digit::P1)?;
+    for &k in ones {
+        let bit = s.digit(l.height, k, p)?;
+        e = s.tensor(e, bit)?;
+    }
+    Ok(e.id)
+}
+pub(super) fn basis(s: &mut Arena, l: Layout, i: u64) -> Res<Id> {
+    let mut bits = vec![];
+    for k in 0..l.n.min(64) {
+        if (i >> k) & 1 == 1 {
+            bits.push(l.key(l.n - 1 - k, 0));
+        }
+    }
+    word(s, l, &bits)
+}
+
+impl Colors {
+    pub fn export(&self) -> Value {
+        use std::collections::HashMap;
+        fn add(
+            c: &Colors,
+            ids: &mut HashMap<*const (BigUint, Language), usize>,
+            out: &mut Vec<Value>,
+        ) -> usize {
+            let ptr = Rc::as_ptr(&c.0);
+            if let Some(&id) = ids.get(&ptr) {
+                return id;
+            }
+            let node = match &c.0.1 {
+                Language::EmptyWord => json!(["unit"]),
+                Language::Bits { start, len, slot } => json!(["bits", start, len, slot]),
+                Language::Choice(tag, l, r) => {
+                    json!(["choice", tag, add(l, ids, out), add(r, ids, out)])
+                }
+                Language::Concat(l, r) => json!(["tensor", add(l, ids, out), add(r, ids, out)]),
+            };
+            let id = out.len();
+            ids.insert(ptr, id);
+            out.push(node);
+            id
+        }
+        let mut grammar = vec![];
+        let root = add(self, &mut HashMap::new(), &mut grammar);
+        json!({"root":root,"rules":grammar})
+    }
+}

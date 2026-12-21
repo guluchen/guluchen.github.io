@@ -1,0 +1,625 @@
+//! A shared, fixed-length representation of one- and two-tape weighted
+//! automata. A letter consumes one (row bit, column bit) pair. In J these
+//! are an amplitude bit and a color bit. Freezing the color at a level
+//! leaves precisely the zero/one branches of a weighted tree rule.
+//!
+//! Cat is concatenation of disjoint adjacent intervals, Union is weighted
+//! superposition. Equal subautomata are interned, including equal halves
+//! of long repeated intervals. No transition alphabet depends on the
+//! number of accepted words. Unused tracks read a forced zero.
+use super::numbers::Number;
+use crate::Complex;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::rc::Rc;
+use z3::ast::{Ast, Real};
+
+pub(crate) mod blocks;
+mod export;
+pub(crate) mod sites;
+pub(crate) type Res<T> = Result<T, String>;
+pub(crate) type W = u32;
+pub(crate) type Id = u32;
+pub(crate) type Letter = [W; 4];
+const MAX_NODES: usize = 300_000;
+const MAX_ARCS: usize = 1_600_000;
+const MAX_CROSS: usize = 2_000_000;
+const MAX_WEIGHTS: usize = 96_000;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Scalar {
+    Exact(Rc<Number>),
+    Expr(Real, Real),
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, PartialOrd, Ord)]
+pub(crate) struct Edge {
+    pub id: Id,
+    pub w: W,
+}
+pub(crate) const ZERO: Edge = Edge { id: 0, w: 0 };
+impl Edge {
+    pub fn unit(id: Id) -> Self {
+        if id == 0 { ZERO } else { Self { id, w: 1 } }
+    }
+    pub fn empty(self) -> bool {
+        self.id == 0
+    }
+}
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+pub(crate) enum Node {
+    Zero,
+    Letter(Letter),
+    Cat(Id, Id),
+    Union(Rc<[Edge]>),
+}
+
+#[derive(Default)]
+pub(crate) struct Arena {
+    scalars: Vec<Scalar>,
+    weights: HashMap<Scalar, W>,
+    arith: HashMap<(u8, W, W), W>,
+    converted: HashMap<W, Complex>,
+    phase: Option<Real>,
+    nodes: Vec<Node>,
+    heights: Vec<u8>,
+    intern: HashMap<Node, Id>,
+    blanks: Vec<Id>,
+    paired: HashMap<(bool, Id, Id), Edge>,
+    dual: HashMap<Id, Edge>,
+    sums: HashMap<Vec<Edge>, Edge>,
+    arcs: usize,
+    pub synchronized: usize,
+    pub products: usize,
+    pub probes: usize,
+}
+impl Arena {
+    pub fn new() -> Self {
+        let mut s = Self::default();
+        s.nodes.push(Node::Zero);
+        s.heights.push(0);
+        s.num(Number::zero()).unwrap();
+        s.num(Number::one()).unwrap();
+        s
+    }
+    pub fn node(&self, id: Id) -> Node {
+        self.nodes[id as usize].clone()
+    }
+    pub fn height(&self, id: Id) -> u8 {
+        self.heights[id as usize]
+    }
+    fn save_weight(&mut self, x: Scalar) -> Res<W> {
+        if let Some(w) = self.weights.get(&x) {
+            return Ok(*w);
+        }
+        if self.scalars.len() >= MAX_WEIGHTS {
+            return Err("Execution limit: Too many distinct exact automaton weights.".into());
+        }
+        let w = self.scalars.len() as W;
+        self.weights.insert(x.clone(), w);
+        self.scalars.push(x);
+        Ok(w)
+    }
+    pub fn num(&mut self, x: Number) -> Res<W> {
+        if x.bits() > 262144 {
+            return Err("Execution limit: A single exact weight exceeds 262144 bits.".into());
+        }
+        self.save_weight(Scalar::Exact(Rc::new(x)))
+    }
+    pub fn real(&mut self, x: &Real) -> Res<W> {
+        self.expr(Complex::real(x.simplify()))
+    }
+    fn expr(&mut self, x: Complex) -> Res<W> {
+        if let (Some((a, b)), Some((c, d))) = (x.re.as_rational(), x.im.as_rational()) {
+            let r = Number::real(num::BigRational::new(a.into(), b.into()));
+            let i = Number::real(num::BigRational::new(c.into(), d.into()));
+            return self.num(&r + &(&Number::i() * &i));
+        }
+        self.save_weight(Scalar::Expr(x.re, x.im))
+    }
+    pub fn complex(&mut self, w: W) -> Complex {
+        if let Some(z) = self.converted.get(&w) {
+            return z.clone();
+        }
+        let z = match &self.scalars[w as usize] {
+            Scalar::Exact(n) => crate::qpf::exact_complex(n, &mut self.phase),
+            Scalar::Expr(re, im) => Complex {
+                re: re.clone(),
+                im: im.clone(),
+            },
+        };
+        self.converted.insert(w, z.clone());
+        z
+    }
+    fn op(&mut self, kind: u8, a: W, b: W) -> Res<W> {
+        let key = (kind, a.min(b), a.max(b));
+        if let Some(w) = self.arith.get(&key) {
+            return Ok(*w);
+        }
+        if self.arith.len() > MAX_ARCS {
+            return Err("Execution limit: Too many weight operations.".into());
+        }
+        let v = match (&self.scalars[a as usize], &self.scalars[b as usize]) {
+            (Scalar::Exact(x), Scalar::Exact(y)) => self.num(match kind {
+                0 => x.as_ref() + y.as_ref(),
+                1 => x.as_ref() * y.as_ref(),
+                _ => x.conj(),
+            })?,
+            _ => {
+                let x = self.complex(a);
+                let y = self.complex(b);
+                let z = match kind {
+                    0 => x.add(&y),
+                    1 => x.mul(&y),
+                    _ => x.conj(),
+                };
+                self.expr(z.simplified())?
+            }
+        };
+        self.arith.insert(key, v);
+        Ok(v)
+    }
+    pub fn plus(&mut self, a: W, b: W) -> Res<W> {
+        if a == 0 {
+            Ok(b)
+        } else if b == 0 {
+            Ok(a)
+        } else {
+            self.op(0, a, b)
+        }
+    }
+    pub fn mul(&mut self, a: W, b: W) -> Res<W> {
+        if a == 0 || b == 0 {
+            Ok(0)
+        } else if a == 1 {
+            Ok(b)
+        } else if b == 1 {
+            Ok(a)
+        } else {
+            self.op(1, a, b)
+        }
+    }
+    fn conj(&mut self, a: W) -> Res<W> {
+        if a <= 1 { Ok(a) } else { self.op(2, a, 0) }
+    }
+    pub fn scale(&mut self, a: Edge, w: W) -> Res<Edge> {
+        let w = self.mul(a.w, w)?;
+        Ok(if w == 0 { ZERO } else { Edge { id: a.id, w } })
+    }
+    fn add_node(&mut self, h: u8, x: Node) -> Res<Edge> {
+        if let Some(id) = self.intern.get(&x) {
+            return Ok(Edge::unit(*id));
+        }
+        self.arcs += match &x {
+            Node::Letter(v) => v.iter().filter(|&&w| w != 0).count(),
+            Node::Union(e) => e.len(),
+            _ => 2,
+        };
+        if self.nodes.len() >= MAX_NODES || self.arcs > MAX_ARCS {
+            return Err(
+                "Execution limit: The shared automata exceed the transition budget.".into(),
+            );
+        }
+        let id = self.nodes.len() as Id;
+        self.intern.insert(x.clone(), id);
+        self.nodes.push(x);
+        self.heights.push(h);
+        Ok(Edge::unit(id))
+    }
+    pub fn letter(&mut self, mut a: Letter) -> Res<Edge> {
+        if a == [0; 4] {
+            return Ok(ZERO);
+        }
+        // Extract a common deterministic transition weight. Leave
+        // superposition weights local, e.g. a run of |+> rules.
+        let mut weight = 1;
+        if a.iter().filter(|&&w| w != 0).count() == 1 {
+            for w in &mut a {
+                if *w != 0 {
+                    weight = *w;
+                    *w = 1;
+                }
+            }
+        }
+        let e = self.add_node(0, Node::Letter(a))?;
+        self.scale(e, weight)
+    }
+    pub fn cat(&mut self, l: Edge, r: Edge) -> Res<Edge> {
+        if l.empty() || r.empty() {
+            return Ok(ZERO);
+        }
+        let h = self.height(l.id);
+        debug_assert_eq!(h, self.height(r.id));
+        let e = self.add_node(h + 1, Node::Cat(l.id, r.id))?;
+        let w = self.mul(l.w, r.w)?;
+        self.scale(e, w)
+    }
+    pub fn repeat(&mut self, mut a: Edge, h: u8) -> Res<Edge> {
+        if a.empty() {
+            return Ok(ZERO);
+        }
+        for _ in self.height(a.id)..h {
+            a = self.cat(a, a)?;
+        }
+        Ok(a)
+    }
+    pub fn blank(&mut self, h: u8) -> Res<Edge> {
+        while self.blanks.len() <= h as usize {
+            let b = if let Some(&id) = self.blanks.last() {
+                self.cat(Edge::unit(id), Edge::unit(id))?
+            } else {
+                self.letter([1, 0, 0, 0])?
+            };
+            self.blanks.push(b.id);
+        }
+        Ok(Edge::unit(self.blanks[h as usize]))
+    }
+    pub fn is_blank(&self, id: Id) -> bool {
+        self.blanks.get(self.height(id) as usize).copied() == Some(id)
+    }
+    pub fn sum(&mut self, items: impl IntoIterator<Item = Edge>) -> Res<Edge> {
+        let mut map = BTreeMap::new();
+        for item in items {
+            if item.empty() {
+                continue;
+            }
+            let mut insert = |this: &mut Self, e: Edge| -> Res<()> {
+                let w = map.entry(e.id).or_insert(0);
+                *w = this.plus(*w, e.w)?;
+                if map.len() > 8192 {
+                    return Err(
+                        "Execution limit: Too many parallel paths at one automaton boundary."
+                            .into(),
+                    );
+                }
+                Ok(())
+            };
+            if let Node::Union(es) = self.node(item.id) {
+                for &x in es.iter() {
+                    let e = self.scale(x, item.w)?;
+                    insert(self, e)?;
+                }
+            } else {
+                insert(self, item)?;
+            }
+        }
+        let v: Vec<_> = map
+            .into_iter()
+            .filter(|(_, w)| *w != 0)
+            .map(|(id, w)| Edge { id, w })
+            .collect();
+        if v.is_empty() {
+            return Ok(ZERO);
+        }
+        if v.len() == 1 {
+            return Ok(v[0]);
+        }
+        if let Some(e) = self.sums.get(&v) {
+            return Ok(*e);
+        }
+        let h = self.height(v[0].id);
+        let out = if h == 0 {
+            let mut u = [0; 4];
+            for e in &v {
+                let Node::Letter(l) = self.node(e.id) else {
+                    unreachable!()
+                };
+                for (p, w) in u.iter_mut().zip(l) {
+                    let w = self.mul(e.w, w)?;
+                    *p = self.plus(*p, w)?;
+                }
+            }
+            self.letter(u)?
+        } else {
+            self.factor(h, v.clone())?
+        };
+        self.sums.insert(v, out);
+        Ok(out)
+    }
+
+    // Factor *groups* that agree on either half of a cut. For example
+    // ax + bx + cy + dy becomes (a+b)x + (c+d)y. Requiring a common
+    // half for the entire sum instead defeats sharing for repeatedly
+    // selected entangled operands. Each iteration strictly shortens v.
+    fn factor(&mut self, h: u8, mut v: Vec<Edge>) -> Res<Edge> {
+        loop {
+            if v.len() <= 1 {
+                return Ok(v.first().copied().unwrap_or(ZERO));
+            }
+            let mut left = HashSet::new();
+            let mut right = HashSet::new();
+            let mut cuts = Vec::with_capacity(v.len());
+            for e in &v {
+                let Node::Cat(a, b) = self.node(e.id) else {
+                    unreachable!()
+                };
+                left.insert(a);
+                right.insert(b);
+                cuts.push((a, b, e.w));
+            }
+            if left.len().min(right.len()) == v.len() {
+                v.sort_unstable();
+                return self.add_node(h, Node::Union(Rc::from(v)));
+            }
+            let prefix = left.len() <= right.len();
+            let mut groups = BTreeMap::<Id, Vec<Edge>>::new();
+            for (a, b, w) in cuts {
+                let (shared, id) = if prefix { (a, b) } else { (b, a) };
+                groups.entry(shared).or_default().push(Edge { id, w });
+            }
+            v.clear();
+            for (key, group) in groups {
+                let common = Edge::unit(key);
+                let other = if group.len() == 1 {
+                    group[0]
+                } else {
+                    self.sum(group)?
+                };
+                if other.empty() {
+                    continue;
+                }
+                v.push(if prefix {
+                    self.cat(common, other)?
+                } else {
+                    self.cat(other, common)?
+                });
+            }
+        }
+    }
+
+    /// Pointwise assembly on disjoint digit supports. A missing digit
+    /// consumes 00. Independent choices in a tensor remain concatenated.
+    pub fn tensor(&mut self, x: Edge, y: Edge) -> Res<Edge> {
+        self.join(false, x, y)
+    }
+    /// Synchronized relational product, summing the internal bit on
+    /// each transition. No contraction iterates over accepted words.
+    pub fn product(&mut self, x: Edge, y: Edge) -> Res<Edge> {
+        self.join(true, x, y)
+    }
+    fn join(&mut self, contract: bool, x: Edge, y: Edge) -> Res<Edge> {
+        if x.empty() || y.empty() {
+            return Ok(ZERO);
+        }
+        let w = self.mul(x.w, y.w)?;
+        let result = self.join_nodes(contract, x.id, y.id)?;
+        self.scale(result, w)
+    }
+    fn join_nodes(&mut self, c: bool, x: Id, y: Id) -> Res<Edge> {
+        if !c {
+            if self.is_blank(x) {
+                return Ok(Edge::unit(y));
+            }
+            if self.is_blank(y) {
+                return Ok(Edge::unit(x));
+            }
+        }
+        if let Some(e) = self.paired.get(&(c, x, y)) {
+            return Ok(*e);
+        }
+        self.products += 1;
+        if self.products > MAX_CROSS {
+            return Err(
+                "Execution limit: The synchronized product exceeds its state budget.".into(),
+            );
+        }
+        debug_assert_eq!(self.height(x), self.height(y));
+        let out = match (self.node(x), self.node(y)) {
+            (Node::Zero, _) | (_, Node::Zero) => ZERO,
+            (Node::Letter(a), Node::Letter(b)) => {
+                if !c {
+                    return Err("Overlapping automaton digit supports.".into());
+                }
+                let mut z = [0; 4];
+                for i in 0..2 {
+                    for j in 0..2 {
+                        for k in 0..2 {
+                            let u = a[i * 2 + k];
+                            let v = b[2 * k + j];
+                            if u == 0 || v == 0 {
+                                continue;
+                            }
+                            self.synchronized += 1;
+                            let t = self.mul(u, v)?;
+                            z[2 * i + j] = self.plus(z[2 * i + j], t)?;
+                        }
+                    }
+                }
+                self.letter(z)?
+            }
+            (Node::Cat(a, b), Node::Cat(d, e)) => {
+                let first = self.join_nodes(c, a, d)?;
+                if first.empty() {
+                    ZERO
+                } else {
+                    let last = self.join_nodes(c, b, e)?;
+                    self.cat(first, last)?
+                }
+            }
+            (Node::Union(es), _) => {
+                let mut v = vec![];
+                for &e in es.iter() {
+                    v.push(self.join(c, e, Edge::unit(y))?);
+                }
+                self.sum(v)?
+            }
+            (_, Node::Union(es)) => {
+                let mut v = vec![];
+                for &e in es.iter() {
+                    v.push(self.join(c, Edge::unit(x), e)?);
+                }
+                self.sum(v)?
+            }
+            _ => unreachable!("unaligned intervals"),
+        };
+        self.paired.insert((c, x, y), out);
+        Ok(out)
+    }
+    pub fn adjoint(&mut self, a: Edge) -> Res<Edge> {
+        if a.empty() {
+            return Ok(ZERO);
+        }
+        let out = if let Some(e) = self.dual.get(&a.id) {
+            *e
+        } else {
+            let e = match self.node(a.id) {
+                Node::Letter([x, b, c, y]) => {
+                    let r = [self.conj(x)?, self.conj(c)?, self.conj(b)?, self.conj(y)?];
+                    self.letter(r)?
+                }
+                Node::Cat(l, r) => {
+                    let x = self.adjoint(Edge::unit(l))?;
+                    let y = self.adjoint(Edge::unit(r))?;
+                    self.cat(x, y)?
+                }
+                Node::Union(es) => {
+                    let v = es
+                        .iter()
+                        .map(|&e| self.adjoint(e))
+                        .collect::<Res<Vec<_>>>()?;
+                    self.sum(v)?
+                }
+                Node::Zero => ZERO,
+            };
+            self.dual.insert(a.id, e);
+            e
+        };
+        let w = self.conj(a.w)?;
+        self.scale(out, w)
+    }
+    /// A single matrix entry. Both arguments are one-word acceptors,
+    /// themselves shared over repeated intervals.
+    pub fn value(&mut self, a: Edge, row: Id, col: Id) -> Res<Complex> {
+        self.probes += 1;
+        let mut memo = HashMap::new();
+        let w = self.entry(a.id, row, col, &mut memo)?;
+        let value = self.mul(a.w, w)?;
+        Ok(self.complex(value))
+    }
+    fn entry(&mut self, a: Id, x: Id, y: Id, memo: &mut HashMap<(Id, Id, Id), W>) -> Res<W> {
+        if let Some(&w) = memo.get(&(a, x, y)) {
+            return Ok(w);
+        }
+        let v = match self.node(a) {
+            Node::Zero => 0,
+            Node::Letter(t) => {
+                let bit = |id| {
+                    let Node::Letter(v) = self.node(id) else {
+                        unreachable!()
+                    };
+                    usize::from(v[3] != 0)
+                };
+                t[2 * bit(x) + bit(y)]
+            }
+            Node::Cat(l, r) => {
+                let (Node::Cat(a, b), Node::Cat(c, d)) = (self.node(x), self.node(y)) else {
+                    unreachable!()
+                };
+                let u = self.entry(l, a, c, memo)?;
+                if u == 0 {
+                    0
+                } else {
+                    let v = self.entry(r, b, d, memo)?;
+                    self.mul(u, v)?
+                }
+            }
+            Node::Union(es) => {
+                let mut z = 0;
+                for &e in es.iter() {
+                    let v = self.entry(e.id, x, y, memo)?;
+                    let v = self.mul(v, e.w)?;
+                    z = self.plus(z, v)?;
+                }
+                z
+            }
+        };
+        memo.insert((a, x, y), v);
+        Ok(v)
+    }
+    pub fn size(&self, a: Edge) -> [usize; 2] {
+        let mut work = vec![a.id];
+        let mut seen = HashSet::new();
+        let mut transitions = 0;
+        while let Some(id) = work.pop() {
+            if id == 0 || !seen.insert(id) {
+                continue;
+            }
+            match self.node(id) {
+                Node::Zero => (),
+                Node::Letter(t) => transitions += t.into_iter().filter(|&w| w != 0).count(),
+                Node::Cat(l, r) => {
+                    work.extend([l, r]);
+                    transitions += 2;
+                }
+                Node::Union(es) => {
+                    work.extend(es.iter().map(|e| e.id));
+                    transitions += es.len();
+                }
+            }
+        }
+        [seen.len(), transitions]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn synchronous_product_contracts_a_million_digits() {
+        let mut s = Arena::new();
+        let zero = s.blank(20).unwrap();
+        let eye = s.letter([1, 0, 0, 1]).unwrap();
+        let i = s.repeat(eye, 20).unwrap();
+        assert_eq!(s.size(i)[0], 21);
+        let jd = s.adjoint(i).unwrap();
+        let g = s.product(jd, i).unwrap();
+        let gd = s.product(g, i).unwrap();
+        let t = s.product(gd, g).unwrap();
+        assert_eq!(t, i);
+        assert!(s.products <= 22);
+        assert_eq!(
+            s.value(t, zero.id, zero.id).unwrap().re.as_rational(),
+            Some((1, 1))
+        );
+    }
+    #[test]
+    fn a_sum_of_equal_amplitudes_has_cross_terms() {
+        let mut s = Arena::new();
+        let b = s.blank(0).unwrap();
+        let h = s.num(super::super::numbers::h()).unwrap();
+        let v = s.letter([h, 0, h, 0]).unwrap();
+        let v2 = s.sum([v, v]).unwrap();
+        let bra = s.adjoint(v2).unwrap();
+        let g = s.product(bra, v2).unwrap();
+        assert_eq!(
+            s.value(g, b.id, b.id).unwrap().re.as_rational(),
+            Some((4, 1))
+        );
+    }
+}
+
+#[cfg(test)]
+mod test_blocks {
+    use super::sites::*;
+    use super::*;
+    #[test]
+    fn identical_diagonal_suffixes_are_visited_once() {
+        let mut a = Arena::new();
+        let k = Layout::new(1_000_000, 2);
+        let zero = a.blank(k.height).unwrap();
+        let mask = k.span(&mut a, 0, k.n, 0, ID).unwrap();
+        let branch = k.span(&mut a, 0, 1, 1, E01).unwrap();
+        let b = a.tensor(mask, branch).unwrap();
+        let j = a.sum([zero, b]).unwrap();
+        let jd = a.adjoint(j).unwrap();
+        let g = a.product(jd, j).unwrap();
+        let m = a.num(super::super::numbers::integer(-1)).unwrap();
+        let tag = k.span(&mut a, 0, 1, 1, P1).unwrap();
+        let d2 = a.tensor(mask, tag).unwrap();
+        let d2 = a.scale(d2, m).unwrap();
+        let d = a.sum([zero, d2]).unwrap();
+        let gd = a.product(g, d).unwrap();
+        let t = a.product(gd, g).unwrap();
+        let parts = a.blocks(t).unwrap();
+        assert!(parts.len() <= 2 && !parts.is_empty());
+        assert!(a.size(t)[0] < 230);
+    }
+}

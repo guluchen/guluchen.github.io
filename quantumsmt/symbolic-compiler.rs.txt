@@ -1,0 +1,302 @@
+//! Compile the shared QPF DAG. A sum selects one branch by a new color
+//! digit; a tensor joins independent tracks. Weights live only in D.
+//! A missing qubit contributes a pair of synchronized identity rules.
+use super::gates::Colored;
+use super::*;
+use crate::qpf::{Expr, Formula, GateStats, Operation};
+use crate::swta::numbers::integer as exact;
+use std::collections::HashMap;
+
+#[derive(Clone)]
+pub(super) struct Family {
+    pub j: Edge,
+    pub d: Edge,
+    pub colors: Colors,
+    pub sites: Sites,
+}
+
+type Sites = Vec<(usize, usize)>;
+fn sites(mut spans: Sites, tensor: bool) -> Result<Sites, String> {
+    spans.sort_unstable();
+    let mut out: Sites = vec![];
+    for (lo, hi) in spans {
+        if lo > hi {
+            continue;
+        }
+        if let Some(s) = out.last_mut()
+            && lo <= s.1 + 1
+        {
+            if tensor && lo <= s.1 {
+                return Err(format!("Tensor operands share qubit {lo}."));
+            }
+            s.1 = s.1.max(hi);
+        } else {
+            out.push((lo, hi));
+        }
+    }
+    Ok(out)
+}
+
+// Every §3 predicate has a nonempty support. A choice can borrow a
+// selector slot on its first site. Tensor factors are disjoint.
+type Key = *const Formula;
+fn selectors(e: &Expr, depth: usize, slots: &mut HashMap<Key, usize>) -> Res<usize> {
+    let k = Rc::as_ptr(e);
+    if let Some(n) = slots.get(&k) {
+        return Ok(*n);
+    }
+    if depth > 100 || slots.len() >= 4096 {
+        return Err("Execution limit: QPF exceeds the compiler budget.".into());
+    }
+    let mut child = |a| selectors(a, depth + 1, slots);
+    let n = match &**e {
+        Formula::Atom(..) | Formula::Identity(_) => 0,
+        Formula::Apply(_, _, a) | Formula::Scale(_, a) => child(a)?,
+        Formula::Add(a, b) => 1 + child(a)?.max(child(b)?),
+        Formula::Tensor(a, b) => child(a)?.max(child(b)?),
+        Formula::Complement(a) => 1 + child(a)?,
+    };
+    slots.insert(k, n);
+    Ok(n)
+}
+
+fn missing(wanted: &Sites, have: &Sites) -> Sites {
+    let mut out = vec![];
+    let mut i = 0;
+    for &(first, last) in wanted {
+        let mut next = first;
+        while i < have.len() && have[i].0 <= last {
+            let (lo, hi) = have[i];
+            if lo > next {
+                out.push((next, lo - 1));
+            }
+            next = hi + 1;
+            i += 1;
+        }
+        if next <= last {
+            out.push((next, last));
+        }
+    }
+    out
+}
+fn combined(a: &Sites, b: &Sites, tensor: bool) -> Res<Sites> {
+    sites(a.iter().chain(b).copied().collect(), tensor)
+}
+struct Builder {
+    s: Arena,
+    l: Layout,
+    names: Vec<String>,
+    slots: HashMap<Key, usize>,
+    memo: HashMap<Key, Family>,
+    gate_stats: GateStats,
+    history: Vec<Value>,
+}
+impl Builder {
+    fn span(&mut self, lo: usize, hi: usize, slot: usize, w: Letter) -> Res<Edge> {
+        self.l.span(&mut self.s, lo - 1, hi, slot, w)
+    }
+    fn literal(&mut self, lo: usize, hi: usize, one: bool) -> Res<Family> {
+        let d = self.s.blank(self.l.height)?;
+        let j = if one && lo <= hi {
+            self.span(lo, hi, 0, digit::E10)?
+        } else {
+            d
+        };
+        Ok(Family {
+            j,
+            d,
+            colors: Colors::unit(),
+            sites: sites(vec![(lo, hi)], false)?,
+        })
+    }
+    fn identity(&mut self, support: Sites) -> Res<Family> {
+        let mut id = self.s.blank(self.l.height)?;
+        let mut colors = Colors::unit();
+        for &(lo, hi) in &support {
+            let factor = self.span(lo, hi, 0, digit::ID)?;
+            id = self.s.tensor(id, factor)?;
+            colors = colors.times(Colors::bits(lo - 1, hi - lo + 1, 0));
+        }
+        Ok(Family {
+            j: id,
+            d: id,
+            colors,
+            sites: support,
+        })
+    }
+    fn tensor(&mut self, a: Family, b: Family) -> Res<Family> {
+        let sites = combined(&a.sites, &b.sites, true)?;
+        Ok(Family {
+            sites,
+            j: self.s.tensor(a.j, b.j)?,
+            d: self.s.tensor(a.d, b.d)?,
+            colors: a.colors.times(b.colors),
+        })
+    }
+    fn extend(&mut self, a: Family, want: &Sites) -> Res<Family> {
+        if &a.sites == want {
+            return Ok(a);
+        }
+        let padding = self.identity(missing(want, &a.sites))?;
+        self.tensor(a, padding)
+    }
+    fn add(&mut self, a: Family, b: Family, slot: usize) -> Res<Family> {
+        let sites = combined(&a.sites, &b.sites, false)?;
+        let a = self.extend(a, &sites)?;
+        let b = self.extend(b, &sites)?;
+        let site = sites.first().map_or(1, |x| x.0);
+        let tag = self.span(site, site, slot, digit::E01)?;
+        let j1 = self.s.tensor(b.j, tag)?;
+        let j = self.s.sum([a.j, j1])?;
+        let tag = self.span(site, site, slot, digit::P1)?;
+        let d1 = self.s.tensor(b.d, tag)?;
+        let d = self.s.sum([a.d, d1])?;
+        let colors = Colors::choice(self.l.key(site - 1, slot), a.colors, b.colors);
+        Ok(Family {
+            sites,
+            colors,
+            j,
+            d,
+        })
+    }
+    fn index(&self, name: &str) -> Res<usize> {
+        self.names
+            .binary_search_by(|v| v.as_str().cmp(name))
+            .map(|i| i + 1)
+            .map_err(|_| format!("qubit '{name}' is absent from the operand"))
+    }
+    fn named(&mut self, mut p: Family, op: Operation, at: &[String]) -> Res<Family> {
+        if at.len() != op.arity() {
+            return Err(format!(
+                "operation needs {} qubit(s), got {}",
+                op.arity(),
+                at.len()
+            ));
+        }
+        let mut pos = [0; 2];
+        for (i, name) in at.iter().enumerate() {
+            let k = self.index(name)?;
+            if pos[..i].contains(&(k - 1)) {
+                return Err(format!("qubit '{name}' occurs more than once"));
+            }
+            if !p.sites.iter().any(|&(a, b)| a <= k && k <= b) {
+                return Err(format!("qubit '{name}' is absent from the operand"));
+            }
+            pos[i] = k - 1;
+        }
+        self.gate_stats.record(op, 1);
+        let before = self.s.size(p.j);
+        let mut v = Colored {
+            s: &mut self.s,
+            layout: self.l,
+            j: p.j,
+        };
+        v.update(op, pos)?;
+        p.j = v.j;
+        let qs = at.join(",");
+        let label = match op {
+            Operation::Measure(m) => format!("M_{m}[{qs}]"),
+            Operation::Transfer { to, from } => format!("[{to} ▷ {from}]_{qs}"),
+            _ => format!("{}[{qs}]", format!("{op:?}").to_ascii_uppercase()),
+        };
+        self.history.push(
+            json!({"operation":label,"before":before,"J":self.s.size(p.j),"D":self.s.size(p.d)}),
+        );
+        Ok(p)
+    }
+
+    fn build(&mut self, e: &Expr) -> Res<Family> {
+        let k = Rc::as_ptr(e);
+        if let Some(v) = self.memo.get(&k) {
+            return Ok(v.clone());
+        }
+        let slot = self.slots[&k];
+        let result = match &**e {
+            Formula::Atom(bit, q) => {
+                let i = self.index(q)?;
+                self.literal(i, i, *bit != 0)?
+            }
+            Formula::Identity(v) => {
+                let mut support = vec![];
+                for name in v {
+                    let i = self.index(name)?;
+                    support.push((i, i));
+                }
+                self.identity(sites(support, true)?)?
+            }
+            Formula::Scale(w, a) => {
+                let mut x = self.build(a)?;
+                let w = self.s.real(w)?;
+                x.d = self.s.scale(x.d, w)?;
+                x
+            }
+            Formula::Tensor(a, b) => {
+                let x = self.build(a)?;
+                let y = self.build(b)?;
+                self.tensor(x, y)?
+            }
+            Formula::Add(a, b) => {
+                let x = self.build(a)?;
+                let y = self.build(b)?;
+                self.add(x, y, slot)?
+            }
+            Formula::Complement(a) => {
+                let mut y = self.build(a)?;
+                let x = self.identity(y.sites.clone())?;
+                let w = self.s.num(exact(-1))?;
+                y.d = self.s.scale(y.d, w)?;
+                self.add(x, y, slot)?
+            }
+            Formula::Apply(op, at, a) => {
+                let x = self.build(a)?;
+                self.named(x, *op, at)?
+            }
+        };
+        self.memo.insert(k, result.clone());
+        Ok(result)
+    }
+}
+
+pub(super) struct Build {
+    pub s: Arena,
+    pub layout: Layout,
+    pub names: Vec<String>,
+    pub family: Family,
+    pub gates: Value,
+    pub expressions: usize,
+}
+pub(super) fn compile(query: &Query) -> Res<Build> {
+    let mut slots = HashMap::new();
+    let depth = selectors(&query.formula, 0, &mut slots)?;
+    let names: Vec<_> = query.qpf().qv().iter().cloned().collect();
+    let width = names.len();
+    if width == 0 || width > 2_000_000 {
+        return Err("Execution limit: the register size exceeds the storage budget.".into());
+    }
+    let layout = Layout::new(width, depth + 1);
+    let mut s = Arena::new();
+    s.blank(layout.height)?;
+    let mut b = Builder {
+        s,
+        l: layout,
+        names,
+        slots,
+        memo: HashMap::new(),
+        gate_stats: GateStats::default(),
+        history: vec![],
+    };
+    let family = b.build(&query.formula)?;
+    if family.sites != [(1, width)] {
+        return Err("The compiled support differs from qv of the formula.".into());
+    }
+    let mut gates = b.gate_stats.report();
+    gates["history"] = Value::Array(b.history);
+    Ok(Build {
+        s: b.s,
+        layout,
+        names: b.names,
+        family,
+        gates,
+        expressions: b.memo.len(),
+    })
+}

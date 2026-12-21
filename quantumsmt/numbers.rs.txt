@@ -53,6 +53,13 @@ impl Number {
     pub fn conj(&self) -> Self {
         Self(self.0.conj(), self.1.conj())
     }
+    pub(crate) fn bits(&self) -> u64 {
+        [&self.0.re, &self.0.im, &self.1.re, &self.1.im]
+            .iter()
+            .map(|x| x.numer().bits().max(x.denom().bits()))
+            .max()
+            .unwrap_or(0)
+    }
     pub fn positive_real(&self) -> bool {
         if !self.0.im.is_zero() || !self.1.im.is_zero() {
             return false;

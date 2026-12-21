@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use z3::ast::{Ast, Real};
 
-use super::{Formula, NormalForm, Operation, Query, Term};
+use super::{Formula, MatrixNormalForm, Operation, Query, Term};
 use crate::{Complex, Nomial, Report, integer};
 
 type Register = Vec<String>;
@@ -12,12 +12,12 @@ struct PartialForm {
     terms: Vec<Term>,
 }
 
-pub(super) fn normal_form(query: &Query) -> Result<NormalForm, String> {
+pub(super) fn normal_form(query: &Query) -> Result<MatrixNormalForm, String> {
     let mut phase = None;
     let mut gate_stats = super::GateStats::default();
     let PartialForm { qubits, terms } = normalize(&query.formula, &mut phase, &mut gate_stats)?;
     let assumptions = query.assumptions.clone();
-    Ok(NormalForm {
+    Ok(MatrixNormalForm {
         gate_stats,
         qubits,
         terms,
@@ -32,7 +32,6 @@ fn normalize(
     stats: &mut super::GateStats,
 ) -> Result<PartialForm, String> {
     match formula {
-        Formula::Indexed(_) => Err("Expected a gate-level formula.".into()),
         Formula::Atom(bit, qubit) => {
             let qubits = vec![qubit.clone()];
             let terms = vec![Term {
@@ -127,7 +126,7 @@ fn normalize(
     }
 }
 
-pub(super) fn full_terms(form: &NormalForm) -> Result<Vec<Nomial>, String> {
+pub(super) fn full_terms(form: &MatrixNormalForm) -> Result<Vec<Nomial>, String> {
     // The original solver consumes full-register vectors. Keep identity factors
     // implicit in the normal form until this adapter materializes them.
     let mut terms = Vec::new();
@@ -142,7 +141,7 @@ pub(super) fn full_terms(form: &NormalForm) -> Result<Vec<Nomial>, String> {
     Ok(terms)
 }
 
-pub(super) fn solve(form: &NormalForm) -> Result<Report, String> {
+pub(super) fn solve(form: &MatrixNormalForm) -> Result<Report, String> {
     let terms = full_terms(form)?;
     let parameters: Vec<_> = form
         .parameters
@@ -341,6 +340,7 @@ pub(super) fn adjoint_entries(operation: Operation) -> Vec<(usize, usize, Coeffi
         ],
         Operation::Swap => permutation(&[0, 2, 1, 3]),
         Operation::Transfer { to, from } => vec![(to, from, real(1))],
+        Operation::Measure(m) => vec![(m, m, real(1))],
     }
 }
 

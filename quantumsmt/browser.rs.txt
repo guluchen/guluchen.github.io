@@ -12,13 +12,13 @@ use z3::{
 
 const QUBITS: usize = 19;
 const COLUMNS: usize = 1024;
-const TRIALS: usize = 48;
+pub(super) const TRIALS: usize = 48;
 pub(super) const MATRIX_PREVIEW: usize = 12;
-const STATE_PREVIEW: usize = 256;
+pub(super) const STATE_PREVIEW: usize = 256;
 
 type Support<'a> = BTreeSet<&'a str>;
 
-// Bound the *expanded* expression, including padding and repeated aliases,
+// Bound the *expanded* expression, including identity padding,
 // before allocating any full-register identity or tensor product.
 fn budget<'a>(
     formula: &'a Formula,
@@ -26,13 +26,10 @@ fn budget<'a>(
     depth: usize,
 ) -> Result<(Support<'a>, usize), String> {
     if depth > 100 || *left == 0 {
-        return Err("Demo limit: formula is too deep or has too many expanded definitions.".into());
+        return Err("Demo limit: formula exceeds the Matrix depth or node budget.".into());
     }
     *left -= 1;
     let (qubits, size) = match formula {
-        Formula::Indexed(_) => {
-            return Err("An indexed predicate needs a qubits declaration.".into());
-        }
         Formula::Atom(_, q) => (BTreeSet::from([q.as_str()]), 1),
         Formula::Identity(q) => {
             if q.len() > QUBITS {
@@ -77,10 +74,10 @@ pub(super) fn scalar(x: &Real) -> String {
     }
 }
 
-fn pair(value: &Complex) -> [String; 2] {
+pub(super) fn pair(value: &Complex) -> [String; 2] {
     [scalar(&value.re), scalar(&value.im)]
 }
-fn eval_pair(model: &Model, value: &Complex) -> Result<[String; 2], String> {
+pub(super) fn eval_pair(model: &Model, value: &Complex) -> Result<[String; 2], String> {
     Ok([
         scalar(&evaluate(model, &value.re)?),
         scalar(&evaluate(model, &value.im)?),
@@ -141,7 +138,7 @@ fn steps_json(model: &Model, steps: &[Step], size: usize) -> Result<Value, Strin
     Ok(json!(out))
 }
 
-fn guard(trace: &[Bool]) -> String {
+pub(super) fn guard(trace: &[Bool]) -> String {
     let gamma = Bool::and(trace).simplify().to_string();
     if gamma.len() > 4096 {
         format!("{}…", gamma.chars().take(4096).collect::<String>())
@@ -247,61 +244,37 @@ fn dense(
         &basis,
         names.len() <= 3,
     )?;
-    report["kind"] = json!(if query.order_check {
-        "order"
-    } else {
-        "positive"
-    });
+    report["kind"] = json!("positive");
     report["qubits"] = json!(names);
     report["terms"] = json!(count);
     report["expanded"] = json!(expanded);
     Ok(report)
 }
 
-fn solve_inner(source: &str, matrix: bool) -> Result<Value, String> {
+fn check_inputs(source: &str, sigma: &str) -> Result<(), String> {
     parser::check_browser_input(source)?;
-    let (length, query) = parser::parse_request(source)?;
-    if let Some(n) = length {
-        return super::program::solve(n, &query, matrix);
+    parser::check_browser_input(sigma).map_err(|msg| format!("Σ {msg}"))
+}
+fn solve_inner(source: &str, sigma: &str, matrix: bool) -> Result<Value, String> {
+    let query = parser::parse_with_sigma(source, sigma)?;
+    if !matrix {
+        return super::NormalForm::new(query)?.gdg()?.solve_browser();
     }
     let (_, expanded) = budget(&query.formula, &mut 4096, 0)?;
-    if matrix {
-        let normal = query.normalize()?;
-        let terms = normalize::full_terms(&normal)?;
-        if expanded != terms.len() {
-            return Err("Dense column count differs from input budget.".into());
-        }
-        let mut report = dense(
-            &query,
-            normal.qubits,
-            terms,
-            &normal.assumptions,
-            normal.terms.len(),
-            expanded,
-        )?;
-        report["gates"] = normal.gate_stats.report();
-        return Ok(report);
+    let normal = query.normalize_matrix()?;
+    let terms = normalize::full_terms(&normal)?;
+    if expanded != terms.len() {
+        return Err("Dense column count differs from input budget.".into());
     }
-    let compiled = tree::compile(&query, expanded)?;
-    let mut report = solve_block(
-        &query.parameters,
-        &compiled.assumptions,
-        &compiled.terms,
-        &compiled.gram,
-        &compiled.form,
-        &compiled.basis,
-        compiled.names.len() <= 3,
+    let mut report = dense(
+        &query,
+        normal.qubits,
+        terms,
+        &normal.assumptions,
+        normal.terms.len(),
+        expanded,
     )?;
-    report["kind"] = json!(if query.order_check {
-        "order"
-    } else {
-        "positive"
-    });
-    report["qubits"] = json!(compiled.names);
-    report["terms"] = json!(compiled.count);
-    report["expanded"] = json!(expanded);
-    report["automata"] = compiled.stats;
-    report["gates"] = compiled.gates;
+    report["gates"] = normal.gate_stats.report();
     Ok(report)
 }
 
@@ -347,7 +320,7 @@ pub(super) fn solve_block(
             last = json!({
                 "C":preview.as_ref().map(|m|matrix(model,m)).transpose()?,
                 "G":matrix(model,gram)?,
-                "D":terms.iter().map(|term| evaluate(model,&term.weight).map(|r|scalar(&r))).collect::<Result<Vec<_>,_>>()?,
+                "D":terms.iter().take(MATRIX_PREVIEW).map(|term| evaluate(model,&term.weight).map(|r|scalar(&r))).collect::<Result<Vec<_>,_>>()?,
                 "T":matrix(model,form)?,
                 "J":terms.iter().take(MATRIX_PREVIEW).map(|term| sparse(model,&term.amplitudes,Some(basis))).collect::<Result<Vec<_>,_>>()?,
                 "values":values,
@@ -397,88 +370,120 @@ pub(super) fn solve_block(
 /// Recompile a small QPF for teaching. The timed solve never computes
 /// intermediate matrices or waits for these optional snapshots.
 pub fn construction_json(source: &str) -> Value {
-    z3::with_z3_config(&z3::Config::new(), || -> Result<Value, String> {
-        parser::check_browser_input(source)?;
-        let (length, query) = parser::parse_request(source)?;
-        if length.is_some() {
-            return Err("Open a gate-level QPF to inspect its SWTA and WFA.".into());
-        }
+    construction_with_sigma(source, "")
+}
+pub fn construction_with_sigma(source: &str, sigma: &str) -> Value {
+    request(source, sigma, || {
+        let query = parser::parse_with_sigma(source, sigma)?;
         let (names, expanded) = budget(&query.formula, &mut 4096, 0)?;
         tree::construction::build(&query, names.len(), expanded)
     })
-    .unwrap_or_else(|message| json!({"status":"ERROR","message":message}))
 }
 
-/// Inspect an additional window of an already solved indexed SWTA program.
-pub fn gate_window_json(source: &str, first: usize) -> Value {
-    z3::with_z3_config(&z3::Config::new(), || -> Result<Value, String> {
-        parser::check_browser_input(source)?;
-        let (length, query) = parser::parse_request(source)?;
-        let n = length.ok_or_else(|| "Gate sizes require an indexed register.".to_string())?;
-        super::program::loops::gate_window(n, &query, first)
+/// Inspect the QPF and free variables independently of the solver.
+pub fn syntax_json(source: &str) -> Value {
+    syntax_with_sigma(source, "")
+}
+pub fn syntax_with_sigma(source: &str, sigma: &str) -> Value {
+    request(source, sigma, || {
+        let mut info = parser::inspect_with_sigma(source, sigma)?;
+        if info["core"]
+            .as_str()
+            .is_some_and(|s| parser::check_browser_input(s).is_err())
+        {
+            info["core"] = Value::Null;
+        }
+        info["status"] = json!("PARSED");
+        Ok(info)
     })
-    .unwrap_or_else(|message| json!({"status":"ERROR","message":message}))
 }
 
-/// All syntactic and resource failures are distinct from UNSAT.
+fn failure(error: String) -> Value {
+    let (field, msg) = match error.strip_prefix("Σ ") {
+        Some(s) => ("sigma", s),
+        None => ("source", error.as_str()),
+    };
+    let status = if msg.starts_with("Execution limit:") || msg.starts_with("Demo limit:") {
+        "LIMIT"
+    } else if msg.starts_with("Z3 ") || msg.starts_with("Unsupported interpretation:") {
+        "UNKNOWN"
+    } else {
+        "ERROR"
+    };
+    json!({"status":status, "field":field, "message":error})
+}
+fn request(
+    source: &str,
+    sigma: &str,
+    work: impl FnOnce() -> Result<Value, String> + Send + Sync,
+) -> Value {
+    // A long-lived worker must not share Z3 state between separate requests.
+    z3::with_z3_config(&z3::Config::new(), || {
+        check_inputs(source, sigma)?;
+        work()
+    })
+    .unwrap_or_else(failure)
+}
 pub fn solve_json(source: &str) -> Value {
-    run(source, false)
+    solve_with_sigma(source, "", false)
 }
 pub fn solve_json_matrix(source: &str) -> Value {
-    run(source, true)
+    solve_with_sigma(source, "", true)
 }
-fn run(source: &str, matrix: bool) -> Value {
-    // A long-lived worker must not share Z3 state between separate runs.
-    let mut result = z3::with_z3_config(&z3::Config::new(), || solve_inner(source, matrix))
-        .unwrap_or_else(|error| {
-            if let Some(msg) = error.strip_prefix("Execution limit: ") {
-                return json!({"status":"LIMIT","runLimit":true,"message":msg});
-            }
-            let status = if error.starts_with("Demo limit:") || error.starts_with("Z3 ") {
-                "UNKNOWN"
-            } else {
-                "ERROR"
-            };
-            json!({"status":status,"message":error})
-        });
+pub fn solve_with_sigma(source: &str, sigma: &str, matrix: bool) -> Value {
+    let mut result = request(source, sigma, || solve_inner(source, sigma, matrix));
     result["backend"] = json!(if matrix { "matrix" } else { "swta" });
+    result["sigma"] = json!(sigma);
     result
 }
 
 #[cfg(target_os = "emscripten")]
 mod ffi {
     use std::ffi::{CStr, CString, c_char};
-
-    /// The host owns the input until this call returns. Release the result
-    /// via qsmt_free, even if the host's JSON decoder throws.
+    // Both inputs are independent UTF-8 strings owned by the host.
+    // The host releases the JSON result with qsmt_free.
     #[unsafe(no_mangle)]
-    pub unsafe extern "C" fn qsmt_solve(source: *const c_char) -> *mut c_char {
-        unsafe { call(source, super::solve_json) }
-    }
-
-    #[unsafe(no_mangle)]
-    pub unsafe extern "C" fn qsmt_matrix(source: *const c_char) -> *mut c_char {
-        unsafe { call(source, super::solve_json_matrix) }
+    pub unsafe extern "C" fn qsmt_solve(
+        source: *const c_char,
+        sigma: *const c_char,
+    ) -> *mut c_char {
+        unsafe { call(source, sigma, |c, s| super::solve_with_sigma(c, s, false)) }
     }
     #[unsafe(no_mangle)]
-    pub unsafe extern "C" fn qsmt_construction(source: *const c_char) -> *mut c_char {
-        unsafe { call(source, super::construction_json) }
+    pub unsafe extern "C" fn qsmt_matrix(
+        source: *const c_char,
+        sigma: *const c_char,
+    ) -> *mut c_char {
+        unsafe { call(source, sigma, |c, s| super::solve_with_sigma(c, s, true)) }
     }
     #[unsafe(no_mangle)]
-    pub unsafe extern "C" fn qsmt_gate_window(source: *const c_char, first: usize) -> *mut c_char {
-        unsafe { call(source, |text| super::gate_window_json(text, first)) }
+    pub unsafe extern "C" fn qsmt_syntax(
+        source: *const c_char,
+        sigma: *const c_char,
+    ) -> *mut c_char {
+        unsafe { call(source, sigma, super::syntax_with_sigma) }
+    }
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn qsmt_construction(
+        source: *const c_char,
+        sigma: *const c_char,
+    ) -> *mut c_char {
+        unsafe { call(source, sigma, super::construction_with_sigma) }
     }
     unsafe fn call(
         source: *const c_char,
-        execute: impl FnOnce(&str) -> serde_json::Value,
+        sigma: *const c_char,
+        execute: impl FnOnce(&str, &str) -> serde_json::Value,
     ) -> *mut c_char {
-        if source.is_null() {
+        if source.is_null() || sigma.is_null() {
             return std::ptr::null_mut();
         }
-        let text = unsafe { CStr::from_ptr(source) }.to_string_lossy();
-        CString::new(execute(&text).to_string()).unwrap().into_raw()
+        let c = unsafe { CStr::from_ptr(source) }.to_string_lossy();
+        let s = unsafe { CStr::from_ptr(sigma) }.to_string_lossy();
+        CString::new(execute(&c, &s).to_string())
+            .unwrap()
+            .into_raw()
     }
-
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn qsmt_free(value: *mut c_char) {
         if !value.is_null() {
@@ -492,21 +497,26 @@ mod tests {
     use super::*;
     #[test]
     fn exact_decimal_weights_and_bounds() {
-        let src = "assume p >= 0 && p <= 0.25; check p * 0[q] <= 1/4 * 0[q];";
-        assert_eq!(solve_json(src)["status"], "UNSAT");
-        let point = "assume p == 0.3; check p * 0[q] <= 0.25 * 0[q];";
-        assert_eq!(solve_json(point)["witness"]["gap"], "1/20");
-        assert_eq!(
-            solve_json("assume p^0.5 == 1; check I[q];")["status"],
-            "ERROR"
-        );
+        let c = "p · 0_q − 1/4 · 0_q";
+        for matrix in [false, true] {
+            assert_eq!(
+                solve_with_sigma(c, "p ≥ 0 ∧ p ≤ 0.25", matrix)["status"],
+                "UNSAT"
+            );
+            assert_eq!(
+                solve_with_sigma(c, "p = 0.3", matrix)["witness"]["gap"],
+                "1/20"
+            );
+            let e = solve_with_sigma(c, "p^0.5 = 1", matrix);
+            assert_eq!(e["status"], "ERROR");
+            assert_eq!(e["field"], "sigma");
+        }
     }
-
     #[test]
-    fn order_and_standalone_have_different_semantics() {
-        let a = solve_json("check 0[q] <= H[q](0[q]);");
+    fn differences_are_positive_direction_queries() {
+        let a = solve_json("0_q − H[q](0_q)");
         assert_eq!(a["status"], "SAT");
-        assert_eq!(a["kind"], "order");
+        assert_eq!(a["kind"], "positive");
         assert_eq!(a["witness"]["gap"], "1/2");
         assert!(
             a["matrices"]["G"][0][1][0]
@@ -514,39 +524,50 @@ mod tests {
                 .unwrap()
                 .contains("root-obj")
         );
-        let b = solve_json("check H[q](0[q]) - H[q](1[q]);");
+        let b = solve_json("H[q](0_q) − H[q](1_q)");
         assert_eq!(b["status"], "SAT");
-        assert_eq!(b["kind"], "positive");
         assert_eq!(b["witness"]["amplitudes"][0][2], "1/2");
     }
     #[test]
     fn browser_trace_matches_the_paper() {
-        let triangle = solve_json(include_str!("../../examples/paper/5-2-triangle.qpf"));
+        let qpf = include_str!("../../examples/paper/5-2-triangle.qpf");
+        let triangle = solve_with_sigma(
+            qpf,
+            include_str!("../../examples/paper/5-2-triangle.sigma"),
+            false,
+        );
         assert_eq!(triangle["status"], "UNSAT");
         assert!(triangle["blocked"].as_u64().unwrap() > 0);
-        let square = solve_json(include_str!("../../examples/paper/5-2-square.qpf"));
+        let square = solve_with_sigma(
+            qpf,
+            include_str!("../../examples/paper/5-2-square.sigma"),
+            false,
+        );
         assert_eq!(square["status"], "SAT");
         assert_eq!(square["expanded"], 12);
         assert_eq!(square["columns"], 12);
         assert_eq!(square["matrices"]["C"].as_array().unwrap().len(), 4);
-        let pivot = solve_json(include_str!("../../examples/paper/5-2-pivot.qpf"));
+        let pivot = solve_with_sigma(
+            qpf,
+            include_str!("../../examples/paper/5-2-pivot.sigma"),
+            false,
+        );
         assert_eq!(pivot["witness"]["gap"], "1/520");
         assert_eq!(pivot["trials"][0]["steps"][0][0], "pivot");
     }
     #[test]
     fn errors_limits_and_contradictions_are_distinct() {
-        assert_eq!(solve_json("check X[q](0[r])")["status"], "ERROR");
-        assert_eq!(solve_json("check I[a,b,c,d,e,f]")["status"], "SAT");
+        assert_eq!(solve_json("X[q](0_r)")["status"], "ERROR");
+        assert_eq!(solve_json("I_{a,b,c,d,e,f}")["status"], "SAT");
+        let wide = "I_{a,b,c,d,e,f,g,h,i,j,k}";
+        assert_eq!(solve_json(wide)["status"], "SAT");
+        assert_eq!(solve_json_matrix(wide)["status"], "LIMIT");
         assert_eq!(
-            solve_json("check I[a,b,c,d,e,f,g,h,i,j,k]")["status"],
-            "UNKNOWN"
-        );
-        assert_eq!(
-            solve_json("assume x < 0 && x > 0; check I[q]")["trials"],
+            solve_with_sigma("I_q", "x < 0 ∧ x > 0", false)["trials"],
             json!([])
         );
         assert_eq!(
-            solve_json("assume x^2 == 2 && x>0; check x * 0[q]")["status"],
+            solve_with_sigma("x · 0_q", "x^2 = 2 ∧ x>0", false)["status"],
             "SAT"
         );
     }

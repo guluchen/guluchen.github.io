@@ -1,0 +1,84 @@
+//! Local adjoints on the physical tape. A gate acts on every matching
+//! color at once. Its linear alternatives share those colors.
+use super::*;
+use crate::qpf::Operation;
+use crate::swta::numbers::Number;
+use crate::swta::numbers::{h, integer as exact};
+fn omega(t: u8) -> Number {
+    let x = match (t >> 1) & 3 {
+        0 => Number::one(),
+        1 => Number::i(),
+        2 => exact(-1),
+        _ => Number::i().conj(),
+    };
+    if t & 1 == 0 {
+        x
+    } else {
+        &x * &(&h() * &(&Number::one() + &Number::i()))
+    }
+}
+
+pub(super) struct Colored<'a> {
+    pub s: &'a mut Arena,
+    pub layout: Layout,
+    pub j: Edge,
+}
+impl Colored<'_> {
+    fn local(&mut self, j: Edge, i: usize, gate: Letter) -> Res<Edge> {
+        self.layout.map(self.s, j, i, i + 1, gate, None)
+    }
+    fn controlled(&mut self, j: Edge, i: usize, k: usize, t: Letter) -> Res<Edge> {
+        let z = self.local(j, i, digit::P0)?;
+        let o = self.local(j, i, digit::P1)?;
+        let applied = self.local(o, k, t)?;
+        self.s.sum([z, applied])
+    }
+    fn phase(&mut self, k: u8) -> Res<u32> {
+        self.s.num(omega(k))
+    }
+    pub(super) fn update(&mut self, op: Operation, [i, k]: [usize; 2]) -> Res<()> {
+        use Operation::*;
+        let j = self.j;
+        self.j = match op {
+            Cnot => self.controlled(j, i, k, digit::X)?,
+            Cz => {
+                let p = self.phase(4)?;
+                self.controlled(j, i, k, [1, 0, 0, p])?
+            }
+            Swap => {
+                let a = self.controlled(j, i, k, digit::X)?;
+                let b = self.controlled(a, k, i, digit::X)?;
+                self.controlled(b, i, k, digit::X)?
+            }
+            _ => {
+                let gate = match op {
+                    H => {
+                        let a = self.s.num(h())?;
+                        let b = self.s.num(&h() * &exact(-1))?;
+                        [a, a, a, b]
+                    }
+                    X => digit::X,
+                    Y => [0, self.phase(6)?, self.phase(2)?, 0],
+                    Z => [1, 0, 0, self.phase(4)?],
+                    S => [1, 0, 0, self.phase(6)?],
+                    T => [1, 0, 0, self.phase(7)?],
+                    Measure(bit) => {
+                        if bit == 0 {
+                            digit::P0
+                        } else {
+                            digit::P1
+                        }
+                    }
+                    Transfer { to, from } => {
+                        let mut action = [0; 4];
+                        action[2 * to + from] = 1;
+                        action
+                    }
+                    Cnot | Cz | Swap => unreachable!(),
+                };
+                self.local(j, i, gate)?
+            }
+        };
+        Ok(())
+    }
+}
