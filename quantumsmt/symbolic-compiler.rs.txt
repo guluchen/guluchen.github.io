@@ -264,7 +264,7 @@ pub(super) struct Build {
     pub names: Vec<String>,
     pub family: Family,
     pub gates: Value,
-    pub expressions: usize,
+    pub expressions: u64,
 }
 pub(super) fn compile(query: &Query) -> Res<Build> {
     let mut slots = HashMap::new();
@@ -298,6 +298,6 @@ pub(super) fn compile(query: &Query) -> Res<Build> {
         names: b.names,
         family,
         gates,
-        expressions: b.memo.len(),
+        expressions: b.memo.len() as u64,
     })
 }

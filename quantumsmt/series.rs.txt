@@ -67,6 +67,8 @@ pub(crate) struct Arena {
     dual: HashMap<Id, Edge>,
     sums: HashMap<Vec<Edge>, Edge>,
     arcs: usize,
+    retained: usize,
+    retained_arcs: usize,
     pub synchronized: usize,
     pub products: usize,
     pub probes: usize,
@@ -79,6 +81,66 @@ impl Arena {
         s.num(Number::zero()).unwrap();
         s.num(Number::one()).unwrap();
         s
+    }
+    /// Drop unreachable intermediate automata during a gate stream.
+    /// The caller supplies every live root. Digit and edge weights are
+    /// stable across collections, so no Z3 expression needs rebuilding.
+    /// Retain allocation order: children always precede their parents,
+    /// and union edges remain sorted by their remapped destination.
+    pub fn compact_if_needed(&mut self, roots: &mut [&mut Edge]) -> Res<bool> {
+        if self.nodes.len() < self.retained + MAX_NODES / 5
+            && self.arcs < self.retained_arcs + MAX_ARCS / 5
+            && self.sums.len() < MAX_NODES / 3
+        {
+            return Ok(false);
+        }
+        let mut mapping = vec![0; self.nodes.len()];
+        let mut work = self.blanks.clone();
+        work.extend(roots.iter().map(|e| e.id));
+        while let Some(id) = work.pop() {
+            if id == 0 || mapping[id as usize] != 0 {
+                continue;
+            }
+            mapping[id as usize] = Id::MAX;
+            match &self.nodes[id as usize] {
+                Node::Cat(a, b) => work.extend([*a, *b]),
+                Node::Union(v) => work.extend(v.iter().map(|e| e.id)),
+                _ => (),
+            }
+        }
+        self.intern.clear();
+        self.sums.clear();
+        self.dual.clear();
+        self.paired.clear();
+        self.arcs = 0;
+        let old = std::mem::replace(&mut self.nodes, vec![Node::Zero]);
+        let heights = std::mem::replace(&mut self.heights, vec![0]);
+        for (k, node) in old.into_iter().enumerate().skip(1) {
+            if mapping[k] == 0 {
+                continue;
+            }
+            let id = |i: Id| mapping[i as usize];
+            let node = match node {
+                Node::Cat(a, b) => Node::Cat(id(a), id(b)),
+                Node::Union(mut v) => {
+                    for e in Rc::make_mut(&mut v) {
+                        e.id = id(e.id);
+                    }
+                    Node::Union(v)
+                }
+                x => x,
+            };
+            mapping[k] = self.add_node(heights[k], node)?.id;
+        }
+        for e in roots {
+            e.id = mapping[e.id as usize];
+        }
+        for i in &mut self.blanks {
+            *i = mapping[*i as usize];
+        }
+        self.retained = self.nodes.len();
+        self.retained_arcs = self.arcs;
+        Ok(true)
     }
     pub fn node(&self, id: Id) -> Node {
         self.nodes[id as usize].clone()
@@ -621,5 +683,41 @@ mod test_blocks {
         let parts = a.blocks(t).unwrap();
         assert!(parts.len() <= 2 && !parts.is_empty());
         assert!(a.size(t)[0] < 230);
+    }
+
+    #[test]
+    fn compaction_keeps_shared_sums_and_blank_nodes() {
+        let mut s = Arena::new();
+        let blank = s.blank(18).unwrap();
+        let occupied = s.letter(sites::P1).unwrap();
+        let id = s.letter(sites::ID).unwrap();
+        let alt = s.repeat(occupied, 18).unwrap();
+        let mut a = s.sum([blank, alt]).unwrap();
+        let mut b = s.repeat(id, 18).unwrap();
+        let mut zero = ZERO;
+        let before = s.size(a);
+        // Many prefixes were needed during traversal and are now dead.
+        let mut leaves = vec![occupied, id];
+        for _ in 0..4 {
+            let mut row = Vec::new();
+            for &l in &leaves {
+                for &r in &leaves {
+                    row.push(s.cat(l, r).unwrap());
+                }
+            }
+            leaves = row;
+        }
+        assert!(
+            s.compact_if_needed(&mut [&mut a, &mut b, &mut zero])
+                .unwrap()
+        );
+        assert_eq!(s.size(a), before);
+        assert!(s.nodes.len() < 100);
+        let blank = s.blank(18).unwrap();
+        let occupied = s.letter(sites::P1).unwrap();
+        let alt = s.repeat(occupied, 18).unwrap();
+        assert_eq!(a, s.sum([blank, alt]).unwrap());
+        assert_eq!(s.product(b, a).unwrap(), a);
+        assert_eq!(zero, ZERO);
     }
 }

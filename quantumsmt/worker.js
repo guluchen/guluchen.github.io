@@ -7,12 +7,12 @@ const ready = createQuantumSMT({
   locateFile: asset
 });
 ready.then(() => postMessage({type:"ready"})).catch(() => postMessage({type:"load-error"}));
-const translator=()=>import('./unfold.js?v=gb1');
+const translator=()=>import('./unfold.js?v=ns1');
 
 async function verify(engine,{stream,backend,sigma,id}){
   const {readProgram,applicationHeads}=await translator();
   const plan=readProgram(stream.program,stream.n);
-  const {pre,post,basis,applications:count,choices,gate}=plan;
+  const {pre,post,basis,padding,applications:count,choices,selective,gate}=plan;
   const call=(method,...args)=>{
     const address=engine.ccall('qsmt_'+method,'number',args.map(()=>'string'),args);
     if(!address&&method==='push')return null;
@@ -21,9 +21,9 @@ async function verify(engine,{stream,backend,sigma,id}){
     finally{engine._qsmt_free(address);}
   };
   const matrix=backend==='matrix';
-  const begin=call('begin',JSON.stringify({pre,post,basis,count,choices,matrix}),sigma);
+  const begin=call('begin',JSON.stringify({pre,post,basis,padding,count,choices,selective,matrix}),sigma);
   if(begin.status!=='READY')return begin;
-  let batch='',last=0;
+  let batch='',last=0,batchSize=4096;
   try{
     const heads=choices?applicationHeads(plan):null;
     let left=count;
@@ -33,11 +33,16 @@ async function verify(engine,{stream,backend,sigma,id}){
       catch(error){return {status:'ERROR',field:'program',message:error.message};}
       if(op.length>1)left--;
       batch+=op+'\n';
-      if(batch.length<65536&&i>0)continue;
+      if(batch.length<batchSize&&i>0)continue;
+      const before=performance.now();
       const error=call('push',batch);
       if(error)return error;
       batch='';
       const now=performance.now();
+      // Adapt progress granularity to costly gates without changing
+      // the number or order of applications delivered to Rust.
+      if(now-before>500)batchSize=Math.max(256,batchSize/2);
+      else if(now-before<80)batchSize=Math.min(65536,batchSize*2);
       if(now-last>=150||i===0){
         last=now;
         postMessage({type:'progress',id,done:count-left,total:count,choices});

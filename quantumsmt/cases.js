@@ -1,5 +1,5 @@
 // Numbered examples adapted from Prof. Mingsheng Ying, arXiv:2612.00595v1.
-import {algorithms} from './algorithms.js?v=gb1';
+import {algorithms} from './algorithms.js?v=ns1';
 const twoParameters = `{ 1/2 · I_{q,r}
 + 1/4 · (
     x · ((0_q ⊗ 0_r) − (1_q ⊗ 1_r))
@@ -125,11 +125,10 @@ skip;
 // identity factors to the second Bell projector to demonstrate sharing.
 const flag=paper.find(s=>s.id==='flag');
 Object.assign(flag,{
-  n:5,min:5,max:192,sizes:[5,8,16,32,128],
+  n:5,min:5,sizes:[5,8,16,32,128],
   generate(n){
-    if(!Number.isInteger(n)||n<this.min||n>this.max)throw RangeError('Choose n from 5 to 192.');
-    const names=Array.from({length:n-5},(_,i)=>'w'+(i+6));
-    const extra=names.length?' ⊗ I_{'+names.join(',')+'}':'';
+    if(!Number.isSafeInteger(n)||n<this.min)throw RangeError('Choose a whole number n ≥ 5.');
+    const extra=n>5?' ⊗ I_{w[6..n]}':'';
     const f='CNOT[u,v](H[u](0_u) ⊗ 0_v)';
     return {code:this.code.replaceAll(f,f+extra),qubits:n};
   }

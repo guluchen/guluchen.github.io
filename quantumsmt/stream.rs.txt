@@ -2,6 +2,7 @@
 //! one §3 application, read innermost first. No algorithm identifier or
 //! expected verdict enters the compiler. Desugaring text is independent.
 use super::{Expr, Formula, GateStats, Operation, Query, browser, normalize, parser, symbolic};
+use num::BigRational;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 type Res<T> = Result<T, String>;
@@ -29,7 +30,7 @@ struct Range {
 fn read_ranges(data: &Value) -> Res<Vec<Range>> {
     let ranges = data["ranges"].as_array().ok_or("Missing tensor factors.")?;
     let mut out: Vec<Range> = vec![];
-    let mut start = 0;
+    let mut start: usize = 0;
     for item in ranges {
         let name = item["name"]
             .as_str()
@@ -43,19 +44,17 @@ fn read_ranges(data: &Value) -> Res<Vec<Range>> {
         let bit = match item["bit"].as_str() {
             Some("0") => 0,
             Some("1") => 1,
-            _ => return Err("Expected a 0 or 1 basis projector.".into()),
+            Some("I") => 2,
+            _ => return Err("Expected a 0, 1 or identity factor.".into()),
         };
         let a = usize_arg(&item["a"])?;
         let b = usize_arg(&item["b"])?;
         if a == 0 || a > b || out.iter().any(|r| r.name == name && a <= r.b && b >= r.a) {
             return Err("Basis intervals must be disjoint and start at a positive index.".into());
         }
-        if b - a >= 2_000_000 - start {
-            return Err(
-                "Execution limit: The physical register exceeds the current SWTA storage budget."
-                    .into(),
-            );
-        }
+        let next = start
+            .checked_add(b - a + 1)
+            .ok_or("Execution limit: The register does not fit in the machine index type.")?;
         out.push(Range {
             name,
             a,
@@ -63,7 +62,7 @@ fn read_ranges(data: &Value) -> Res<Vec<Range>> {
             bit,
             start,
         });
-        start += b - a + 1;
+        start = next;
     }
     if out.is_empty() {
         return Err("A basis predicate needs a qubit.".into());
@@ -73,12 +72,47 @@ fn read_ranges(data: &Value) -> Res<Vec<Range>> {
 fn usize_arg(v: &Value) -> Res<usize> {
     v.as_u64()
         .and_then(|n| usize::try_from(n).ok())
-        .ok_or_else(|| "Expected a nonnegative index within the machine range.".into())
+        .ok_or_else(|| {
+            "Execution limit: An index or count exceeds the machine integer range.".into()
+        })
+}
+#[derive(Default)]
+pub(super) struct Factors {
+    pub ones: Vec<(usize, usize)>,
+    pub identity: Vec<(usize, usize)>,
+    pub complement: bool,
+    pub scale: Option<BigRational>,
+}
+impl Factors {
+    fn read(data: &Value) -> Res<Self> {
+        let scale = if let Some(value) = data["scale"].as_str() {
+            Some(
+                value
+                    .parse::<BigRational>()
+                    .map_err(|_| "Expected a rational factor.")?,
+            )
+        } else {
+            None
+        };
+        Ok(Self {
+            scale,
+            complement: data["complement"].as_bool().unwrap_or(false),
+            ..Self::default()
+        })
+    }
+    fn add(&mut self, bit: u16, lo: usize, hi: usize) {
+        if bit == 1 {
+            self.ones.push((lo, hi));
+        }
+        if bit == 2 {
+            self.identity.push((lo, hi));
+        }
+    }
 }
 pub(super) struct Register {
     pub n: usize,
-    pub ones_a: Vec<(usize, usize)>,
-    pub ones_b: Vec<(usize, usize)>,
+    pub left: Factors,
+    pub right: Factors,
     ranges: Vec<Range>,
 }
 impl Register {
@@ -86,14 +120,12 @@ impl Register {
         let ranges = read_ranges(&basis["a"])?;
         let rhs = read_ranges(&basis["b"])?;
         let mut n = 0;
-        let mut ones_a = vec![];
-        let mut ones_b = vec![];
+        let mut left = Factors::read(&basis["a"])?;
+        let mut right = Factors::read(&basis["b"])?;
         let mut shared = 0;
         for r in &ranges {
             let len = r.b - r.a + 1;
-            if r.bit == 1 {
-                ones_a.push((n, n + len));
-            }
+            left.add(r.bit, n, n + len);
             for t in &rhs {
                 let lo = r.a.max(t.a);
                 let hi = r.b.min(t.b);
@@ -101,9 +133,7 @@ impl Register {
                     continue;
                 }
                 shared += hi - lo + 1;
-                if t.bit == 1 {
-                    ones_b.push((n + (lo - r.a), n + (hi - r.a) + 1));
-                }
+                right.add(t.bit, n + (lo - r.a), n + (hi - r.a) + 1);
             }
             n += len;
         }
@@ -112,8 +142,8 @@ impl Register {
         }
         Ok(Some(Self {
             n,
-            ones_a,
-            ones_b,
+            left,
+            right,
             ranges,
         }))
     }
@@ -158,9 +188,9 @@ pub(super) struct Tape {
     current: Vec<[i32; 2]>,
     ids: Vec<u32>,
     pool: HashMap<Vec<[i32; 2]>, u32>,
-    count: usize,
+    count: u64,
     complete: bool,
-    boundaries: Vec<(usize, [usize; 2], [usize; 2])>,
+    boundaries: Vec<(u64, [usize; 2], [usize; 2])>,
 }
 impl Tape {
     pub fn new(initial: [usize; 2]) -> Self {
@@ -273,21 +303,25 @@ impl Backend {
 /// separate lines "(", "+" and ")" around the two subcomputations with
 /// the same continuation. Only finish() can produce a SAT or UNSAT result.
 pub struct Session {
+    invariant_phases: HashMap<String, u64>,
     backend: Backend,
-    declared: usize,
-    read: usize,
+    declared: u64,
+    read: u64,
     actions: HashMap<String, (usize, Vec<Operation>)>,
     choices: usize,
     opened: usize,
     closed: usize,
     invalid: bool,
-    by_gate: HashMap<Operation, usize>,
+    selective: bool,
+    by_gate: HashMap<Operation, u64>,
     sigma: String,
 }
 impl Session {
     pub fn new(spec: &Value, sigma: &str) -> Res<Self> {
         parser::check_browser_input(sigma).map_err(|msg| format!("Σ {msg}"))?;
-        let declared = usize_arg(&spec["count"])?;
+        let declared = spec["count"]
+            .as_u64()
+            .ok_or("Expected a nonnegative gate count.")?;
         let choices = if spec["choices"].is_null() {
             0
         } else {
@@ -298,7 +332,17 @@ impl Session {
         if choices > 512 {
             return Err("Execution limit: The branching predicate needs more than 512 binary sums. Reduce the number of measurements or resets.".into());
         }
+        let selective = spec["selective"].as_bool().unwrap_or(false);
         let matrix = spec["matrix"].as_bool().ok_or("Choose a backend.")?;
+        if matrix
+            && spec["padding"].is_object()
+            && Register::read(&spec["padding"])?.is_some_and(|r| r.n >= browser::QUBITS)
+        {
+            return Err(format!(
+                "Execution limit: The expanded tensor requires more than {} physical qubits for Matrix. Select SWTA / WFA.",
+                browser::QUBITS
+            ));
+        }
         let reg = if spec["basis"].is_object() {
             Register::read(&spec["basis"])?
         } else {
@@ -314,8 +358,26 @@ impl Session {
                 browser::QUBITS
             ));
         }
-        let backend = if !matrix && let Some(reg) = reg {
-            Backend::Symbolic(Box::new(symbolic::Chain::basis(reg, sigma, choices)?))
+        let backend = if spec["padding"].is_object() && !matrix {
+            let padding = &spec["padding"];
+            let reg = Register::read(padding)?
+                .ok_or("Both tensor intervals must have the same register.")?;
+            let a = padding["a"]["core"]
+                .as_str()
+                .ok_or("Missing precondition before the tensor.")?;
+            let b = padding["b"]["core"]
+                .as_str()
+                .ok_or("Missing postcondition before the tensor.")?;
+            let query = parser::section3::difference(a, b, sigma)?;
+            Backend::Symbolic(Box::new(symbolic::Chain::padded(
+                query,
+                choices,
+                Some(reg),
+            )?))
+        } else if !matrix && let Some(reg) = reg {
+            Backend::Symbolic(Box::new(symbolic::Chain::basis(
+                reg, sigma, choices, selective,
+            )?))
         } else {
             let a = spec["pre"]
                 .as_str()
@@ -331,6 +393,7 @@ impl Session {
             }
         };
         Ok(Self {
+            invariant_phases: HashMap::new(),
             backend,
             declared,
             read: 0,
@@ -338,6 +401,7 @@ impl Session {
             opened: 0,
             closed: 0,
             invalid: false,
+            selective,
             actions: HashMap::new(),
             by_gate: HashMap::new(),
             sigma: sigma.into(),
@@ -386,6 +450,32 @@ impl Session {
             } else {
                 (1, [self.backend.index(args)?, 0])
             };
+            // A dyadic R_z outside the exact Clifford+T coefficient field
+            // can still act trivially on the current predicate. Prove this
+            // at each application. A previous use of this gate is no proof.
+            if name
+                .strip_prefix("R_z(π/2^")
+                .and_then(|x| x.strip_suffix(')'))
+                .is_some_and(|x| {
+                    x.bytes().all(|b| b.is_ascii_digit()) && x.parse::<u32>().is_ok_and(|k| k > 2)
+                })
+            {
+                if arity != 1 {
+                    return Err(format!("Wrong number of operands in {line}."));
+                }
+                let fixed = match &mut self.backend {
+                    Backend::Symbolic(c) => c.invariant_phase(sites[0])?,
+                    Backend::Matrix(c) => c.invariant_phase(sites[0]),
+                };
+                if !fixed {
+                    return Err(format!(
+                        "Unsupported interpretation: {line} requires a phase outside the exact coefficient field. The current predicate was not proved invariant under this rotation."
+                    ));
+                }
+                *self.invariant_phases.entry(name.to_owned()).or_default() += 1;
+                self.read += 1;
+                continue;
+            }
             if !self.actions.contains_key(name) {
                 let ops = match name {
                     "M_0" => vec![Operation::Measure(0)],
@@ -395,6 +485,7 @@ impl Session {
                     _ => parser::section3::gate_actions(name, arity)?,
                 };
                 if self.choices == 0
+                    && !self.selective
                     && ops
                         .iter()
                         .any(|op| matches!(op, Operation::Measure(_) | Operation::Transfer { .. }))
@@ -444,11 +535,17 @@ impl Session {
             }
             stats.term_actions += n;
         }
+        let invariants = self.invariant_phases.values().sum::<u64>();
+        if invariants > 0 {
+            stats.by_gate.insert("R_Z".into(), invariants);
+            stats.term_actions += invariants;
+        }
+        let logical = self.read;
         let mut result = match self.backend {
-            Backend::Symbolic(c) => c.finish(stats, self.read)?,
-            Backend::Matrix(c) => c.finish(self.read)?,
+            Backend::Symbolic(c) => c.finish(stats, logical)?,
+            Backend::Matrix(c) => c.finish(logical)?,
         };
-        let names = self
+        let mut names = self
             .actions
             .into_iter()
             .map(|(n, (_, v))| {
@@ -462,7 +559,11 @@ impl Session {
                 )
             })
             .collect::<serde_json::Map<_, _>>();
+        for name in self.invariant_phases.into_keys() {
+            names.insert(name.clone(), json!([name]));
+        }
         if result["gates"].is_object() {
+            result["gates"]["invariantPhases"] = json!(invariants);
             result["gates"]["actions"] = Value::Object(names);
             result["gates"]["choices"] = json!(self.choices);
         }

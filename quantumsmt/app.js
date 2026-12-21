@@ -1,9 +1,9 @@
-import {compile,verificationPlan,csvChunks,isTriple,MAX_SIZE} from './unfold.js?v=gb1';
-import {showQpf,coreText} from './section3.js?v=gb1';
-import {mountWalkthrough} from './construction.js?v=gb1';
-import {samples,example,variation} from './cases.js?v=gb1';
-import {esc,icon,overview,trace,matrices,syntax,credits} from './render.js?v=gb1';
-import {request,cancel,loaded} from './engine.js?v=gb1';
+import {compile,verificationPlan,csvChunks,isTriple} from './unfold.js?v=ns1';
+import {showQpf,coreText} from './section3.js?v=ns1';
+import {mountWalkthrough} from './construction.js?v=ns1';
+import {samples,example,variation} from './cases.js?v=ns1';
+import {esc,icon,overview,trace,matrices,syntax,credits} from './render.js?v=ns1';
+import {request,cancel,loaded} from './engine.js?v=ns1';
 
 const $=id=>document.getElementById(id);
 const source=$('source'),sigma=$('sigma'),select=$('examples'),nField=$('n');
@@ -17,7 +17,7 @@ let current,selected,backend='swta',stage='',tab='result',key='T';
 let last=null,lastMs=null,toastTimer,revision=0,benchmark=null,inspecting=false;
 const currentKey=()=>current.id+'-'+(current.n||0);
 const clean=()=>source.value===current.code&&sigma.value===current.sigma;
-const validSize=(s,n)=>Number.isInteger(n)&&n>=s.min&&n<=s.max;
+const validSize=(s,n)=>Number.isSafeInteger(n)&&n>=(s.min??1);
 const usesN=()=>!!current.generate||isTriple(source.value)&&(/\bfor\b|\[[^\]\n]*\bn\b/.test(source.value));
 const sizePending=()=>usesN()&&nField.valueAsNumber!==(current.n??2);
 const validVerdict=t=>t&&['SAT','UNSAT'].includes(t.status);
@@ -49,15 +49,19 @@ async function evaluate(method,pair,notify){
   }
   if(method==='syntax'&&reply.result.status==='LIMIT'&&(!plan.direct||plan.stream)){
     reply.result.message='Verification starts at B and applies each gate in reverse order.';
-    if(!plan.basis&&plan.pre!==null&&plan.post!==null){
+    const operands=plan.padding?[plan.padding.a.core,plan.padding.b.core]:[plan.pre,plan.post];
+    if(!plan.basis&&operands.every(side=>side!=null)){
       const parts=[];
-      for(const assertion of [plan.pre,plan.post]){
+      for(const assertion of operands){
         const {result}=await request('syntax',assertion,'');
         if(result.status!=='PARSED')return {plan,result,ms:null};
         parts.push(result);
       }
       const [a,b]=parts.map(coreText);
-      plan.assertions={a:a||parts[0],b:b||parts[1],qv:parts[1].qv,total:a&&b?2+plan.applications:Infinity};
+      if(plan.padding){
+        const {a:left,b:right,total}=plan.padding;
+        plan.assertions={a:{...left,core:a||parts[0]},b:{...right,core:b||parts[1]},qv:parts[1].qv,total};
+      }else plan.assertions={a:a||parts[0],b:b||parts[1],qv:parts[1].qv,total:a&&b?2+plan.applications:Infinity};
     }
     if(!plan.basis&&!plan.assertions)reply.result.message='This assertion needs a register representation that the current translator cannot expand.';
   }
@@ -112,17 +116,18 @@ function describe(){
   $('dirty').textContent='Modified';
   $('comparison').hidden=!current.generate||!original;
   $('scale-link').querySelector('span').textContent=current.ref?'Algorithms':'Paper examples';
-  $('question').textContent=original?current.question+(current.note?' '+current.note:''):triple?'Desugar the edited triple to see its verification condition, or run either backend.':'Run either backend on the edited QPF and constraint.';
+  $('question').textContent=original?current.question+(current.note?' '+current.note:''):triple?'Select QPF to inspect the verification condition, or run either backend.':'Run either backend on the edited QPF and constraint.';
   $('tip').innerHTML=original?'<strong>Try it</strong> '+esc(current.tip)+
     ' <button class="textbtn" data-action="apply">Apply &amp; run'+icon('right')+'</button>':
     'Both inputs are kept in this tab for each example and size. <button class="textbtn" data-action="reset">Restore original'+icon('reset')+'</button>';
   $('copy-sigma').disabled=$('save-sigma').disabled=!sigma.value.trim();
   if(usesN()){
     const valid=validSize(current,nField.valueAsNumber);
+    nField.style.setProperty('--size-width',Math.max(8,nField.value.length)+'ch');
     nField.setAttribute('aria-invalid',String(!valid));
     $('run-size').disabled=!valid;
-    $('size-hint').textContent=!valid?'Choose an integer from '+current.min+' to '+current.max+'.':
-      sizePending()?'Showing n = '+current.n+'. Load to change.':'Range '+current.min+'–'+current.max.toLocaleString('en-US')+' · '+(original?'Editable program':'Draft for n = '+current.n);
+    $('size-hint').textContent=!valid?'Enter a whole number ≥ '+current.min+' that the browser can represent exactly.':
+      sizePending()?'Showing n = '+current.n+'. Load to change.':'n ≥ '+current.min+' · '+(original?'Editable program':'Draft for n = '+current.n);
   }
 }
 
@@ -207,13 +212,13 @@ function readURL(){
   const s=samples[index];
   const raw=url.searchParams.get('n');
   const n=raw===null?s.n:Number(raw);
-  const invalid=raw!==null&&!(s.generate?validSize(s,n):Number.isInteger(n)&&n>=1&&n<=MAX_SIZE);
+  const invalid=raw!==null&&!validSize(s,n);
   const size=invalid?s.n:n;
   const method=url.searchParams.get('backend')==='matrix'?'matrix':'swta';
   const shared=input?{code:input.get('q'),sigma:input.get('s')??''}:null;
-  const desugar=url.searchParams.get('view')==='desugar'&&!invalid&&!input&&i>=0;
-  change(index,{size,method,shared,auto:!input&&!invalid&&i>=0&&!desugar,write:false});
-  if(desugar)inspect('syntax');
+  const viewQpf=['qpf','desugar'].includes(url.searchParams.get('view'))&&!invalid&&!input&&i>=0;
+  change(index,{size,method,shared,auto:!input&&!invalid&&i>=0&&!viewQpf,write:false});
+  if(viewQpf)inspect('syntax');
   if(stage&&url.searchParams.get('view')==='build')openAfterRun={token:revision,step:url.searchParams.get('step')||''};
   if(invalid){
     nField.value=raw;
@@ -247,11 +252,11 @@ function change(index,{size,method=backend,shared,auto=true,write=true}={}){
   selected=(index+samples.length)%samples.length;
   const s=samples[selected];
   const chosen=size??lastSize.get(s.id)??s.n??2;
-  current=s.generate?example(s,chosen):{...s,n:chosen,min:1,max:MAX_SIZE};
+  current=s.generate?example(s,chosen):{...s,n:chosen,min:1};
   select.value=current.id;
   backend=method;
   lastSize.set(current.id,current.n);
-  nField.min=current.min;nField.max=current.max;nField.value=current.n;
+  nField.min=current.min;nField.value=current.n;
   if(previous!==current.id)$('comparison').open=false;
   const fill=shared??drafts.get(currentKey())??current;
   source.value=fill.code;sigma.value=fill.sigma;
@@ -408,7 +413,7 @@ function render(idle=''){
   }else if(!last){
     const title=idle||'Ready to solve';
     $('summary').textContent=title;
-    panel.innerHTML='<div class="waiting">'+icon('code')+'<h3>'+title+'</h3><p>'+(isTriple(source.value)?'Desugar to inspect C = A − wp(P)(B), or run the solver directly.':'Run the solver on C with the constraint Σ.')+'</p></div>';
+    panel.innerHTML='<div class="waiting">'+icon('code')+'<h3>'+title+'</h3><p>'+(isTriple(source.value)?'Select QPF to inspect C = A − wp(P)(B), or run the solver directly.':'Run the solver on C with the constraint Σ.')+'</p></div>';
   }else{
     panel.innerHTML=tab==='matrices'?matrices(last,key):tab==='trace'?trace(last):overview(last);
     $('summary').textContent=last.status+' '+(panel.querySelector('h3')?.textContent||'');
@@ -431,7 +436,7 @@ async function inspect(mode,initial=''){
   const syntaxView=mode==='syntax';
   if(!syntaxView&&(!last?.automata||last.gates?.execution==='qpf-stream'))return;
   const owner=last;
-  $('dialog-title').textContent=syntaxView?'Desugar · §3 QPF':'Build the SWTA & WFA';
+  $('dialog-title').textContent=syntaxView?'Quantum Predicate Formula (QPF) · §3':'Build the SWTA & WFA';
   dialog.classList.add('wide',syntaxView?'s3-inspect':'construction');
   dialogBody.innerHTML='<p role="status">'+(syntaxView?'Checking the formation rules…':'Building the automata from this QPF…')+'</p>';
   dialog.showModal();
@@ -453,6 +458,9 @@ async function inspect(mode,initial=''){
   }
 }
 dialog.addEventListener('close',()=>{
+  // A hash change can reopen the same dialog before its queued close
+  // event fires. Only discard the view that has actually been closed.
+  if(dialog.open)return;
   if(inspecting){abandon();controls();}
   dialog.classList.remove('wide','construction','s3-inspect');
   dialogBody.replaceChildren();
@@ -486,7 +494,7 @@ function sizesCSV(button){
     return;
   }
   const gzip=g.tape.count>500000&&!!globalThis.CompressionStream;
-  const job=exportJob=new Worker('./qpf-export.js?v=gb1',{type:'module'});
+  const job=exportJob=new Worker('./qpf-export.js?v=ns1',{type:'module'});
   button.textContent='Cancel export';
   function stop(){
     job.terminate();exportJob=null;

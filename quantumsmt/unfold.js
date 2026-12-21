@@ -1,6 +1,5 @@
 // A purely syntactic front end. No example names, oracle calls or matrices.
 // The public result of unfold() is one ordinary §3 predicate, with Σ separate.
-export const MAX_SIZE=1000000;
 const PREVIEW_TEXT=65536, PREVIEW_STEPS=1024;
 const fail = message => { throw new Error(message); };
 const safe = x => Number.isSafeInteger(x) ? x : fail('Integer outside the exact range.');
@@ -25,12 +24,13 @@ function integer(raw, names) {
   }
   function product() {
     let f=atom();
-    while(['*','%'].includes(tokens[p])){
+    while(['*','%','/'].includes(tokens[p])){
       const op=tokens[p++], left=f, right=atom();
       f=env=>{
         const x=left(env),y=right(env);
         if(op==='*')return safe(x*y);
-        if(y<=0)fail('The modulus must be positive.');
+        if(y<=0)fail('The divisor must be positive.');
+        if(op==='/')return Math.floor(x/y);
         return ((x%y)+y)%y;
       };
     }
@@ -74,7 +74,7 @@ function predicate(raw,n) {
     const mid=lo+Math.floor((hi-lo)/2);
     return '('+tensor(factors,lo,mid)+' ⊗ '+tensor(factors,mid,hi)+')';
   }
-  const text=raw.replace(/([01])_\{\s*([A-Za-z]\w*)\[([^\[\]]+)\]\s*\}/g,
+  const text=raw.replace(/([01I])_\{\s*([A-Za-z]\w*)\[([^\[\]]+)\]\s*\}/g,
     (_,bit,name,bounds)=>{
       const v=bounds.split('..').map(number);
       if(v.length>2)fail('A range needs two endpoints.');
@@ -83,6 +83,7 @@ function predicate(raw,n) {
       site(name,a);site(name,b);
       size=safe(size+b-a+1);
       if(size>4096)return '';
+      if(bit==='I'&&b>a)return 'I_{'+Array.from({length:b-a+1},(_,i)=>site(name,a+i)).join(',')+'}';
       const factors=Array.from({length:b-a+1},(_,i)=>bit+'_'+site(name,a+i));
       if(factors.length>32)return tensor(factors);
       return factors.length===1?factors[0]:'('+factors.join(' ⊗ ')+')';
@@ -105,18 +106,23 @@ function target(part,names) {
 
 function instruction(line,names) {
   balanced(line);
-  const match=/^(H|X|Y|Z|S|T|CNOT|CZ|SWAP|R_[xyz]\s*\([^\[\]{};]+\))\s*\[(.+)\]$/s.exec(line);
-  if(!match)fail('Use an existing unitary gate, for example H[q] or CNOT[q,r].');
+  const match=/^(H|X|Y|Z|S|T|M_[01]|CNOT|CZ|SWAP|R_[xyz]\s*\([^\[\]{};]+\))\s*\[(.+)\]$/s.exec(line);
+  if(!match)fail('Use a declared gate or an outcome projection, for example H[q], CNOT[q,r] or M_0[q].');
   const [,label,body]=match;
   const gate=label.replace(/\s+\(/,'(').replace(/\s+/g,' ');
   const arity=['CNOT','CZ','SWAP'].includes(gate)?2:1;
+  const exponent=gate.match(/\^\(([^()]+)\)\)$/);
+  const power=exponent?integer(exponent[1],names):null;
   const args=body.split(',').map(part=>target(part,names));
   if(args.length!==arity)fail(gate+' needs '+arity+' qubit(s).');
   return {
     count:1, at:(_,env)=>{
       const qs=args.map(fn=>fn(env));
       if(new Set(qs).size!==qs.length)fail('Repeated qubit in '+gate+'['+qs+'].');
-      return gate+'['+qs.join(',')+']';
+      const exp=power?power(env):0;
+      if(exp<0)fail('Choose a nonnegative integer exponent.');
+      const symbol=power?gate.slice(0,-exponent[0].length)+'^'+exp+')':gate;
+      return symbol+'['+qs.join(',')+']';
     }
   };
 }
@@ -159,11 +165,13 @@ function readCondition(code){
   if(after===undefined)return null;
   const pre=text.slice(start,pos).trim();
   pos=after;
-  const head=/(?:H|X|Y|Z|S|T|CNOT|CZ|SWAP|R_[xyz]\([^()\[\]\r\n;]+\))\[[a-zA-Z]\w*(?:,[a-zA-Z]\w*)?\]\(/y;
+  const head=/(?:H|X|Y|Z|S|T|M_[01]|CNOT|CZ|SWAP|R_[xyz]\([^()\[\]\r\n;]+\))\[[a-zA-Z]\w*(?:,[a-zA-Z]\w*)?\]\(/y;
   const offsets=[pos];
+  let selective=false;
   while(pos<text.length){
     head.lastIndex=pos;
     if(!head.test(text))break;
+    if(text[pos]==='M')selective=true;
     offsets.push(pos=head.lastIndex);
   }
   const count=offsets.length-1;
@@ -171,47 +179,156 @@ function readCondition(code){
   if(end<=pos)return null;
   for(let k=end;k<text.length;k++)if(text[k]!==')')return null;
   const post=text.slice(pos,end);
-  // Restore disjoint tensor intervals from strict single-qubit projectors.
-  // Both the grammar and every factor are checked before reducing a run.
+  // Recognize only the exact balanced products emitted by coreChunks.
+  // Try the full §3 parser for all other shapes. In particular, the
+  // identity and its subtrahend must refer to the same ordered qubits.
   function product(src){
     const atom=/([01])_([a-zA-Z]\w*)_([1-9]\d*)/y;
-    const ranges=[];
-    let i=0,length=0;
-    function factor(level){
-      if(level>80)return false;
-      if(src[i]==='('){
-        i++;
-        if(!factor(level+1)||!src.startsWith(' ⊗ ',i))return false;
-        i+=3;
-        return factor(level+1)&&src[i++]===')';
-      }
-      atom.lastIndex=i;
-      const match=atom.exec(src);
-      if(!match)return false;
-      const [,bit,name,number]=match,x=Number(number);
-      if(!Number.isSafeInteger(x))return false;
-      const last=ranges.at(-1);
-      if(last&&last.bit===bit&&last.name===name&&last.b+1===x)last.b=x;
-      else ranges.push({bit,name,a:x,b:x});
-      i=atom.lastIndex;length++;
-      return true;
+    const identity=/\(0_([a-zA-Z]\w*)_([1-9]\d*) \+ 1_\1_\2\)/y;
+    const weighted=/^\((-?\d+(?:\/[1-9]\d*)?) · /u.exec(src);
+    const scale=weighted?.[1];
+    if(scale){
+      if(!src.endsWith(')'))return null;
+      src=src.slice(weighted[0].length,-1);
     }
-    return factor(0)&&i===src.length?{length,ranges}:null;
+    function tensor(start){
+      const ranges=[];
+      let i=start,length=0;
+      function factor(level){
+        if(level>80)return false;
+        let bit,name,number;
+        if(src[i]==='('){
+          identity.lastIndex=i;
+          const match=identity.exec(src);
+          if(!match){
+            i++;
+            if(!factor(level+1)||!src.startsWith(' ⊗ ',i))return false;
+            i+=3;
+            return factor(level+1)&&src[i++]===')';
+          }
+          bit='I';
+          [,name,number]=match;
+          i=identity.lastIndex;
+        }else{
+          atom.lastIndex=i;
+          const match=atom.exec(src);
+          if(!match)return false;
+          [,bit,name,number]=match;
+          i=atom.lastIndex;
+        }
+        const x=Number(number);
+        if(!Number.isSafeInteger(x))return false;
+        const last=ranges.at(-1);
+        if(last&&last.bit===bit&&last.name===name&&last.b+1===x)last.b=x;
+        else ranges.push({bit,name,a:x,b:x});
+        length++;
+        return true;
+      }
+      return factor(0)?{length,ranges,end:i}:null;
+    }
+    const plain=tensor(0);
+    if(plain?.end===src.length)return {...plain,scale};
+    if(src[0]!=='('||!src.endsWith('))'))return null;
+    const id=tensor(1);
+    if(!id||!src.startsWith(sep,id.end)||id.ranges.some(r=>r.bit!=='I'))return null;
+    const sub=tensor(id.end+sep.length);
+    if(!sub||sub.end!==src.length-2||id.length!==sub.length)return null;
+    let k=0,lo=id.ranges[0].a;
+    for(const r of sub.ranges){
+      const current=id.ranges[k];
+      if(!current||current.name!==r.name||r.a!==lo||r.b>current.b)return null;
+      if(r.b===current.b)lo=id.ranges[++k]?.a;
+      else lo=r.b+1;
+    }
+    return k===id.ranges.length?{...sub,scale,complement:true}:null;
+  }
+  function suffix(src){
+    if(src[0]!=='('||!src.endsWith(')'))return null;
+    let depth=0;
+    for(let i=1;i<src.length-1;i++){
+      if('([{'.includes(src[i]))depth++;
+      else if(')]}'.includes(src[i])){if(--depth<0)return null;}
+      else if(!depth&&src.startsWith(' ⊗ ',i)){
+        const tail=product(src.slice(i+3,-1));
+        if(tail&&!tail.scale&&!tail.complement&&tail.ranges.length===1)
+          return {...tail,core:src.slice(1,i)};
+        return null;
+      }else if(!depth&&'+−-'.includes(src[i]))return null;
+    }
+    return null;
   }
   const a=product(pre),b=product(post);
-  if(!count&&(!outer||!a||!b))return null;
-  const basis=a&&b?{a,b,total:a.length+b.length+count}:null;
-  if(!basis){balanced(pre);balanced(post);}
+  const basis=a&&b?{a,b,total:(a.complement?2:1)*a.length+(b.complement?2:1)*b.length+count}:null;
+  let padding=null;
+  if(!basis){
+    balanced(pre);balanced(post);
+    const left=suffix(pre),right=suffix(post);
+    if(left&&right){
+      const x=left.ranges[0],y=right.ranges[0];
+      if(x.name===y.name&&x.a===y.a&&x.b===y.b)
+        padding={a:left,b:right,total:left.length+right.length+2+count};
+    }
+  }
+  if(!count&&(!outer||(!basis&&!padding)))return null;
   return {direct:true,stream:true,program:code,count,applications:count,choices:0,conditional:false,
-    pre:basis&&a.length>32?null:pre,post:basis&&b.length>32?null:post,basis,
+    selective,pre:basis&&a.length>32?null:pre,post:basis&&b.length>32?null:post,basis,padding,
     gate:i=>text.slice(offsets[i],offsets[i+1]-1)};
+}
+
+// For a triangular loop, the length of each inner run is
+// max(0, end − outer − offset + 1). Use the arithmetic-series sum to
+// locate a row without allocating an array of row lengths.
+function triangular(items){
+  if(items.some(({item})=>item.choices))fail('Use fixed bounds for measurement branches.');
+  return {rows(index,first,length,step){
+    function prefix(rows){
+      let result=0;
+      for(const {item} of items){
+        if(!item.variable){result+=item.count*rows;continue;}
+        const {end,offset,width}=item.variable;
+        const initial=end-first-offset+1;
+        const used=Math.max(0,Math.min(rows,Math.ceil(initial/step)));
+        result+=width*(used*(2*initial-step*(used-1))/2);
+      }
+      return safe(result);
+    }
+    const count=prefix(length);
+    let row=-1,left=0,right=0;
+    return {count,applications:count,choices:0,at(k,env){
+      if(k<left||k>=right){
+        let lo=0,hi=length;
+        if(k===left-1&&row>0){hi=row;lo=row-1;}
+        else if(k===right&&row>=0){lo=row+1;hi=lo+1;}
+        while(lo+1<hi){
+          const mid=lo+Math.floor((hi-lo)/2);
+          if(prefix(mid)<=k)lo=mid;else hi=mid;
+        }
+        row=lo;left=prefix(row);right=prefix(row+1);
+        if(k<left||k>=right){
+          lo=0;hi=length;
+          while(lo+1<hi){const mid=lo+Math.floor((hi-lo)/2);if(prefix(mid)<=k)lo=mid;else hi=mid;}
+          row=lo;left=prefix(row);right=prefix(row+1);
+        }
+      }
+      const i=first+row*step;
+      const here={...env,[index]:i};
+      k-=left;
+      for(const {item} of items){
+        const v=item.variable;
+        const len=v?v.width*Math.max(0,v.end-i-v.offset+1):item.count;
+        if(k<len)return item.at(k,here);
+        k-=len;
+      }
+      fail('No operation at this position.');
+    }};
+  }};
 }
 
 export function readProgram(program,n) {
   if(!isTriple(program))return readCondition(program)??fail('Expected a Hoare triple or a §3 verification condition.');
-  if(!Number.isInteger(n)||n<1||n>MAX_SIZE)fail('Choose an integer n from 1 through 1,000,000.');
+  if(!Number.isSafeInteger(n)||n<1)fail('Choose a positive integer n that the browser can represent exactly.');
   if(program.includes('\x00'))fail('Unexpected null character in the program.');
-  let pos=0;
+  let pos=0,selective=false;
   const assertions={};
   const space=()=>{while(pos<program.length && /\s/u.test(program[pos]))pos++;};
   function accept(re) {
@@ -264,15 +381,28 @@ export function readProgram(program,n) {
       try{
         const loop=accept(/^for\s+([A-Za-z]\w*)\s*=\s*([^{};]+?)\s+to\s+([^{};]+?)\s*\{/);
         if(loop) {
-          const [,v,start,end]=loop;
+          const [,v,start,range]=loop;
+          const [end,increment,...extra]=range.split(/\s+step\s+/);
+          if(extra.length)fail('A loop has only one step.');
+          const step=increment==null?1:integer(increment,['n'])({n});
+          if(step<1)fail('A loop step must be a positive integer.');
           if(names.includes(v))fail('Use a fresh loop index, found '+v+'.');
-          const a=integer(start,['n'])({n}), b=integer(end,['n'])({n});
+          const parent=names.at(-1);
+          const variable=names.length>1&&new RegExp('^'+parent+'(?:\\s*\\+\\s*(\\d+))?$').exec(start.trim());
+          const a=variable?0:integer(start,['n'])({n}), b=integer(end,['n'])({n});
           const body=sequence([...names,v],/^}/,depth+1);
           expect(/^}/,'Missing } after loop body.');
           accept(/^;/);
-          const length=Math.max(0,safe(b-a+1));
-          item={count:safe(length*body.count),applications:safe(length*body.applications),choices:safe(length*body.choices),at:(k,env)=>{
-            const i=a+Math.floor(k/body.count);
+          const length=Math.max(0,safe(Math.floor(safe(b-a)/step)+1));
+          if(variable){
+            if(step!==1||body.rows||body.choices)fail('Use a fixed, unit-step body for a dependent loop.');
+            const offset=safe(Number(variable[1]||0));
+            item={count:1,variable:{end:b,offset,width:body.count},at(k,env){
+              return body.at(k%body.count,{...env,[v]:env[parent]+offset+Math.floor(k/body.count)});
+            }};
+          }else if(body.rows)item=body.rows(v,a,length,step);
+          else item={count:safe(length*body.count),applications:safe(length*body.applications),choices:safe(length*body.choices),at:(k,env)=>{
+            const i=a+step*Math.floor(k/body.count);
             return body.at(k%body.count,{...env,[v]:i});
           }};
         }else if(accept(/^if\b/)){
@@ -285,6 +415,7 @@ export function readProgram(program,n) {
           const no=sequence(names,/^fi\b/,depth+1);
           expect(/^fi\b/,'Close the measurement with fi;');
           accept(/^;/);
+          if(yes.rows||no.rows)fail('Use fixed bounds in a measurement branch.');
           const branches=m[2]==='0'?[yes,no]:[no,yes];
           item={count:1,applications:safe(2+yes.applications+no.applications),
             choices:safe(1+yes.choices+no.choices),at:(_,env)=>({qubit:q(env),branches,env})};
@@ -299,7 +430,10 @@ export function readProgram(program,n) {
 
             const q=target(reset[1],names);
             item={count:1,applications:2,choices:1,at:(_,env)=>({reset:q(env)})};
-          }else item=instruction(text,names);
+          }else{
+            item=instruction(text,names);
+            if(/^M_[01]\s*\[/.test(text))selective=true;
+          }
         }
         if(item.count){
           count=safe(count+item.count);
@@ -309,6 +443,7 @@ export function readProgram(program,n) {
         }
       }catch(e){throw locate(program,start,e);}
     }
+    if(items.some(({item})=>item.variable))return triangular(items);
     return {count,applications,choices,at(k,env){
       if(!Number.isSafeInteger(k)||k<0||k>=count)fail('No operation at this index.');
       let lo=0,hi=items.length;
@@ -328,8 +463,10 @@ export function readProgram(program,n) {
   const b=pos;
   const post=assertion('B');
   space();if(pos!==program.length)throw locate(program,pos,Error('The postcondition must end the program.'));
-  return {pre,post,conditional:!!seq.choices,applications:seq.applications,choices:seq.choices,count:seq.count,gate:k=>seq.at(k,{n}),locations:{a,p,b},n,program,
-    basis:basisDescription(assertions,n,seq.applications)};
+  const basis=basisDescription(assertions,n,seq.applications);
+  const padding=basis?null:paddingDescription(assertions,n,seq.applications);
+  return {pre,post,selective,padding,conditional:!!seq.choices,applications:seq.applications,choices:seq.choices,count:seq.count,gate:k=>seq.at(k,{n}),locations:{a,p,b},n,program,
+    basis};
 }
 
 // Total correctness for a finite program. Build wp from the last statement
@@ -390,7 +527,7 @@ function displayPlan(plan){
 export function compile(code,n){
   if(isTriple(code))return unfold(code,n);
   const chain=code.length>350&&readCondition(code);
-  if(chain&&(chain.count>72||chain.basis?.total>192||code.length>8192))return chain;
+  if(chain&&(chain.count>=72||(chain.basis?.total??chain.padding?.total??0)>192||code.length>8192))return chain;
   return {source:code,direct:true};
 }
 
@@ -400,8 +537,8 @@ export function compile(code,n){
 export function verificationPlan(code,n=2){
   if(!isTriple(code))return compile(code,n);
   const plan=readProgram(code,n);
-  if(plan.applications>72||plan.choices>6||plan.pre===null||plan.post===null||
-      (plan.basis?.total??0)>192)return {...plan,stream:true};
+  if(plan.applications>=72||plan.choices>6||plan.pre===null||plan.post===null||
+      (plan.basis?.total??plan.padding?.total??0)>192)return {...plan,stream:true};
   const compact=displayPlan(plan);
   return compact.source===null?{...plan,stream:true}:compact;
 }
@@ -435,10 +572,21 @@ export function* applicationHeads(plan){
 function basisDescription(assertions,n,count){
   function product(s){
     const ranges=[];
-    let length=0;
+    let length=0,scale;
+    s=s.trim();
+    const weighted=/^([−-]?\d+(?:\/[1-9]\d*)?)\s*·\s*/u.exec(s);
+    if(weighted){
+      scale=weighted[1].replace('−','-');
+      s=s.slice(weighted[0].length).trim();
+      // An ungrouped scalar applies to the first factor. Moving it
+      // outside a product is valid for scalars and tensor products.
+      if(s.startsWith('(')&&s.endsWith(')'))s=s.slice(1,-1).trim();
+    }
+    const complement=s.startsWith('¬(')&&s.endsWith(')');
+    if(complement)s=s.slice(2,-1).trim();
     const factors=s.split('⊗');
     for(const factor of factors){
-      const match=/^\s*([01])_\{\s*([A-Za-z]\w*)\[([^\[\]]+)\]\s*\}\s*$/.exec(factor);
+      const match=/^\s*([01I])_\{\s*([A-Za-z]\w*)\[([^\[\]]+)\]\s*\}\s*$/.exec(factor);
       if(!match)return null;
       const [,bit,name,bounds]=match;
       const v=bounds.split('..').map(x=>integer(x,['n'])({n}));
@@ -448,11 +596,38 @@ function basisDescription(assertions,n,count){
       if(!Number.isSafeInteger(length))fail('The register length is outside the exact integer range.');
       ranges.push({bit,name,a,b});
     }
-    return {ranges,length};
+    return {ranges,length,complement,scale};
   }
   const a=product(assertions.A),b=product(assertions.B);
   if(!a||!b)return null;
-  return {a,b,total:a.length+b.length+count};
+  return {a,b,total:(a.complement?2:1)*a.length+(b.complement?2:1)*b.length+count};
+}
+
+// An arbitrary compact assertion may have a final tensor interval.
+// Split only at a top-level tensor so A + B ⊗ I keeps its precedence.
+function paddingDescription(assertions,n,count){
+  function tail(src){
+    let cut=-1,depth=0;
+    for(let i=0;i<src.length;i++){
+      const ch=src[i];
+      if('([{'.includes(ch))depth++;
+      if(')]}'.includes(ch))depth--;
+      if(!depth&&ch==='⊗')cut=i;
+      if(!depth&&'+−-'.includes(ch)&&src.slice(0,i).trim())return null;
+    }
+    if(cut<0)return null;
+    const text=src.slice(cut+1).trim();
+    if(!/^[01I]_\{/.test(text))return null;
+    const factors=basisDescription({A:text,B:text},n,0);
+    if(!factors)return null;
+    const core=predicate(src.slice(0,cut).trim(),n);
+    return core?{core,...factors.a}:null;
+  }
+  const a=tail(assertions.A),b=tail(assertions.B);
+  if(!a||!b)return null;
+  const x=a.ranges[0],y=b.ranges[0];
+  if(x.name!==y.name||x.a!==y.a||x.b!==y.b)return null;
+  return {a,b,total:a.length+b.length+count+2};
 }
 
 // Each chunk contains a contiguous piece of the same §3 formula. The tensor
@@ -476,12 +651,27 @@ export function* coreChunks(plan){
       done++;
       return;
     }
+    if(side.core){
+      yield* emit('(');
+      yield* word(side.core);
+      yield* emit(' ⊗ ');
+      yield* word({...side,core:null});
+      yield* emit(')');
+      return;
+    }
     const {ranges,length}=side;
+    if(side.scale)yield* emit('('+side.scale+' · ');
+    if(side.complement){
+      yield* emit('(');
+      yield* word({ranges:ranges.map(range=>({...range,bit:'I'})),length});
+      yield* emit(' + ((-1) · ');
+    }
     let i=0,x=ranges[0].a;
     function* visit(len){
       if(len===1){
         const range=ranges[i];
-        yield* emit(range.bit+'_'+site(range.name,x),1);
+        const q=site(range.name,x);
+        yield* emit(range.bit==='I'?'(0_'+q+' + 1_'+q+')':range.bit+'_'+q,1);
         if(++x>range.b&&++i<ranges.length)x=ranges[i].a;
       }else{
         const half=Math.floor(len/2);
@@ -493,6 +683,8 @@ export function* coreChunks(plan){
       }
     }
     yield* visit(length);
+    if(side.complement)yield* emit('))');
+    if(side.scale)yield* emit(')');
   }
   yield* emit('(');
   yield* word(a);
@@ -501,11 +693,12 @@ export function* coreChunks(plan){
   function validate(qs,i){
     for(const q of qs){
       const p=q.lastIndexOf('_'),name=q.slice(0,p),x=Number(q.slice(p+1));
-      if(plan.basis?(x<1||q!==name+'_'+x||!b.ranges.some(r=>r.name===name&&r.a<=x&&r.b>=x)):!targets.has(q))
+      const inRange=x>=1&&q===name+'_'+x&&b.ranges?.some(r=>r.name===name&&r.a<=x&&r.b>=x);
+      if(!inRange&&!targets.has(q))
         fail('Operation '+(i+1)+' uses '+q+', absent from the postcondition.');
     }
   }
-  // Print unitary runs iteratively, then print the two branches using
+  // Print runs of applications iteratively, then print the two branches using
   // references to the very same suffix. The output itself can grow
   // exponentially, so only the traversal stack and one chunk stay live.
   const work=[{close:2},{i:0,end:plan.count,at:plan.gate}];
@@ -576,12 +769,14 @@ export function* gateRows(g){
   if(k!==count)fail('The recorded trace has an inconsistent length.');
 }
 export function* csvChunks(g){
-  let part='step,operation,'+(g.tape?.product?
+  const parity=g.tape?.paritySteps;
+  let part='step,operation,'+(parity?
+    'J_form,before_1,before_2,after_1,after_2':g.tape?.product?
     'paths_before,nonzero_branches_before,paths_after,nonzero_branches_after':
     'J_before_nodes,J_before_arcs,J_nodes,J_arcs')+',D_nodes,D_arcs\n';
   let done=0;
   for(const row of gateRows(g)){
-    part+=[++done,'"'+row.operation.replaceAll('"','""')+'"',...row.before,...row.J,...row.D].join(',')+'\n';
+    part+=[++done,'"'+row.operation.replaceAll('"','""')+'"',...(parity?[done<=parity?'basis_rules/parity_sites':'nodes/arcs']:[]),...row.before,...row.J,...row.D].join(',')+'\n';
     if(part.length>=65536){yield {text:part,done};part='';}
   }
   if(part)yield {text:part,done};

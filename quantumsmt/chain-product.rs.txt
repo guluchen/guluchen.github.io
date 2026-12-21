@@ -97,6 +97,8 @@ impl Alphabet {
                     (s.mul(sum, self.half)?, s.mul(sub, self.half)?)
                 }
                 X => (b, a),
+                Measure(0) => (a, 0),
+                Measure(1) => (0, b),
                 Y => (s.mul(b, self.minus_i)?, s.mul(a, self.imag)?),
                 Z => (a, s.mul(b, self.neg)?),
                 S => (a, s.mul(b, self.minus_i)?),
@@ -130,6 +132,11 @@ impl Product {
             paths: vec![p],
             symbols: Alphabet::new(s)?,
         })
+    }
+    pub(super) fn fixed_bit(&self, i: usize) -> bool {
+        [ZERO, ONE]
+            .iter()
+            .any(|bit| self.paths.iter().all(|p| p.root == 0 || p.word[i] == *bit))
     }
     pub(super) fn size(&self) -> [usize; 2] {
         let mut arcs = 0;
@@ -210,9 +217,61 @@ impl Product {
                 }
             }
             self.paths.truncate(kept);
+        }
+        if matches!(op, Cnot | Cz | Measure(_)) {
             self.paths.retain(|p| p.root != 0);
+            self.merge_local(s)?;
         }
         Ok(())
+    }
+    // In a coherent sum, paths that differ at only one level have
+    // a shared tensor context. Replace them by the exact weighted
+    // sum of the two local rules. Bound the work of this optional
+    // reduction, independent of the number of gates in the program.
+    fn merge_local(&mut self, s: &mut Arena) -> Res<()> {
+        let n = self.paths.len();
+        if n < 2 || n.saturating_mul(n).saturating_mul(self.paths[0].word.len()) > 65536 {
+            return Ok(());
+        }
+        'again: loop {
+            for i in 0..self.paths.len() {
+                'pair: for j in i + 1..self.paths.len() {
+                    let p = &self.paths[i];
+                    let q = &self.paths[j];
+                    let mut at = None;
+                    for (k, (a, b)) in p.word.iter().zip(&q.word).enumerate() {
+                        if a != b && at.replace(k).is_some() {
+                            continue 'pair;
+                        }
+                    }
+                    let (rule, w) = if let Some(k) = at {
+                        let x = self.symbols.rules[p.word[k] as usize];
+                        let y = self.symbols.rules[q.word[k] as usize];
+                        let mut z = [0; 2];
+                        for d in 0..2 {
+                            let a = s.mul(x[d], p.root)?;
+                            let b = s.mul(y[d], q.root)?;
+                            z[d] = s.plus(a, b)?;
+                        }
+                        self.symbols.canonical(s, z[0], z[1])?
+                    } else {
+                        (0, s.plus(p.root, q.root)?)
+                    };
+                    self.paths.swap_remove(j);
+                    if w == 0 {
+                        self.paths.swap_remove(i);
+                    } else {
+                        let p = &mut self.paths[i];
+                        p.root = w;
+                        if let Some(k) = at {
+                            p.set(k, rule);
+                        }
+                    }
+                    continue 'again;
+                }
+            }
+            return Ok(());
+        }
     }
     pub(super) fn finish(self, s: &mut Arena, l: Layout) -> Res<Edge> {
         let mut cache = HashMap::new();

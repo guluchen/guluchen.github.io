@@ -1,7 +1,7 @@
 // A read-only view of the checked Rust syntax DAG. Input IDs remain
 // zero-based so they agree with the native syntax command.
-import {coreChunks,notation,syntaxChunks} from './unfold.js?v=gb1';
-import {esc,icon} from './render.js?v=gb1';
+import {coreChunks,notation,syntaxChunks} from './unfold.js?v=ns1';
+import {esc,icon} from './render.js?v=ns1';
 
 const set=items=>items.length?'{'+items.join(', ')+'}':'∅';
 const rules=['','Atom','Scalar multiplication','Tensor','Addition','Transfer','Gate','Measurement'];
@@ -36,7 +36,7 @@ function tripleView(plan){
     '<p>'+(!plan.count?'The program is skip, so the precondition required by B is B itself.':
       expanded.includes('if ')?'Each measurement branch transforms the same continuation. Add the two outcome predicates with their probability weights intact.':
       expanded.includes(':=')?'Initialization copies the 0 block of the following predicate to both input blocks. Each transfer is a §3 rule (5) expression.':
-      'Start at B and apply the gates in reverse order. The first gate in P becomes the outermost operation in wp.')+'</p>'+
+      'Start at B and apply each operation in reverse order. The first gate in P becomes the outermost operation in wp.')+'</p>'+
     trace+'<pre class="qpf-block" id="s3-wp">'+esc(wp)+'</pre>'+
     '<h3>3 · Verification condition &nbsp; A ⊑ wp(P)(B)</h3>'+
     '<p>Search for a counterexample with <strong>C = A − wp(P)(B)</strong>. SAT refutes the triple. UNSAT proves it under Σ.</p>'+
@@ -44,7 +44,7 @@ function tripleView(plan){
 }
 
 function preview(root,plan,message,options){
-  root.innerHTML='<h3>'+(plan.direct?'§3 formula':'Program expansion')+'</h3><p>'+esc(message)+'</p>'+
+  root.innerHTML='<h3>'+(plan.direct?'§3 formula':'QPF from the Hoare triple')+'</h3><p>'+esc(message)+'</p>'+
     '<aside id="s3-count"><strong>'+plan.count.toLocaleString('en-US')+' top-level operations</strong>'+
     '<p>'+(plan.conditional?'Each conditional counts once. ':'')+'This count precedes the decomposition of rotations.</p></aside>'+
     (plan.count?'<div class="s3-lookup"><label for="s3-index">Operation</label><input id="s3-index" type="number" min="1" max="'+plan.count+'" value="1" inputmode="numeric"><code id="s3-op"></code></div>':'')+
@@ -52,6 +52,7 @@ function preview(root,plan,message,options){
   root.querySelector('#s3-run').onclick=options.run;
   const input=root.querySelector('#s3-index');
   if(input){
+    input.style.setProperty('--operation-width',Math.max(8,String(plan.count).length)+'ch');
     input.oninput=()=>{
       const output=root.querySelector('#s3-op');
       try{
@@ -111,7 +112,7 @@ function exportButtons(root,box,plan,description,options){
     if(worker){stop();status.textContent='Export cancelled.';return;}
     if(file&&gzip)return options.download(file,true);
     try{
-      worker=new Worker('./qpf-export.js?v=gb1',{type:'module'});
+      worker=new Worker('./qpf-export.js?v=ns1',{type:'module'});
       const other=gzip?plainButton:compressedButton;
       if(other)other.disabled=true;
       button.textContent='Cancel export';

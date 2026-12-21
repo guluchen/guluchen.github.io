@@ -46,12 +46,12 @@ select{min-width:0;width:330px;font-size:14.5px;font-weight:580;appearance:none;
 .stepper svg{width:16px}
 #question{font-size:14px;color:#475f5d;flex:1 1 320px;text-align:right;text-wrap:pretty}
 #register{display:flex;flex-direction:column;align-items:flex-start;gap:3px;max-width:100%}
-.size-field{display:flex;align-items:center;gap:5px;background:white;border:1px solid #aac9c0;border-radius:9px;padding:0 4px 0 12px;box-shadow:0 1px 2px #14313105}
+.size-field{display:flex;max-width:100%;align-items:center;gap:5px;background:white;border:1px solid #aac9c0;border-radius:9px;padding:0 4px 0 12px;box-shadow:0 1px 2px #14313105}
 .size-field:focus-within{border-color:#147b67;box-shadow:0 0 0 3px #cdebe1}
 .size-field label{color:#355f56;white-space:nowrap;font-size:13px;font-weight:590;cursor:text}
 .size-field i{font:italic 18px var(--math);color:#075645;margin-left:2px}
-#n{font:16px/1.5 var(--mono);height:44px;width:65px;border:0;outline:none;background:none;color:#0e5147;padding:0 0 0 6px}
-#run-size{min-height:36px;gap:5px;padding:0 11px;background:#096956;color:white;font-size:13px;font-weight:590}
+#n{font:16px/1.5 var(--mono);height:44px;width:calc(var(--size-width,8ch) + 32px);min-width:0;border:0;outline:none;background:none;color:#0e5147;padding:0 0 0 6px}
+#run-size{white-space:nowrap;flex-shrink:0;min-height:36px;gap:5px;padding:0 11px;background:#096956;color:white;font-size:13px;font-weight:590}
 #run-size svg{width:13px;height:13px}
 #run-size:hover{background:#075444}
 .size-field label:after{content:"";margin-left:11px;border-right:1px solid #d5deda}
@@ -65,13 +65,12 @@ select{min-width:0;width:330px;font-size:14.5px;font-weight:580;appearance:none;
   #register:not([hidden])+#question{flex:1 1 210px}
 }
 @media(max-width:910px){
-  #register{flex-direction:row;align-items:center;gap:12px}
+  #register{flex-direction:row;flex-wrap:wrap;align-items:center;gap:5px 12px}
   #size-hint{line-height:1.35;margin:0}
 }
 @media(max-width:480px){
   .size-field{gap:1px;padding-inline:10px 4px}
   .size-field label:after{margin-left:8px}
-  #n{width:65px}
   #size-hint{font-size:11px}
 }
 @media(max-width:366px){
@@ -564,6 +563,12 @@ dialog::backdrop{background:#0c232a77}
 #gate-history button{min-height:34px}
 #gate-history button svg{width:15px}
 #gate-history .machines td,#gate-history .machines th{padding:6px}
+@media(max-width:520px){
+  #gate-history .machines{white-space:normal}
+  #gate-history .machines td,#gate-history .machines th{padding:6px 3px;overflow-wrap:anywhere}
+  #gate-history .machines td{font-size:11.5px}
+  #gate-history .machines thead th{white-space:nowrap}
+}
 #s3-rules li{overflow-wrap:anywhere}
 @media(min-width:911px){
   .workbench{grid-template-rows:clamp(550px,calc(100svh - 275px),655px)}
@@ -616,7 +621,7 @@ dialog::backdrop{background:#0c232a77}
 .s3-view .s3-header,.s3-view .s3-buttons,.s3-view .s3-lookup{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px}
 .s3-view .s3-buttons button{font-size:13px;min-height:32px}
 .s3-view .s3-lookup{margin-top:12px}
-.s3-view .s3-lookup input{width:130px;border:1px solid #95aaa2;padding:7px;border-radius:6px}
+.s3-view .s3-lookup input{width:calc(var(--operation-width,8ch) + 42px);max-width:100%;font:16px/1.4 var(--mono);border:1px solid #95aaa2;padding:7px;border-radius:6px}
 #s3-core{margin:9px 0}
 #s3-sets{overflow-wrap:anywhere}
 #s3-run{margin-top:14px;padding:10px 16px;gap:8px;background:#0d6d59;color:white;border-radius:7px;font-weight:580}

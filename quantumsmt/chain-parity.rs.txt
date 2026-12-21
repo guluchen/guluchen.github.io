@@ -1,0 +1,204 @@
+//! A synchronized two-state representation of an equal-weight family.
+//! A local rule selects one of the two eigenvectors of X, Y or Z. The
+//! automaton accumulates the XOR of those selections, ignoring I sites.
+//! Every allowed word gives one orthonormal column, with the designated
+//! parity bit implicit. Clifford adjoints rewrite at most two rules and
+//! possibly flip the accepting state. This changes the basis of a block
+//! of equal weights but never changes its sum of outer products.
+//!
+//! At the first unsupported operation, or before GDG, translate the two
+//! states to the usual shared J and diagonal D. The decision procedure
+//! sees no information about this representation or the input circuit.
+use super::*;
+use crate::swta::{numbers::h, series::ZERO};
+
+const FREE: u8 = 0;
+const X: u8 = 1;
+const Z: u8 = 2;
+const Y: u8 = 3;
+
+pub(super) struct Parity {
+    rules: Vec<u8>,
+    odd: bool,
+    usage: [usize; 4],
+}
+impl Parity {
+    pub(super) fn from_register(r: &Register) -> Res<Option<Self>> {
+        let f = &r.right;
+        if f.complement
+            || r.n < 2
+            || f.identity.iter().map(|(a, b)| b - a).sum::<usize>() != r.n - 1
+        {
+            return Ok(None);
+        }
+        let mut rules = vec![];
+        rules
+            .try_reserve_exact(r.n)
+            .map_err(|_| "Execution limit: Insufficient memory for the local basis rules.")?;
+        rules.resize(r.n, Z);
+        for &(a, b) in &f.identity {
+            rules[a..b].fill(FREE);
+        }
+        Ok(Some(Self {
+            rules,
+            odd: !f.ones.is_empty(),
+            usage: [r.n - 1, 0, 1, 0],
+        }))
+    }
+    pub(super) fn size(&self) -> [usize; 2] {
+        // Number of distinct basis rules / number of parity-tested sites.
+        [
+            self.usage.iter().filter(|&&v| v > 0).count(),
+            self.rules.len() - self.usage[0],
+        ]
+    }
+    fn set(&mut self, i: usize, v: u8) {
+        self.usage[self.rules[i] as usize] -= 1;
+        self.usage[v as usize] += 1;
+        self.rules[i] = v;
+    }
+    fn h(&mut self, i: usize) {
+        let a = self.rules[i];
+        self.odd ^= a == Y;
+        self.set(i, ((a & 1) << 1) | (a >> 1));
+    }
+    fn cx(&mut self, i: usize, j: usize) {
+        let a = self.rules[i];
+        let b = self.rules[j];
+        // CNOT sends X_c to X_c X_t and Z_t to Z_c Z_t.
+        // The sign is negative for XZ and YY.
+        self.odd ^= (a == X && b == Z) || (a == Y && b == Y);
+        self.set(i, a ^ (b & Z));
+        self.set(j, b ^ (a & X));
+    }
+    pub(super) fn diagonal_at(&self, i: usize) -> bool {
+        self.rules[i] & X == 0
+    }
+    pub(super) fn step(&mut self, op: Operation, [i, j]: [usize; 2]) -> bool {
+        let a = self.rules[i];
+        match op {
+            Operation::H => self.h(i),
+            Operation::X => self.odd ^= a & Z != 0,
+            Operation::Y => self.odd ^= a == X || a == Z,
+            Operation::Z => self.odd ^= a & X != 0,
+            Operation::S => {
+                // The QPF action is S† P S. In particular X ↦ −Y.
+                self.odd ^= a == X;
+                self.set(i, a ^ ((a & X) << 1));
+            }
+            Operation::T if self.diagonal_at(i) => (),
+            Operation::Swap => self.rules.swap(i, j),
+            Operation::Cnot => self.cx(i, j),
+            Operation::Cz => {
+                self.h(j);
+                self.cx(i, j);
+                self.h(j);
+            }
+            _ => return false,
+        }
+        true
+    }
+    pub(super) fn finish(self, b: &mut Builder, r: &Register) -> Res<Family> {
+        let pivot = self
+            .rules
+            .iter()
+            .position(|&x| x != FREE)
+            .ok_or("Missing parity rule.")?;
+        let mut family = b.literal(1, r.n, false)?;
+        let free = sites(vec![(1, pivot), (pivot + 2, r.n)], true)?;
+        let id = b.identity(free)?;
+        family.d = id.d;
+        family.colors = id.colors;
+        // Repeated runs share complete subtrees. A pivot takes no input
+        // color, since the final parity determines its eigenvector.
+        let mut runs = vec![];
+        let mut lo = 0;
+        let mut alphabet = HashMap::new();
+        while lo < r.n {
+            let v = self.rules[lo];
+            let fixed = lo == pivot;
+            let mut end = lo + 1;
+            if !fixed {
+                while end < r.n && end != pivot && self.rules[end] == v {
+                    end += 1;
+                }
+            }
+            let pair = if let Some(p) = alphabet.get(&(v, fixed)) {
+                *p
+            } else {
+                let letter = match v {
+                    FREE | Z => digit::ID,
+                    X | Y => {
+                        let pos = if v == Y {
+                            &h() * &crate::swta::numbers::Number::i()
+                        } else {
+                            h()
+                        };
+                        let h = b.s.num(h())?;
+                        [h, h, b.s.num(pos.clone())?, b.s.num(&pos * &exact(-1))?]
+                    }
+                    _ => unreachable!(),
+                };
+                let [a, c, d, e] = letter;
+                let rules = if v == FREE {
+                    [digit::ID, [0; 4]]
+                } else if fixed {
+                    [[a, 0, d, 0], [c, 0, e, 0]]
+                } else {
+                    [[a, 0, d, 0], [0, c, 0, e]]
+                };
+                let mut out = [ZERO; 2];
+                for k in 0..2 {
+                    let leaf = b.s.letter(rules[k])?;
+                    out[k] = b.s.digit(b.l.stride, 0, leaf)?;
+                }
+                alphabet.insert((v, fixed), out);
+                out
+            };
+            runs.push((end, pair));
+            lo = end;
+        }
+        let pair = segments(&mut b.s, b.l, &runs, 0, b.l.height, &mut HashMap::new())?;
+        family.j = pair[usize::from(self.odd)];
+        decorate(b, family, &r.right, 1)
+    }
+}
+
+type Pair = [Edge; 2];
+fn join(s: &mut Arena, x: Pair, y: Pair) -> Res<Pair> {
+    let e = s.cat(x[0], y[0])?;
+    let f = s.cat(x[1], y[1])?;
+    let g = s.cat(x[0], y[1])?;
+    let k = s.cat(x[1], y[0])?;
+    Ok([s.sum([e, f])?, s.sum([g, k])?])
+}
+fn segments(
+    s: &mut Arena,
+    l: Layout,
+    runs: &[(usize, Pair)],
+    lo: usize,
+    h: u8,
+    cache: &mut HashMap<(Pair, u8), Pair>,
+) -> Res<Pair> {
+    if lo >= l.n {
+        return Ok([s.blank(h)?, ZERO]);
+    }
+    let len = 1usize << (h - l.stride);
+    let start = runs.partition_point(|&(end, _)| end <= lo);
+    let (end, rule) = runs[start];
+    if len == 1 {
+        return Ok(rule);
+    }
+    if lo + len <= end {
+        if let Some(&out) = cache.get(&(rule, h)) {
+            return Ok(out);
+        }
+        let sub = segments(s, l, &runs[start..], lo, h - 1, cache)?;
+        let out = join(s, sub, sub)?;
+        cache.insert((rule, h), out);
+        return Ok(out);
+    }
+    let a = segments(s, l, &runs[start..], lo, h - 1, cache)?;
+    let b = segments(s, l, &runs[start..], lo + len / 2, h - 1, cache)?;
+    join(s, a, b)
+}

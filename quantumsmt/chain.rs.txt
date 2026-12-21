@@ -2,7 +2,8 @@
 //! processing the nested applications between them. Only then attach
 //! the outer + and scalar (-1), and run the ordinary GDG reduction.
 use super::*;
-use crate::qpf::stream::{Branch, Register, Tape};
+use crate::qpf::stream::{Branch, Factors, Register, Tape};
+mod parity;
 mod product;
 
 pub(in crate::qpf) struct Chain {
@@ -11,12 +12,21 @@ pub(in crate::qpf) struct Chain {
     rhs: Family,
     product: Option<product::Product>,
     register: Option<Register>,
+    parity: Option<parity::Parity>,
+    parity_steps: u64,
+    // An untouched interval of identity factors is invariant under
+    // unitaries restricted to that interval.
+    identity: std::ops::Range<usize>,
+    invariant_updates: u64,
+    collections: u64,
+    // U†(I − B)U = I − U†BU. Only the moving summand needs updating.
+    complement: bool,
     theory: Theory,
     slot: usize,
     branches: Vec<Branch<Family>>,
     tape: Tape,
     weight_size: [usize; 2],
-    expressions: usize,
+    expressions: u64,
 }
 fn builder(
     width: usize,
@@ -24,9 +34,9 @@ fn builder(
     names: Vec<String>,
     slots: HashMap<Key, usize>,
 ) -> Res<Builder> {
-    if width == 0 || width > 2_000_000 {
+    if width == 0 || width.checked_next_power_of_two().is_none() {
         return Err(
-            "Execution limit: The physical register exceeds the SWTA storage budget.".into(),
+            "Execution limit: The physical register cannot be indexed on this machine.".into(),
         );
     }
     let l = Layout::new(width, depth + 1);
@@ -42,10 +52,45 @@ fn builder(
         history: Vec::new(),
     })
 }
+fn factors(b: &mut Builder, start: usize, n: usize, spec: &Factors) -> Res<Family> {
+    let mut y = b.literal(start + 1, start + n, false)?;
+    for &(lo, hi) in &spec.ones {
+        let block = b.span(start + lo + 1, start + hi, 0, digit::E10)?;
+        y.j = b.s.tensor(y.j, block)?;
+    }
+    if !spec.identity.is_empty() {
+        let ranges = spec
+            .identity
+            .iter()
+            .map(|&(lo, hi)| (start + lo + 1, start + hi))
+            .collect();
+        let id = b.identity(sites(ranges, true)?)?;
+        y.j = b.s.tensor(y.j, id.j)?;
+        y.d = id.d;
+        y.colors = id.colors;
+    }
+    Ok(y)
+}
+fn decorate(b: &mut Builder, mut y: Family, spec: &Factors, slot: usize) -> Res<Family> {
+    if spec.complement {
+        let id = b.identity(y.sites.clone())?;
+        let neg = b.s.num(exact(-1))?;
+        y.d = b.s.scale(y.d, neg)?;
+        y = b.add(id, y, slot)?;
+    }
+    if let Some(scale) = &spec.scale {
+        let w = b.s.num(crate::swta::numbers::Number::real(scale.clone()))?;
+        y.d = b.s.scale(y.d, w)?;
+    }
+    Ok(y)
+}
 impl Chain {
-    // A product of basis atoms is one color regardless of the register
-    // width. No list of rank-one summands is built.
-    pub(in crate::qpf) fn basis(register: Register, sigma: &str, choices: usize) -> Res<Self> {
+    pub(in crate::qpf) fn basis(
+        register: Register,
+        sigma: &str,
+        choices: usize,
+        selective: bool,
+    ) -> Res<Self> {
         let theory = parser::constraints(sigma)?;
         let theory = Theory {
             parameters: theory.parameters.into_iter().collect(),
@@ -53,57 +98,121 @@ impl Chain {
         };
         let n = register.n;
         let names = register.names(16384);
-        let mut b = builder(n, 1 + choices, names, HashMap::new())?;
-        let mut lhs = b.literal(1, n, false)?;
-        for &(lo, hi) in &register.ones_a {
-            let block = b.span(lo + 1, hi, 0, digit::E10)?;
-            lhs.j = b.s.tensor(lhs.j, block)?;
-        }
-        let mut rhs = b.literal(1, n, false)?;
-        let weight_size = b.s.size(rhs.d);
-        let product = if choices == 0 {
-            let mut word = vec![0; n];
-            for &(lo, hi) in &register.ones_b {
+        let slot = 1 + usize::from(register.left.complement || register.right.complement);
+        let mut b = builder(n, slot + choices, names, HashMap::new())?;
+        let lhs = factors(&mut b, 0, n, &register.left)?;
+        let lhs = decorate(&mut b, lhs, &register.left, 1)?;
+        let base = factors(&mut b, 0, n, &register.right)?;
+        let full = decorate(&mut b, base.clone(), &register.right, 1)?;
+        let weight_size = b.s.size(full.d);
+        let product = if choices == 0
+            && register.right.identity.is_empty()
+            && (!register.right.complement || !selective)
+        {
+            let mut word = Vec::new();
+            word.try_reserve_exact(n).map_err(
+                |_| "Execution limit: Not enough memory for the local transition rules.",
+            )?;
+            word.resize(n, 0);
+            for &(lo, hi) in &register.right.ones {
                 word[lo..hi].fill(1);
             }
             Some(product::Product::new(&mut b.s, word)?)
         } else {
-            for &(lo, hi) in &register.ones_b {
-                let block = b.span(lo + 1, hi, 0, digit::E10)?;
-                rhs.j = b.s.tensor(rhs.j, block)?;
-            }
             None
         };
-        let tape = Tape::new(
+        let complement = product.is_some() && register.right.complement;
+        let rhs = if complement { base } else { full };
+        let parity = if choices == 0 && !selective {
+            parity::Parity::from_register(&register)?
+        } else {
+            None
+        };
+        let tape = Tape::new(if let Some(v) = &parity {
+            v.size()
+        } else {
             product
                 .as_ref()
-                .map_or_else(|| b.s.size(rhs.j), product::Product::size),
-        );
+                .map_or_else(|| b.s.size(rhs.j), product::Product::size)
+        });
+        let expressions = 4_u64 * (n as u64)
+            + register
+                .left
+                .identity
+                .iter()
+                .chain(register.right.identity.iter())
+                .map(|&(lo, hi)| 2 * ((hi - lo) as u64))
+                .sum::<u64>()
+            + [register.left.complement, register.right.complement]
+                .into_iter()
+                .filter(|v| *v)
+                .count() as u64
+                * (4 * (n as u64) + 1)
+            + u64::from(register.left.scale.is_some())
+            + u64::from(register.right.scale.is_some());
         Ok(Self {
             builder: b,
             lhs,
             rhs,
             product,
+            identity: 0..0,
+            invariant_updates: 0,
+            collections: 0,
+            parity,
+            parity_steps: 0,
             register: Some(register),
+            complement,
             theory,
-            slot: 1,
+            slot,
             tape,
             branches: vec![],
             weight_size,
-            expressions: 4 * n,
+            expressions,
         })
     }
     pub(in crate::qpf) fn formula(query: Query, choices: usize) -> Res<Self> {
+        Self::padded(query, choices, None)
+    }
+    pub(in crate::qpf) fn padded(
+        query: Query,
+        choices: usize,
+        register: Option<Register>,
+    ) -> Res<Self> {
         let mut slots = HashMap::new();
         let slot = selectors(&query.formula, 0, &mut slots)?;
         let names: Vec<_> = query.qpf().qv().iter().cloned().collect();
-        let mut b = builder(names.len(), slot + choices, names, slots)?;
+        let prefix = names.len();
+        let width = prefix
+            .checked_add(register.as_ref().map_or(0, |reg| reg.n))
+            .ok_or("Execution limit: Tensor register index overflow.")?;
+        let mut b = builder(width, slot + choices, names, slots)?;
         let (a, z) = crate::qpf::stream::operands(&query)?;
-        let lhs = b.build(a)?;
-        let rhs = b.build(z)?;
+        let mut lhs = b.build(a)?;
+        let mut rhs = b.build(z)?;
+        let mut extra = 0;
+        let mut identity = 0..0;
+        if let Some(reg) = &register {
+            if b.names.iter().any(|q| reg.index(q).is_ok()) {
+                return Err("Tensor operands share a qubit in the indexed register.".into());
+            }
+            let f = factors(&mut b, prefix, reg.n, &reg.left)?;
+            let g = factors(&mut b, prefix, reg.n, &reg.right)?;
+            if choices == 0 && reg.right.identity.iter().map(|(a, b)| b - a).sum::<usize>() == reg.n
+            {
+                identity = prefix..width;
+            }
+            lhs = b.tensor(lhs, f)?;
+            rhs = b.tensor(rhs, g)?;
+            extra = 4 * reg.n as u64;
+            for s in [&reg.left, &reg.right] {
+                for (lo, hi) in &s.identity {
+                    extra += 2 * (hi - lo) as u64;
+                }
+            }
+        }
         let weight_size = b.s.size(rhs.d);
         let tape = Tape::new(b.s.size(rhs.j));
-        let expressions = b.memo.len() + 2;
+        let expressions = b.memo.len() as u64 + 2 + extra;
         b.memo.clear();
         b.slots.clear();
         Ok(Self {
@@ -111,7 +220,13 @@ impl Chain {
             lhs,
             rhs,
             product: None,
-            register: None,
+            identity,
+            invariant_updates: 0,
+            collections: 0,
+            parity: None,
+            parity_steps: 0,
+            register,
+            complement: false,
             theory: query.into(),
             slot,
             tape,
@@ -135,7 +250,13 @@ impl Chain {
     }
     pub(in crate::qpf) fn index(&self, q: &str) -> Res<usize> {
         if let Some(reg) = &self.register {
-            return reg.index(q);
+            let prefix = self.builder.l.n - reg.n;
+            if prefix == 0 {
+                return reg.index(q);
+            }
+            if let Ok(i) = reg.index(q) {
+                return Ok(i + prefix);
+            }
         }
         let i = self.builder.index(q)?;
         if !self.rhs.sites.iter().any(|&(lo, hi)| lo <= i && i <= hi) {
@@ -145,8 +266,68 @@ impl Chain {
         }
         Ok(i - 1)
     }
+    fn materialize_parity(&mut self, continue_trace: bool) -> Res<()> {
+        if let Some(p) = self.parity.take() {
+            let reg = self.register.as_ref().ok_or("Missing local rules.")?;
+            self.rhs = p.finish(&mut self.builder, reg)?;
+            let s = &self.builder.s;
+            if continue_trace {
+                self.tape.boundary(s.size(self.rhs.j), s.size(self.rhs.d));
+            }
+        }
+        Ok(())
+    }
+    // The phase is global when projection on one value of this physical
+    // bit vanishes on the entire synchronized family of columns.
+    pub(in crate::qpf) fn invariant_phase(&mut self, at: usize) -> Res<bool> {
+        if let Some(p) = &self.parity {
+            if !p.diagonal_at(at) {
+                return Ok(false);
+            }
+            self.tape.record(p.size())?;
+            self.parity_steps += 1;
+        } else if let Some(x) = &self.product {
+            if !x.fixed_bit(at) {
+                return Ok(false);
+            }
+            self.tape.record(x.size())?;
+        } else {
+            let b = &mut self.builder;
+            let j = self.rhs.j;
+            if !b.l.map(&mut b.s, j, at, at + 1, digit::P1, None)?.empty()
+                && !b.l.map(&mut b.s, j, at, at + 1, digit::P0, None)?.empty()
+            {
+                return Ok(false);
+            }
+            self.tape.record(b.s.size(j))?;
+        }
+        Ok(true)
+    }
     pub(in crate::qpf) fn apply(&mut self, op: Operation, at: [usize; 2]) -> Res<()> {
+        if let Some(p) = &mut self.parity {
+            if p.step(op, at) {
+                self.parity_steps += 1;
+                return self.tape.record(p.size());
+            }
+            self.materialize_parity(true)?;
+        }
         let b = &mut self.builder;
+        if !self.identity.is_empty() {
+            let targets = &at[..op.arity()];
+            if targets.iter().all(|x| self.identity.contains(x))
+                && !matches!(op, Operation::Transfer { .. } | Operation::Measure(_))
+            {
+                self.invariant_updates += 1;
+                return self.tape.record(b.s.size(self.rhs.j));
+            }
+            // Discard a suffix when a projection or cross-boundary
+            // operation can destroy its independence.
+            for &i in targets {
+                if self.identity.contains(&i) {
+                    self.identity.end = i;
+                }
+            }
+        }
         let size = if let Some(x) = &mut self.product {
             x.step(&mut b.s, op, at)?;
             x.size()
@@ -160,13 +341,29 @@ impl Chain {
             self.rhs.j = v.j;
             b.s.size(self.rhs.j)
         };
+        if self.product.is_none()
+            && self.branches.is_empty()
+            && b.s.compact_if_needed(&mut [
+                &mut self.lhs.j,
+                &mut self.lhs.d,
+                &mut self.rhs.j,
+                &mut self.rhs.d,
+            ])?
+        {
+            self.collections += 1;
+        }
         self.tape.record(size)
     }
-    pub(in crate::qpf) fn finish(mut self, stats: GateStats, logical: usize) -> Res<Value> {
+    pub(in crate::qpf) fn finish(mut self, stats: GateStats, logical: u64) -> Res<Value> {
+        self.materialize_parity(false)?;
         let b = &mut self.builder;
         let product = self.product.is_some();
         if let Some(x) = self.product.take() {
             self.rhs.j = x.finish(&mut b.s, b.l)?;
+        }
+        if self.complement {
+            let register = self.register.as_ref().ok_or("Missing indexed assertion.")?;
+            self.rhs = decorate(b, self.rhs, &register.right, 1)?;
         }
         let neg = b.s.num(exact(-1))?;
         self.rhs.d = b.s.scale(self.rhs.d, neg)?;
@@ -175,15 +372,38 @@ impl Chain {
         gates["logical"] = json!(logical);
         gates["execution"] = json!("qpf-stream");
         gates["assertions"] = b.gate_stats.report();
+        if self.complement {
+            gates["fixedIdentity"] = json!(true);
+        }
         gates["history"] = Value::Array(std::mem::take(&mut b.history));
         gates["tape"] = self.tape.finish(product, self.weight_size);
+        gates["tape"]["paritySteps"] = json!(self.parity_steps);
+        gates["collections"] = json!(self.collections);
+        gates["identityUpdates"] = json!(self.invariant_updates);
+        let mut description = None;
+        if let Some(reg) = &self.register {
+            let prefix = b.l.n - reg.n;
+            let mut labels = b.names[..prefix]
+                .iter()
+                .map(|name| json!(name))
+                .collect::<Vec<_>>();
+            labels.extend(reg.describe().as_array().unwrap().iter().cloned());
+            description = Some(Value::Array(labels));
+            if prefix > 0 {
+                if b.l.n <= 16384 {
+                    b.names.extend(reg.names(16384));
+                } else {
+                    b.names.clear();
+                }
+            }
+        }
         let build = Build {
             s: self.builder.s,
             layout: self.builder.l,
             names: self.builder.names,
             family,
             gates,
-            expressions: self.expressions + logical,
+            expressions: self.expressions.saturating_add(logical),
         };
         let mut reduced = NormalForm {
             query: self.theory,
@@ -191,8 +411,8 @@ impl Chain {
         }
         .gdg()?;
         let mut result = reduced.solve_browser()?;
-        if let Some(reg) = self.register {
-            result["register"] = reg.describe();
+        if let Some(labels) = description {
+            result["register"] = labels;
         }
         Ok(result)
     }

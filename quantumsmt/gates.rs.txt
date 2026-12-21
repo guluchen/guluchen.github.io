@@ -452,6 +452,29 @@ impl Chain {
             .binary_search_by(|name| name.as_str().cmp(q))
             .map_err(|_| format!("The postcondition does not include {q}."))
     }
+    pub(super) fn invariant_phase(&mut self, at: usize) -> bool {
+        let q = &self.b.qubits[at];
+        for t in &self.b.terms {
+            let Ok(i) = t.qubits.binary_search(q) else {
+                continue;
+            };
+            let mask = 1usize << (t.qubits.len() - i - 1);
+            let mut sides = [false, false];
+            for (k, z) in t.amplitudes.iter().enumerate() {
+                if z.re.simplify().as_rational() != Some((0, 1))
+                    || z.im.simplify().as_rational() != Some((0, 1))
+                {
+                    sides[usize::from(k & mask != 0)] = true;
+                    if sides == [true, true] {
+                        return false;
+                    }
+                }
+            }
+        }
+        *self.stats.by_gate.entry("R_Z".into()).or_default() += 1;
+        self.stats.term_actions += self.b.terms.len() as u64;
+        true
+    }
     pub(super) fn apply(&mut self, op: Operation, at: [usize; 2]) -> Result<(), String> {
         let qs: Vec<_> = at[..op.arity()]
             .iter()
@@ -468,7 +491,7 @@ impl Chain {
         self.b.terms = result;
         Ok(())
     }
-    pub(super) fn finish(mut self, logical: usize) -> Result<serde_json::Value, String> {
+    pub(super) fn finish(mut self, logical: u64) -> Result<serde_json::Value, String> {
         let qubits = union(&self.a.qubits, &self.b.qubits);
         for term in &mut self.b.terms {
             term.weight = (-&term.weight).simplify();

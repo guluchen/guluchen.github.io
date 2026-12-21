@@ -67,26 +67,26 @@ impl Operation {
 /// rank-one terms. Transfer clauses include projections and resets.
 #[derive(Default)]
 struct GateStats {
-    by_gate: std::collections::BTreeMap<String, usize>,
-    transfers: usize,
-    term_actions: usize,
-    transfer_actions: usize,
+    by_gate: std::collections::BTreeMap<String, u64>,
+    transfers: u64,
+    term_actions: u64,
+    transfer_actions: u64,
 }
 impl GateStats {
     fn record(&mut self, op: Operation, terms: usize) {
         if matches!(op, Operation::Transfer { .. } | Operation::Measure(_)) {
             self.transfers += 1;
-            self.transfer_actions += terms;
+            self.transfer_actions += terms as u64;
         } else {
             *self
                 .by_gate
                 .entry(format!("{op:?}").to_ascii_uppercase())
                 .or_default() += 1;
         }
-        self.term_actions += terms;
+        self.term_actions += terms as u64;
     }
     fn report(&self) -> serde_json::Value {
-        serde_json::json!({"execution":"qpf","applied":self.by_gate.values().sum::<usize>(),"byGate":self.by_gate,
+        serde_json::json!({"execution":"qpf","applied":self.by_gate.values().sum::<u64>(),"byGate":self.by_gate,
         "transfers":self.transfers,"termActions":self.term_actions,
             "gateActions":self.term_actions-self.transfer_actions,"transferActions":self.transfer_actions})
     }
