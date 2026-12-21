@@ -1,6 +1,7 @@
 // Ideal serial Pauli measurements from the placed checks, in PCM column order.
 export function extractionCircuit(layout) {
   if (!layout?.data_of_qubit || !layout?.ancilla_of_stab) return null;
+  if (layout.bridge_profile) return scheduledCircuit(layout, layout.bridge_profile.primary);
   const data = layout.data_of_qubit;
   const checks = [];
   const gates = [];
@@ -19,9 +20,26 @@ export function extractionCircuit(layout) {
     const isZ = support.every(term => term.pauli === "Z");
     const basis = isZ ? "Z" : "X";
     const flagBasis = isZ ? "X" : "Z";
-    const flags = (layout.flags_of_stab?.[i] ?? []).map(vertex => ({ vertex, index: flagCount++ }));
+    const route = layout.bridge_of_stab?.[i];
+    const flags = (route?.members.slice(1) ?? []).map(vertex => ({ vertex, index: flagCount++, bridge: true }));
+    for (const vertex of layout.flags_of_stab?.[i] ?? []) flags.push({ vertex, index: flagCount++ });
     const check = { ancilla, support, flags, firstGate: gates.length };
     const add = (kind, op, qubits, bit) => gates.push({ kind, op, qubits, bit, check: i });
+    if (route) {
+      // Prepare a cat state on a rooted tree. Each data qubit is touched
+      // exactly once. Undo the tree, then read X on the root and Z elsewhere.
+      const tree = [...flags.filter(f => !f.bridge).map(f => [ancilla, f.vertex]), ...route.edges];
+      add("prepare", "X", [ancilla]);
+      for (const f of flags) add("prepare", "Z", [f.vertex]);
+      for (const e of tree) add("control", "X", e);
+      support.forEach(({ vertex, pauli }, j) => add("control", pauli, [route.controls[j], vertex]));
+      for (const e of tree.reverse()) add("control", "X", e);
+      add("measure", "X", [ancilla], i);
+      for (const f of flags) add("measure", "Z", [f.vertex], layout.ancilla_of_stab.length + f.index);
+      check.endGate = gates.length;
+      checks.push(check);
+      continue;
+    }
     const couple = ({ vertex, pauli }) => {
       add("control", isZ ? "X" : pauli, isZ ? [vertex, ancilla] : [ancilla, vertex]);
     };
@@ -46,6 +64,39 @@ export function extractionCircuit(layout) {
     checks.push(check);
   }
   return checks.length ? { data, checks, gates, flagCount } : null;
+}
+
+// Preserve acquisition order across the overlapping reset/readout layers.
+// A check can span several nonconsecutive gate indices.
+export function scheduledCircuit(layout, ops) {
+  const { wires } = layout.bridge_profile;
+  const data = layout.data_of_qubit;
+  const labels = [...new Set(ops.map(g => g[1]))];
+  let flagCount = 0;
+  const checks = labels.map(label => {
+    const group = ops.filter(g => g[1] === label);
+    const ancilla = wires[group.find(g => g[5] === "s")[3]];
+    const flags = group.filter(g => g[5] === "f" || g[5] === "g").map(g =>
+      ({ vertex: wires[g[3]], index: flagCount++, bridge: true }));
+    const support = group.filter(g => g[4] >= 0 && g[4] < data.length).map(g =>
+      ({ q: g[4], vertex: wires[g[4]], pauli: g[2][1] })).sort((a, b) => a.q - b.q);
+    return { label, ancilla, flags, support };
+  });
+  const gates = ops.map(([tick, label, op, a, b, role], j) => {
+    const i = labels.indexOf(label);
+    const check = checks[i];
+    check.firstGate ??= j;
+    check.endGate = j + 1;
+    const gate = { tick, check: i, qubits: b < 0 ? [wires[a]] : [wires[a], wires[b]] };
+    if (op === "reset") return { ...gate, kind: "prepare", op: "Z" };
+    if (op === "H") return { ...gate, kind: "h", op };
+    if (op === "Mz") {
+      const bit = role === "s" ? i : checks.length + check.flags.find(f => f.vertex === wires[a]).index;
+      return { ...gate, kind: "measure", op: "Z", bit, role };
+    }
+    return { ...gate, kind: "control", op: op[1] };
+  });
+  return { data, checks, gates, flagCount };
 }
 
 function parity(bits) {
@@ -133,6 +184,14 @@ export function decoderRows(circuit, mode) {
       }
       const ax = x.get(a) ?? 0n;
       const az = z.get(a) ?? 0n;
+      if (kind === "h") {
+        record(ax);
+        record(az);
+        record(ax ^ az);
+        x.set(a, az);
+        z.set(a, ax);
+        continue;
+      }
       if (kind === "prepare") {
         record(ax);
         record(az);

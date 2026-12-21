@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=20261218-syndrome" />
+  <link rel="stylesheet" href="style.css?v=20261222-bridge1" />
   <meta http-equiv="Cache-Control" content="no-cache" />
 </head>
 <body>
@@ -31,6 +31,10 @@
       <div class="actions actions-top" id="liveActions">
         <button type="button" class="run" id="runBtn">Run</button>
         <button type="button" class="cancel" id="cancelBtn">Cancel</button>
+      </div>
+      <div id="bridgeRunInfo" hidden>
+        <div id="bridgeRunStatus" role="status"></div>
+        <button class="cancel" type="button" id="bridgeJump" hidden>View placement</button>
       </div>
       <div id="controlsBody">
         <label for="presetSelect" id="selectLabel">Chip / graph</label>
@@ -140,6 +144,7 @@
           <label for="placeCode">Code to place</label>
           <select id="placeCode">
             <option value="qecchallenge:auto">Auto · best placeable PCM</option>
+            <option value="9-3-3">QEC Challenge [[9,3,3]]</option>
             <option value="examples/matrices/five-qubit.pcm">Five-qubit / Laflamme [[5,1,3]]</option>
             <option value="examples/matrices/steane-7-1-3.pcm">Steane [[7,1,3]]</option>
             <option value="examples/matrices/color-triangular-7-1-3.pcm">Color triangular [[7,1,3]]</option>
@@ -149,11 +154,43 @@
             <option value="examples/matrices/css-15-7-3.pcm">CSS [[15,7,3]]</option>
             <option value="examples/matrices/css-18-1-3.pcm">CSS [[18,1,3]]</option>
           </select>
+          <div class="checks bridge-toggle">
+            <label><input type="checkbox" id="useBridge" /> Use bridge qubits</label>
+          </div>
+          <div id="bridgeParams" class="hidden">
+            <label for="bridgeLimit">Extra bridge qubits per check</label>
+            <select id="bridgeLimit">
+              <option value="1">Up to 1 · 2 ancillas total</option>
+              <option value="2" selected>Up to 2 · 3 ancillas total</option>
+            </select>
+            <p class="mode-hint">Each check can use a connected group or a direct link. Clear Distinct ancillas to reuse qubits after reset.</p>
+            <button type="button" class="cancel" id="bridgeExample">Load [[9,3,3]] on Trihex 36</button>
+          </div>
           <div id="autoPcmParams" class="hidden">
+            <div class="auto-limits">
+            <div>
             <label for="autoKMin">Minimum logical qubits k</label>
             <input id="autoKMin" type="number" min="1" step="1" value="1" required />
+            </div>
+            <div>
             <label for="autoDMin">Minimum distance d</label>
             <input id="autoDMin" type="number" min="1" step="1" value="1" required />
+            </div>
+            </div>
+            <div id="autoBridgeLimits" class="auto-limits hidden">
+              <div>
+                <label for="autoNMax">Max data n</label>
+                <input id="autoNMax" type="number" min="1" step="1" placeholder="Any" />
+              </div>
+              <div>
+                <label for="autoWeightMax">Max weight</label>
+                <select id="autoWeightMax">
+                  <option value="6">6</option>
+                  <option value="5">5</option>
+                  <option value="4">4</option>
+                </select>
+              </div>
+            </div>
             <p class="mode-hint">Eligible codes are tried from highest to lowest kd²/n.</p>
           </div>
         </div>
@@ -177,9 +214,10 @@
 
         <label for="fpa">Flags per ancilla (φ)</label>
         <input id="fpa" type="number" min="0" step="1" value="0" />
-        <p class="mode-hint">Each stabilizer needs φ exclusive idle neighbors of its ancilla (degree ≥ weight+φ). Default 0; φ≥1 is much harder and often impossible on sparse chips.</p>
+        <p class="mode-hint" id="directFlagHint">Each stabilizer needs φ exclusive idle neighbors of its ancilla (degree ≥ weight+φ). Default 0. Reserving flags can rule out sparse chips.</p>
+        <p class="mode-hint hidden" id="bridgeFlagHint">φ reserves additional exclusive neighbors of the readout ancilla. Each bridge also returns its own flag bit.</p>
 
-        <label for="timeout">Time limit (seconds per size)</label>
+        <label for="timeout" id="timeoutLabel">Time limit (seconds per size)</label>
         <input id="timeout" type="number" min="5" value="90" />
         <p class="mode-hint">Live stops when this budget is hit (no need to Cancel).</p>
       </div>
@@ -194,6 +232,7 @@
         <div class="circuit-toolbar">
           <h2 id="syndromeTitle">Syndrome extraction</h2>
           <div class="circuit-controls">
+            <select id="circuitPhase" aria-label="Primary or follow-up circuit" hidden></select>
             <select id="circuitCheck" aria-label="Stabilizer check"></select>
             <button id="circuitPrevious" class="cancel" type="button" aria-label="Previous gate">←</button>
             <button id="circuitNext" class="cancel" type="button" aria-label="Next gate">→</button>
@@ -201,8 +240,59 @@
         </div>
         <p id="circuitStep" class="mode-hint" role="status"></p>
         <div id="circuitDiagram" aria-label="Extraction circuit"></div>
+        <div class="bridge-summary" id="bridgeSummary" hidden>
+          <span id="bridgeRoute"></span>
+          <div class="bridge-tools">
+            <button class="cancel" type="button" id="bridgeFocus">Fit placement</button>
+            <button class="cancel" type="button" id="bridgeOpenDecoder" hidden>Open decoder</button>
+            <button class="cancel" type="button" id="bridgeDownload">Export circuit JSON</button>
+          </div>
+        </div>
       </section>
       <canvas id="graphCanvas" width="900" height="640"></canvas>
+      <details id="adaptivePanel" class="decoder-panel" hidden>
+        <summary>Adaptive bridge decoder · [[9,3,3]]</summary>
+        <div id="adaptiveBody">
+          <p class="mode-hint" id="adaptiveModel"></p>
+          <label for="adaptiveExample">Try a readout</label>
+          <select id="adaptiveExample">
+            <option value="custom">Custom readout</option>
+            <option value="zero" selected>All zero</option>
+            <option value="hook">S5 flag · correlated error</option>
+            <option value="data">Same syndrome · no flag</option>
+            <option value="late">Late syndrome · follow-up checks</option>
+          </select>
+          <p class="adaptive-order" id="adaptiveOrder"></p>
+          <div class="adaptive-inputs">
+            <div>
+              <label for="adaptiveS">Syndrome</label>
+              <input id="adaptiveS" type="text" inputmode="numeric" value="0000000" autocomplete="off" />
+            </div>
+            <div>
+              <label for="adaptiveF">Flags</label>
+              <input id="adaptiveF" type="text" inputmode="numeric" value="0000000" autocomplete="off" />
+            </div>
+            <div>
+              <label for="adaptiveFrame">Prior frame · q1–q9</label>
+              <input id="adaptiveFrame" type="text" value="IIIIIIIII" autocapitalize="characters" autocomplete="off" spellcheck="false" />
+            </div>
+          </div>
+          <p class="mode-hint" id="adaptiveRaw"></p>
+          <ol id="adaptiveHistory"></ol>
+          <div id="adaptiveResult" role="status"></div>
+          <div class="decoder-toolbar">
+            <div id="adaptiveReply" hidden>
+              <label for="adaptiveY">Syndrome</label>
+              <select id="adaptiveY"><option>0</option><option>1</option></select>
+              <label for="adaptiveFlags">Flags</label>
+              <select id="adaptiveFlags"></select>
+              <button id="adaptiveSubmit" type="button" class="run">Add readout</button>
+            </div>
+            <button id="adaptiveUndo" class="cancel" type="button" hidden>Undo</button>
+          </div>
+          <p class="mode-hint">Measure each requested check before entering its result. The previous Pauli frame stays active throughout. Logical recovery assumes a single incoming Pauli error or one circuit fault on clean data. Multiple errors, leakage and hardware timing errors are outside this model.</p>
+        </div>
+      </details>
       <details id="decoderPanel" class="decoder-panel" hidden>
         <summary>Lookup table decoder</summary>
         <div class="decoder-toolbar">
@@ -238,6 +328,6 @@
     </aside>
   </main>
 
-  <script type="module" src="app.js?v=20261218-syndrome"></script>
+  <script type="module" src="app.js?v=20261222-bridge1"></script>
 </body>
 </html>

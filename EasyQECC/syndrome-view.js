@@ -1,4 +1,5 @@
-import { extractionCircuit, decoderRows } from "./syndrome-circuit.js?v=20261218-syndrome";
+import { extractionCircuit, decoderRows } from "./syndrome-circuit.js?v=20261222-bridge1";
+import { createBridgeView } from "./bridge-view.js?v=20261222-bridge1";
 
 const PAGE_SIZE = 24;
 
@@ -16,9 +17,11 @@ export function createSyndromeView(onGateChange) {
   let layout;
   let graph;
   let circuit;
+  let primary;
   let selected = 0;
   let decoderPage = 0;
   let tables = new Map();
+  const bridge = createBridgeView(view => { setCircuit(view); onGateChange(); });
 
   function node(tag, className, text) {
     const element = document.createElement(tag);
@@ -31,11 +34,29 @@ export function createSyndromeView(onGateChange) {
     return circuit?.gates[selected] ?? null;
   }
 
+  function activeCheck() {
+    return circuit?.checks[activeGate()?.check] ?? null;
+  }
+
+  function activeLinks() {
+    const links = new Set();
+    const check = activeCheck();
+    if (check) for (let j = check.firstGate; j < check.endGate; j++) {
+      const gate = circuit.gates[j];
+      if (gate.kind !== "control" || gate.check !== activeGate().check) continue;
+      const [a, b] = gate.qubits;
+      links.add(`${Math.min(a, b)}-${Math.max(a, b)}`);
+    }
+    return links;
+  }
+
   function describe(gate) {
     const ids = gate.qubits.map(v => `v${graph.vertices[v] ?? v}`);
+    if (gate.kind === "h") return `H · ${ids[0]}`;
     if (gate.kind === "control") return `C${gate.op} · ${ids[0]} → ${ids[1]}`;
     if (gate.kind === "prepare") return `Prepare ${gate.op === "X" ? "|+⟩" : "|0⟩"} · ${ids[0]}`;
-    return `Measure ${gate.op} · ${ids[0]}`;
+    const role = gate.bit < circuit.checks.length ? "syndrome" : "flag " + (gate.bit - circuit.checks.length + 1);
+    return `Measure ${gate.op} · ${ids[0]} · ${role}`;
   }
 
   function select(index) {
@@ -49,9 +70,10 @@ export function createSyndromeView(onGateChange) {
   function renderCheck() {
     const { check: i } = activeGate();
     const check = circuit.checks[i];
+    bridge.route(check);
     checkSelect.value = String(i);
-    const labels = [[check.ancilla, `a${i + 1}`],
-      ...check.flags.map(({ vertex }, j) => [vertex, `F${i + 1}.${j + 1}`]),
+    const labels = [[check.ancilla, layout.bridge_of_stab ? "A" : `a${i + 1}`],
+      ...check.flags.map(({ vertex, label }, j) => [vertex, label || `F${i + 1}.${j + 1}`]),
       ...check.support.map(({ q, vertex }) => [vertex, `q${q + 1}`])];
     const wireIndex = new Map(labels.map(([vertex], index) => [vertex, index]));
     diagram.style.setProperty("--wire-count", labels.length);
@@ -63,6 +85,7 @@ export function createSyndromeView(onGateChange) {
     layer.append(legend);
     for (let gateIndex = check.firstGate; gateIndex < check.endGate; gateIndex++) {
       const gate = circuit.gates[gateIndex];
+      if (gate.check !== i) continue;
       const column = node("button", "circuit-gate");
       column.type = "button";
       column.dataset.gateIndex = String(gateIndex);
@@ -86,6 +109,8 @@ export function createSyndromeView(onGateChange) {
         column.append(connector);
         mark(a, "", "circuit-control");
         mark(b, gate.op === "X" ? "⊕" : gate.op, gate.op === "X" ? "circuit-target" : "");
+      } else if (gate.kind === "h") {
+        mark(a, "H");
       } else {
         mark(a, gate.kind === "measure" ? `M${gate.op}` : gate.op === "X" ? "|+⟩" : "|0⟩");
       }
@@ -110,21 +135,28 @@ export function createSyndromeView(onGateChange) {
     }
     previous.disabled = selected === 0;
     next.disabled = selected === circuit.gates.length - 1;
-    status.textContent = `Gate ${selected + 1} / ${circuit.gates.length} · S${activeGate().check + 1} · ${describe(activeGate())}`;
+    const gate = activeGate();
+    const label = activeCheck().label || "S" + (gate.check + 1);
+    const tick = gate.tick ? `Layer ${gate.tick} · ` : "";
+    status.textContent = `${tick}Gate ${selected + 1} / ${circuit.gates.length} · ${label} · ${describe(gate)}`;
   }
 
   function decoderData() {
-    if (!tables.has(mode.value)) tables.set(mode.value, decoderRows(circuit, mode.value));
+    if (!tables.has(mode.value)) tables.set(mode.value, decoderRows(primary, mode.value));
     return tables.get(mode.value);
   }
 
   function renderDecoder() {
-    if (!decoder.open || !circuit) return;
+    if (!decoder.open || !primary) return;
     const faultMode = mode.value === "circuit";
     const table = decoderData();
-    el("decoderDescription").textContent = faultMode
+    const description = faultMode
       ? "One Pauli fault per round. The key includes the recorded syndrome, flag bits, and a follow-up ideal syndrome. Ambiguous rows have inequivalent corrections."
-      : "One data-qubit X, Y or Z error before ideal extraction. Syndrome bits are ordered S1, S2, …";
+      : "One data-qubit X, Y or Z error before ideal extraction.";
+    const order = layout.bridge_profile ? "Primary checks only · " + primary.checks.map(c => c.label).join("  ")
+      : "Syndrome bits are ordered S1, S2, …";
+    el("decoderDescription").textContent = description + " " + order +
+      (faultMode && layout.bridge_of_stab ? " Flags follow check order, bridges first within each check." : "");
     const headers = faultMode ? ["Syndrome", "Flags", "Ideal follow-up", "Correction"] : ["Syndrome", "Correction"];
     el("decoderHeaders").replaceChildren(...headers.map(label => {
       const cell = node("th", "", label);
@@ -169,7 +201,7 @@ export function createSyndromeView(onGateChange) {
   next.addEventListener("click", () => select(selected + 1));
   checkSelect.addEventListener("change", () => select(circuit.checks[Number(checkSelect.value)].firstGate));
   panel.addEventListener("keydown", event => {
-    if (event.target === checkSelect || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+    if (event.target.tagName === "SELECT" || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
     event.preventDefault();
     select(selected + (event.key === "ArrowLeft" ? -1 : 1));
   });
@@ -179,25 +211,31 @@ export function createSyndromeView(onGateChange) {
   el("decoderNext").addEventListener("click", () => { decoderPage++; renderDecoder(); });
   el("decoderDownload").addEventListener("click", downloadDecoder);
 
+  function setCircuit(view) {
+    circuit = view;
+    selected = 0;
+    if (!circuit) return;
+    checkSelect.replaceChildren(...circuit.checks.map((check, i) =>
+      new Option(check.label || "S" + (i + 1), String(i))));
+    renderCheck();
+    updateStep();
+  }
+
   return {
     update(newLayout, newGraph) {
       if (layout === newLayout && graph === newGraph) return;
       layout = newLayout;
       graph = newGraph;
-      circuit = graph ? extractionCircuit(layout) : null;
-      panel.hidden = decoder.hidden = !circuit;
+      primary = graph ? extractionCircuit(layout) : null;
+      panel.hidden = decoder.hidden = !primary;
       tables = new Map();
-      selected = decoderPage = 0;
-      if (!circuit) return;
-      checkSelect.replaceChildren(...circuit.checks.map((_, i) => {
-        const option = node("option", "", `S${i + 1}`);
-        option.value = String(i);
-        return option;
-      }));
-      renderCheck();
-      updateStep();
+      decoderPage = 0;
+      bridge.update(layout, graph, primary);
+      setCircuit(primary);
       renderDecoder();
     },
     activeGate,
+    activeCheck,
+    activeLinks,
   };
 }

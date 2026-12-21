@@ -1,5 +1,5 @@
 /* EasyQECC demo UI — Live (local server) + Static (saved cases). */
-import { createSyndromeView } from "./syndrome-view.js?v=20261218-syndrome";
+import { createSyndromeView } from "./syndrome-view.js?v=20261222-bridge1";
 
 const COLORS = {
   bg: "#162028",
@@ -14,12 +14,13 @@ const COLORS = {
   ancZ: "#b47828",
   anc: "#b47828",
   flag: "#2e8c46",
+  bridge: "#8753a6",
   text: "#e8eef2",
 };
 
 const SESSION_KEY = "easyqecc-demo-live-v5";
 /** Bump when static catalog/assets change so Pages CDN cannot serve stale JSON. */
-const ASSET_V = "20261215-planar";
+const ASSET_V = "20261222-bridge1";
 const DEFAULT_PRESET_ID = "iqm-aphrodite-54";
 const DEFAULT_PLACE_CODE = "examples/matrices/surface-9-1-3.pcm";
 const AUTO_PCM = "qecchallenge:auto";
@@ -106,6 +107,9 @@ const state = {
   /** Bumped to ignore stale worker message listeners (Cancel / re-Run). */
   wasmRunId: 0,
   cancelWasmRun: null,
+  bridgeRunning: false,
+  bridgeMessage: "",
+  fitBridge: true,
   /** Cached .el text for WASM Live (keyed by preset id). */
   graphEl: {},
   presets: [],
@@ -180,6 +184,7 @@ function saveLiveSession() {
         nFixed: el("nFixed")?.value,
         kFixed: el("kFixed")?.value,
         placeCode: el("placeCode")?.value,
+        ...bridgeForm(),
         autoKMin: el("autoKMin")?.value,
         autoDMin: el("autoDMin")?.value,
         distanceMode: el("distanceMode")?.value,
@@ -189,6 +194,7 @@ function saveLiveSession() {
         timeout: el("timeout")?.value,
         saveCase: el("saveCase")?.checked,
         customEl: el("customEl")?.value,
+        ...(state.mode === "static" && state.liveFormSnapshot ? state.liveFormSnapshot : {}),
       },
     };
     sessionStorage.setItem(SESSION_KEY, JSON.stringify(payload));
@@ -222,6 +228,7 @@ function applyRestoredForm(form) {
     el("placeCode").value = form.placeCode;
   }
   if (form.autoKMin != null) el("autoKMin").value = form.autoKMin;
+  applyBridgeForm(form);
   if (form.autoDMin != null) el("autoDMin").value = form.autoDMin;
   if (form.distanceMode && [...el("distanceMode").options].some((o) => o.value === form.distanceMode)) {
     el("distanceMode").value = form.distanceMode;
@@ -387,6 +394,8 @@ function clearLiveLog() {
 function setLiveGraph(graph, stageHead) {
   state.live.graph = graph;
   state.live.layout = null;
+  if (!state.bridgeRunning) state.bridgeMessage = "";
+  syncBridgeProgress();
   state.live.stageHead = stageHead;
   state.live.presetId = el("presetSelect")?.value || state.live.presetId;
   Object.assign(state.live, pcmFieldsFromLayout(null));
@@ -423,7 +432,7 @@ function syncEditGraphBtn() {
   if (!btn) return;
   const show = state.mode === "live" && !!state.live.graph;
   btn.hidden = !show;
-  btn.disabled = !show;
+  btn.disabled = !show || state.bridgeRunning;
 }
 
 /** Serialize a loaded graph JSON (+ optional cached .el) into editable edge-list text. */
@@ -493,7 +502,8 @@ async function editCurrentGraphAsCustom(opts = {}) {
 }
 
 function isCanvasGraphEditable() {
-  return state.mode === "live" && !!state.live.graph && !state.jobId;
+  return state.mode === "live" && !!state.live.graph && !state.jobId && !state.bridgeRunning &&
+    !(state.fitBridge && state.layout?.bridge_of_stab);
 }
 
 function distToSegment(px, py, x0, y0, x1, y1) {
@@ -678,8 +688,23 @@ function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
+function bridgeForm() {
+  return {
+    useBridge: el("useBridge").checked, bridgeLimit: el("bridgeLimit").value,
+    autoNMax: el("autoNMax").value, autoWeightMax: el("autoWeightMax").value,
+  };
+}
+
+function applyBridgeForm(form) {
+  el("useBridge").checked = !!form.useBridge;
+  el("bridgeLimit").value = form.bridgeLimit === "1" ? "1" : "2";
+  el("autoNMax").value = form.autoNMax ?? "";
+  el("autoWeightMax").value = form.autoWeightMax || "6";
+}
+
 function snapshotLiveForm() {
   return {
+    ...bridgeForm(),
     presetId: el("presetSelect").value,
     runMode: el("runMode").value,
     kMin: el("kMin").value,
@@ -700,6 +725,7 @@ function snapshotLiveForm() {
 
 function applyFormSnapshot(s) {
   if (!s) return;
+  applyBridgeForm(s);
   if (s.presetId && [...el("presetSelect").options].some((o) => o.value === s.presetId)) {
     el("presetSelect").value = s.presetId;
   }
@@ -748,6 +774,7 @@ function setStaticChrome(on) {
     "nFixed",
     "kFixed",
     "placeCode",
+    "useBridge", "bridgeLimit", "autoNMax", "autoWeightMax", "bridgeExample",
     "autoKMin",
     "autoDMin",
     "distanceMode",
@@ -774,6 +801,7 @@ function setStaticChrome(on) {
   }
   el("caseSelect").disabled = false;
   if (!on) syncCustomGraphUi();
+  syncBridgeRunning();
 }
 
 function caseOptionLabel(c) {
@@ -824,6 +852,7 @@ function fillCaseSelect() {
 }
 
 function applyCaseParamsToForm(doc) {
+  applyBridgeForm({});
   const p = doc.params || {};
   const id = doc.id || "";
   if (id.includes("place") || p.matrix || p.mode === "place") {
@@ -928,6 +957,27 @@ function setMode(mode) {
   saveLiveSession();
 }
 
+function syncBridgeProgress() {
+  const result = state.live.layout?.bridge_of_stab;
+  const message = state.bridgeMessage || (result ? "Bridge placement available." : "");
+  el("bridgeRunInfo").hidden = !message || state.mode !== "live" ||
+    el("runMode").value !== "place" || !el("useBridge").checked;
+  el("bridgeRunStatus").textContent = message;
+  el("bridgeJump").hidden = !result;
+}
+
+function syncBridgeRunning() {
+  // The submitted chip and form must stay paired with the returned layout.
+  // Allow cancelling and browsing Static while the worker is running.
+  const locked = state.mode === "static" || state.bridgeRunning;
+  for (const id of ["presetSelect", "runMode", "placeCode", "useBridge", "bridgeLimit", "autoNMax",
+    "autoWeightMax", "bridgeExample", "css", "distinct", "fpa", "timeout", "autoKMin",
+    "autoDMin", "previewCustomBtn", "customEl"]) el(id).disabled = locked;
+  if (state.bridgeRunning) el("runBtn").disabled = true;
+  syncEditGraphBtn();
+  syncBridgeProgress();
+}
+
 function syncTaskParams() {
   const mode = el("runMode").value;
   const minN = mode === "search-min-n" || mode === "search-min-n-k2";
@@ -942,6 +992,14 @@ function syncTaskParams() {
   el("placeParams").classList.toggle("hidden", mode !== "place");
   const autoPcm = mode === "place" && el("placeCode").value === AUTO_PCM;
   el("autoPcmParams").classList.toggle("hidden", !autoPcm);
+  const bridge = mode === "place" && el("useBridge").checked;
+  el("bridgeParams").classList.toggle("hidden", !bridge);
+  el("autoBridgeLimits").classList.toggle("hidden", !bridge || !autoPcm);
+  el("directFlagHint").classList.toggle("hidden", bridge);
+  el("bridgeFlagHint").classList.toggle("hidden", !bridge);
+  el("timeoutLabel").textContent = bridge ? "Time limit (seconds per search)" : "Time limit (seconds per size)";
+  syncBridgeProgress();
+  syncSaveCaseUi();
   el("distanceParams").classList.toggle("hidden", mode === "place");
 }
 
@@ -980,7 +1038,9 @@ function syncSaveCaseUi() {
   const label = el("saveCaseLabel");
   if (!label) return;
   // Pages / WASM has no write API.
-  const hide = state.backend === "wasm" || state.mode === "static";
+  const browserPlace = el("runMode").value === "place" &&
+    (el("useBridge").checked || [AUTO_PCM, "9-3-3"].includes(el("placeCode").value));
+  const hide = state.backend === "wasm" || state.mode === "static" || browserPlace;
   label.classList.toggle("hidden", hide);
   if (state.backend === "wasm") el("saveCase").checked = false;
 }
@@ -1239,6 +1299,14 @@ function roleOfVertex(layout, v) {
   const q = (layout.data_of_qubit || []).indexOf(v);
   // Display indices are 1-based (same as PCM Pauli strings).
   if (q >= 0) return { kind: "data", label: `q${q + 1}` };
+  if (layout.bridge_of_stab) {
+    const active = syndromeView.activeCheck();
+    if (active?.ancilla === v) return { kind: "anc", label: "A" };
+    const bit = active?.flags.find(f => f.vertex === v);
+    if (bit) return { kind: bit.bridge ? "bridge" : "flag", label: bit.label };
+    if (layout.bridge_of_stab.some(r => r.members.includes(v)) ||
+        layout.flags_of_stab.some(s => s.includes(v))) return { kind: "idle", label: "·" };
+  }
   for (let i = 0; i < (layout.flags_of_stab || []).length; i++) {
     if ((layout.flags_of_stab[i] || []).includes(v)) {
       return { kind: "flag", label: `F${i + 1}` };
@@ -1276,6 +1344,16 @@ function usedEdges(layout) {
     const v = Math.max(a, b);
     set.add(`${u}-${v}`);
   };
+  if (layout.bridge_of_stab) {
+    for (const [i, route] of layout.bridge_of_stab.entries()) {
+      route.edges.forEach(([u, v]) => add(u, v));
+      const data = layout.data_of_qubit.filter(v => layout.h_x[i][v] || layout.h_z[i][v]);
+      data.forEach((v, j) => add(route.controls[j], v));
+      for (const f of layout.flags_of_stab[i]) add(route.members[0], f);
+    }
+    for (const [a, b] of layout.bridge_profile?.required || []) add(a, b);
+    return set;
+  }
   for (let i = 0; i < layout.m; i++) {
     const a = layout.ancilla_of_stab[i];
     for (let v = 0; v < layout.data.length; v++) {
@@ -1331,7 +1409,8 @@ function drawGeomKey(g) {
     g.id || g.name || "",
     g.n_vertices,
     (g.edges && g.edges.length) || 0,
-    state.layout ? "L" : "0",
+    state.layout ? "L" + (state.layout.active_couplers ?? []).join("/") : "0",
+    state.fitBridge,
     window.devicePixelRatio || 1,
     Math.round(window.innerWidth),
     Math.round(window.innerHeight),
@@ -1348,6 +1427,8 @@ function draw() {
 
   if (!g) {
     state.drawHit = null;
+    canvas.style.flex = "";
+    canvas.style.height = "";
     state.drawGeom = null;
     canvas.style.cursor = "default";
     canvas.style.minWidth = "";
@@ -1365,22 +1446,36 @@ function draw() {
   }
 
   const key = drawGeomKey(g);
-  let geom = state.drawGeom && state.drawGeom.key === key ? state.drawGeom : null;
+  let geom = state.drawGeom;
+  if (geom?.key !== key || geom.graph !== g || geom.layout !== state.layout) geom = null;
 
   if (!geom) {
+    canvas.style.flex = "";
+    canvas.style.height = "";
+    const layout = state.layout;
+    const visible = state.fitBridge && layout?.bridge_of_stab
+      ? new Set([...layout.data_of_qubit, ...layout.bridge_of_stab.flatMap(r => r.members),
+        ...layout.flags_of_stab.flat(), ...(layout.bridge_profile?.wires || [])]) : null;
+    el("bridgeFocus").textContent = visible ? `Full chip (${g.n_vertices})` : "Fit placement";
+    el("bridgeFocus").setAttribute("aria-pressed", String(!!visible));
     const coords = resolveGraphCoords(g, state.graphEl?.[g.id] || state.graphEl?.custom);
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-    for (const [x, y] of coords) {
+    for (const [v, [x, y]] of coords.entries()) {
+      if (visible && !visible.has(v)) continue;
       minX = Math.min(minX, x); maxX = Math.max(maxX, x);
       minY = Math.min(minY, y); maxY = Math.max(maxY, y);
     }
     const idToIndex = {};
     g.vertices.forEach((id, i) => { idToIndex[id] = i; });
-    const large = g.n_vertices > 60;
+    const count = visible?.size ?? g.n_vertices;
+    const large = count > 60;
     // Keep couplers long enough to click; allow the stage to scroll if needed.
     const MIN_EDGE_PX = large ? 22 : 36;
     let minEdgeData = Infinity;
-    for (const [a, b] of g.edges || []) {
+    const activeEdges = (layout?.active_couplers || []).map(([a, b]) => [g.vertices[a], g.vertices[b]]);
+    const edges = [...g.edges, ...activeEdges].filter(([a, b]) => !visible ||
+      (visible.has(idToIndex[a]) && visible.has(idToIndex[b])));
+    for (const [a, b] of edges) {
       const ia = idToIndex[a];
       const ib = idToIndex[b];
       if (ia == null || ib == null) continue;
@@ -1394,7 +1489,8 @@ function draw() {
     const sEdge = Number.isFinite(minEdgeData) && minEdgeData > 1e-9
       ? MIN_EDGE_PX / minEdgeData
       : 0;
-    const { viewW, viewH } = measureStageViewport(canvas);
+    const { viewW, viewH: fullHeight } = measureStageViewport(canvas);
+    const viewH = visible ? Math.max(280, Math.min(fullHeight, window.innerHeight * 0.5)) : fullHeight;
     const sFit = Math.min((viewW - 2 * pad) / spanX, (viewH - 2 * pad) / spanY);
     const s = Math.max(sFit, sEdge);
     const contentW = Math.ceil(spanX * s + 2 * pad);
@@ -1402,11 +1498,15 @@ function draw() {
     canvas.style.minWidth = contentW > viewW ? `${contentW}px` : "";
     canvas.style.width = contentW > viewW ? `${contentW}px` : "";
     canvas.style.minHeight = `${Math.max(viewH, contentH)}px`;
+    if (visible) {
+      canvas.style.flex = "0 0 auto";
+      canvas.style.height = canvas.style.minHeight;
+    }
     void canvas.offsetHeight;
     const w = canvas.clientWidth || contentW;
     const h = canvas.clientHeight || contentH;
     const classified = [];
-    for (const [a, b] of g.edges) {
+    for (const [a, b] of edges) {
       const ia = idToIndex[a];
       const ib = idToIndex[b];
       if (ia == null || ib == null) continue;
@@ -1415,10 +1515,13 @@ function draw() {
     const order = { diag: 0, other: 1, ortho: 2 };
     classified.sort((u, v) => order[u.kind] - order[v.kind]);
     const r = large
-      ? Math.max(3.5, Math.min(7, 90 / Math.sqrt(g.n_vertices)))
-      : Math.max(8, Math.min(16, 220 / Math.sqrt(g.n_vertices)));
+      ? Math.max(3.5, Math.min(7, 90 / Math.sqrt(count)))
+      : Math.max(8, Math.min(16, 220 / Math.sqrt(count)));
     geom = {
       key,
+      graph: g,
+      layout,
+      visible,
       coords,
       idToIndex,
       large,
@@ -1462,6 +1565,7 @@ function draw() {
   ];
 
   const used = usedEdges(state.layout);
+  const current = state.layout?.bridge_of_stab ? syndromeView.activeLinks() : null;
   const focused = syndromeView.activeGate()?.qubits ?? [];
   const hover = state.hoverHit;
   const hitNodes = [];
@@ -1479,6 +1583,12 @@ function draw() {
     if (isHover) {
       ctx.strokeStyle = "#e85d4c";
       ctx.lineWidth = large ? 3.2 : 4.2;
+    } else if (current?.has(edgeKey)) {
+      ctx.strokeStyle = COLORS.edgeUsed;
+      ctx.lineWidth = large ? 2.3 : 3;
+    } else if (current) {
+      ctx.strokeStyle = isUsed ? "#7996a8" : "#31424e";
+      ctx.lineWidth = isUsed ? 1.6 : 1;
     } else if (isUsed) {
       ctx.strokeStyle = COLORS.edgeUsed;
       ctx.lineWidth = large ? 1.6 : 2.4;
@@ -1509,6 +1619,7 @@ function draw() {
   }
 
   for (let i = 0; i < g.n_vertices; i++) {
+    if (geom.visible && !geom.visible.has(i)) continue;
     const [x, y] = map(coords[i]);
     const vid = g.vertices[i];
     hitNodes.push({ id: vid, x, y, r });
@@ -1521,6 +1632,8 @@ function draw() {
       isHover ? "#e85d4c" :
       role.kind === "data" ? COLORS.data :
       role.kind === "flag" ? COLORS.flag :
+      role.kind === "bridge" ? COLORS.bridge :
+      role.kind === "idle" ? "#435364" :
       role.kind === "ancX" ? COLORS.ancX :
       role.kind === "ancZ" ? COLORS.ancZ :
       role.kind === "anc" ? COLORS.anc :
@@ -1620,7 +1733,9 @@ async function runLive() {
   const mode = el("runMode").value;
   const matrix = mode === "place" ? el("placeCode").value || DEFAULT_PLACE_CODE : null;
   const autoPcm = matrix === AUTO_PCM;
+  const bridge = mode === "place" && el("useBridge").checked;
   if (autoPcm && (!el("autoKMin").reportValidity() || !el("autoDMin").reportValidity())) return;
+  if (bridge && (!el("fpa").reportValidity() || (autoPcm && !el("autoNMax").reportValidity()))) return;
   clearLiveLog();
   state.live.layout = null;
   Object.assign(state.live, pcmFieldsFromLayout(null));
@@ -1636,7 +1751,7 @@ async function runLive() {
     distinct_ancilla: el("distinct").checked,
     flags_per_ancilla: Math.max(0, Math.floor(Number(el("fpa").value) || 0)),
     timeout_secs: Number(el("timeout").value) || 90,
-    save_case: state.backend === "http" && el("saveCase").checked,
+    save_case: state.backend === "http" && !autoPcm && !bridge && matrix !== "9-3-3" && el("saveCase").checked,
   };
   if (graphId === "custom") {
     const text = el("customEl").value;
@@ -1658,12 +1773,23 @@ async function runLive() {
     body.k = Number(el("kFixed").value);
   }
   if (matrix) body.matrix = matrix;
+  if (bridge) body.bridge_qubits = Number(el("bridgeLimit").value);
   if (autoPcm) {
     body.auto_k_min = el("autoKMin").valueAsNumber;
     body.auto_d_min = el("autoDMin").valueAsNumber;
+    if (bridge) {
+      if (el("autoNMax").value) body.auto_n_max = el("autoNMax").valueAsNumber;
+      body.auto_weight_max = Number(el("autoWeightMax").value);
+    }
   }
 
   el("runBtn").disabled = true;
+  state.bridgeRunning = bridge;
+  state.bridgeMessage = bridge ? "Preparing bridge placement…" : "";
+  if (bridge) {
+    state.fitBridge = true;
+    syncBridgeRunning();
+  }
   log("Starting…", "info");
   try {
     if (graphId === "custom") {
@@ -1671,7 +1797,7 @@ async function runLive() {
     } else {
       await loadGraph(graphId);
     }
-    if (state.backend !== "http" || autoPcm) {
+    if (state.backend !== "http" || autoPcm || bridge || matrix === "9-3-3") {
       if (!body.el) {
         body.el = state.graphEl[graphId];
         if (!body.el) {
@@ -1706,8 +1832,13 @@ async function runLive() {
     }
   } catch (e) {
     liveLog(String(e.message || e), "bad");
+    if (state.bridgeRunning) state.bridgeMessage = String(e.message || e);
   } finally {
     el("runBtn").disabled = false;
+    if (state.bridgeRunning) {
+      state.bridgeRunning = false;
+      syncBridgeRunning();
+    }
     state.jobId = null;
     state.jobCursor = 0;
     updateRunBadge();
@@ -1777,13 +1908,32 @@ async function pollJob(jobId, startCursor = 0) {
 
 function handleEvent(ev) {
   // Always update the Live buffer; DOM mirrors only when mode === "live".
+  if (state.bridgeRunning) {
+    if (ev.type === "done" || ev.type === "error" || ev.type === "incumbent" || !state.live.layout) {
+      state.bridgeMessage = ev.message || "";
+    }
+    syncBridgeProgress();
+  }
   if (ev.type === "status" || ev.type === "attempt") {
     liveLog(ev.message || JSON.stringify(ev), ev.status === "found" ? "ok" : "info");
+  } else if (ev.type === "incumbent") {
+    liveLog(ev.message, "info");
+    setLiveLayout(ev.layout);
+    syncBridgeProgress();
   } else if (ev.type === "done") {
     const cls = ev.status === "found" ? "ok" : "bad";
     liveLog(ev.message || "Done", cls);
     if (ev.layout) {
       setLiveLayout(ev.layout);
+      if (ev.layout.bridge_of_stab) {
+        const blocks = ev.layout.bridge_of_stab;
+        const total = new Set(blocks.flatMap(r => r.members)).size;
+        const profiled = ev.layout.bridge_profile;
+        const extras = blocks.filter(r => r.members.length > 1).length;
+        liveLog(`Bridge placement · ${total} physical ancillas · ${extras}/${blocks.length} PCM checks use bridges.`, "ok");
+        if (profiled) liveLog("Verified [[9,3,3]] schedule · 7 checks · 51 layers. Open Adaptive bridge decoder for live readouts.", "ok");
+        else liveLog("Serial bridge extraction · inspect Single circuit fault for ambiguous corrections. Placement alone does not certify fault tolerance.", "info");
+      }
       const rows = stabilizerPauliStrings(ev.layout);
       if (rows.length) {
         liveLog("Parity checks:", "info");
@@ -1801,7 +1951,7 @@ function handleEvent(ev) {
         );
       }
     }
-    if (ev.status === "found" && el("saveCase").checked && !ev.params?.auto_pcm) {
+    if (ev.status === "found" && el("saveCase").checked && !ev.params?.auto_pcm && !ev.layout?.bridge_of_stab && state.jobId !== "wasm") {
       liveLog("Saved into Static cases (if server write succeeded).", "ok");
       refreshCatalog().then(() => {
         if (state.mode === "static") fillCaseSelect();
@@ -1822,6 +1972,8 @@ async function cancelJob() {
   const id = state.jobId;
   liveLog("Cancelling…", "info");
   if (id === "wasm" && state.cancelWasmRun) {
+    if (state.bridgeRunning) state.bridgeMessage = state.live.layout ?
+      "Search cancelled. Showing a feasible placement. Optimality is unknown." : "Bridge search cancelled.";
     state.cancelWasmRun();
   } else if (state.backend === "wasm" || id === "wasm") {
     try {
@@ -1851,6 +2003,33 @@ async function cancelJob() {
 el("modeLive").addEventListener("click", () => setMode("live"));
 el("modeStatic").addEventListener("click", () => setMode("static"));
 el("runMode").addEventListener("change", syncTaskParams);
+el("bridgeJump").addEventListener("click", () => el("syndromeCircuit").scrollIntoView({ block: "start" }));
+el("bridgeFocus").addEventListener("click", () => {
+  state.fitBridge = !state.fitBridge;
+  state.hoverHit = null;
+  draw();
+});
+for (const id of ["useBridge", "bridgeLimit", "autoNMax", "autoWeightMax", "css", "distinct", "fpa"]) {
+  el(id).addEventListener("change", () => { syncTaskParams(); saveLiveSession(); });
+}
+async function bridgeExample() {
+  if (state.jobId || state.mode !== "live") return;
+  el("presetSelect").value = "trihex-36";
+  el("runMode").value = "place";
+  el("placeCode").value = AUTO_PCM;
+  applyBridgeForm({ useBridge: true, bridgeLimit: "2", autoNMax: "9", autoWeightMax: "5" });
+  el("autoKMin").value = "3";
+  el("autoDMin").value = "3";
+  el("css").checked = el("distinct").checked = false;
+  el("fpa").value = "0";
+  syncTaskParams();
+  syncCustomGraphUi();
+  clearLiveLog();
+  await loadGraph("trihex-36");
+  liveLog("[[9,3,3]] example ready · Auto PCM · k ≥ 3, d ≥ 3, n ≤ 9, weight ≤ 5. Press Run.");
+  saveLiveSession();
+}
+el("bridgeExample").addEventListener("click", () => bridgeExample().catch(e => liveLog(e.message, "bad")));
 el("placeCode").addEventListener("change", () => {
   syncTaskParams();
   saveLiveSession();
@@ -1919,7 +2098,8 @@ window.addEventListener("resize", draw);
 
 async function boot() {
   ensureCustomElDefault();
-  const saved = restoreLiveSession();
+  const example = new URLSearchParams(location.search).get("example") === "bridge-933";
+  const saved = example ? null : restoreLiveSession();
   if (saved?.form) applyRestoredForm(saved.form);
   ensureCustomElDefault();
   if (saved?.live) {
@@ -1941,6 +2121,12 @@ async function boot() {
   setStaticChrome(false);
   syncTaskParams();
   await loadPresets();
+  if (example) {
+    await bridgeExample();
+    const url = new URL(location.href);
+    url.searchParams.delete("example");
+    history.replaceState(null, "", url);
+  }
 
   if (saved?.live?.presetId) {
     const sel = el("presetSelect");

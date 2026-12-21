@@ -1,7 +1,7 @@
 /* EasyQECC Live Web Worker: Rust encode WASM + JS CaDiCaL (cadical-wasm). */
 
 import { Cadical, createModule } from "./vendor/cadical-wasm/index.js";
-import { AUTO_PCM, findBestPcm } from "./auto-pcm.js?v=20261215-planar";
+import { AUTO_PCM, findBestPcm } from "./auto-pcm.js?v=20261222-bridge1";
 import init, {
   setSatBridge,
   runSolve,
@@ -181,11 +181,12 @@ self.onmessage = async (ev) => {
       deadlineMs = null;
       const req = msg.request || {};
       const report = (event) => self.postMessage({ type: "event", event });
-      if (req.mode === "place" && req.matrix === AUTO_PCM) {
+      if (req.mode === "place" && (req.matrix === AUTO_PCM || req.bridge_qubits)) {
         const graph = JSON.parse(parseGraphEl(req.graph, req.el));
         const result = await findBestPcm(graph, req, {
           assetVersion: ASSET_V,
           report,
+          createSolver: () => new Cadical(cadicalMod, { quiet: 1 }),
           solve(candidate) {
             let outcome;
             placementDeadlineMs = performance.now() + candidate.timeout_secs * 1000;
@@ -201,6 +202,16 @@ self.onmessage = async (ev) => {
         });
         report(result);
       } else {
+        if (req.mode === "place" && req.matrix === "9-3-3") {
+          if (req.css) {
+            report({ type: "done", status: "none", message: "This PCM is not CSS. Clear CSS stabilizers to use it." });
+            self.postMessage({ type: "solveDone" });
+            return;
+          }
+          const pcm = await fetch(new URL("./pcm/matrices/9-3-3.pcm", import.meta.url));
+          if (!pcm.ok) throw new Error("Could not load the [[9,3,3]] PCM.");
+          req.matrix_text = await pcm.text();
+        }
         runBrowserSolve(req, report);
       }
       self.postMessage({ type: "solveDone" });

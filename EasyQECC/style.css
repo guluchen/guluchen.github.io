@@ -1,4 +1,5 @@
 :root {
+  color-scheme: dark;
   --bg0: #0e1419;
   --bg1: #162028;
   --bg2: #1e2c36;
@@ -120,14 +121,14 @@ body {
 .workspace {
   flex: 1;
   display: grid;
-  grid-template-columns: minmax(240px, 300px) 1fr minmax(240px, 320px);
+  grid-template-columns: minmax(240px, 300px) minmax(0, 1fr) minmax(240px, 320px);
   gap: 0;
   min-height: 0;
 }
 
 @media (max-width: 980px) {
   .workspace {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -185,6 +186,21 @@ select, input[type="number"], textarea {
   color: var(--ink);
   font: inherit;
   padding: 0.45rem 0.55rem;
+}
+
+select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 1.7rem;
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-size: 0.32rem 0.32rem;
+  background-position: right 0.95rem center, right 0.65rem center;
+  background-repeat: no-repeat;
+}
+
+@media (forced-colors: active) {
+  select { appearance: auto; }
 }
 
 textarea {
@@ -352,6 +368,72 @@ button.cancel {
 
 .hidden { display: none !important; }
 
+.auto-limits, .adaptive-inputs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.65rem;
+  align-items: end;
+}
+.auto-limits input, .auto-limits select { min-height: 2.25rem; }
+#bridgeExample { width: 100%; color: var(--accent); font-size: 0.86rem; }
+.bridge-summary:not([hidden]), .bridge-tools, #adaptiveReply:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+.bridge-summary {
+  margin-top: 0.5rem;
+  justify-content: space-between;
+  font: 0.8rem var(--mono);
+  color: var(--muted);
+}
+#bridgeRunInfo {
+  font-size: 0.85rem;
+  line-height: 1.45;
+  margin-bottom: 0.85rem;
+  padding-left: 0.65rem;
+  border-left: 2px solid var(--accent);
+}
+#bridgeRunInfo button.cancel { padding: 0.3rem 0; color: var(--accent); border: 0; }
+.bridge-summary button.cancel {
+  padding: 0.35rem 0.55rem;
+  color: var(--accent);
+  font-family: var(--font);
+}
+#adaptivePanel summary { color: var(--accent); }
+#adaptiveBody { max-width: 44rem; }
+.adaptive-inputs { grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); }
+.adaptive-inputs input {
+  background: var(--bg2);
+  width: 100%;
+  border: 1px solid #30404c;
+  padding: 0.45rem;
+  color: var(--ink);
+  font: 1rem var(--mono);
+}
+.adaptive-order, #adaptiveHistory, #adaptiveResult {
+  font: 0.87rem/1.6 var(--mono);
+}
+.adaptive-order { margin-bottom: 0; }
+#adaptiveReply label { margin: 0; }
+#adaptiveHistory:empty { display: none; }
+#adaptiveResult {
+  padding: 0.7rem;
+  background: var(--bg1);
+  border-left: 3px solid var(--accent);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#adaptiveResult.warning { border-color: var(--warn); }
+@media (max-width: 980px) {
+  #controls { max-height: none; overflow: visible; }
+  .actions-top { top: 0; }
+  .stage { min-width: 0; }
+  .topbar { gap: 0.45rem; }
+  #adaptiveBody select, #controls select, #controls input[type="number"] { font-size: 1rem; }
+}
+
 .syndrome-circuit,
 .decoder-panel {
   flex: 0 0 auto;
@@ -418,6 +500,8 @@ button.cancel {
 }
 
 .circuit-labels {
+  flex: none;
+  white-space: nowrap;
   position: sticky;
   left: 0;
   z-index: 3;

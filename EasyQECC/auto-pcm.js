@@ -107,10 +107,19 @@ function done(status, message) {
   return { type: "done", status, message };
 }
 
-export async function findBestPcm(graph, request, { assetVersion, solve, report }) {
+export async function findBestPcm(graph, request, { assetVersion, solve, report, createSolver }) {
   if (!Array.isArray(graph.placement_degrees)
       || graph.placement_degrees.length !== graph.n_vertices) {
     throw new Error("The browser solver did not supply placement degrees. Reload the demo.");
+  }
+  if (request.bridge_qubits) {
+    // A shared connected group need not satisfy the direct-center degree,
+    // Tanner planarity, or pairwise common-neighbor bounds.
+    const { findBridgePcm } = await import("./bridge-auto.js?v=20261222-bridge1");
+    return findBridgePcm(graph, request, {
+      assetVersion, report, createSolver, auto: request.matrix === AUTO_PCM,
+      planar: await hasPrecomputedPlanarity(request),
+    });
   }
   const maximum = Math.max(0, ...graph.placement_degrees);
   const flags = request.flags_per_ancilla || 0;
