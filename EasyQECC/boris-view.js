@@ -79,9 +79,12 @@ export function showBoris({ report, replay, run }, { graph, signal, rebuild }) {
   const flags = report.flags.X.length + report.flags.Z.length;
   const mapped = mapping.ok
     ? `Mapped to ${new Set(mapping.wires).size} qubits · ${flags} interval flag${flags === 1 ? "" : "s"}`
-    : `Unmapped · ${mapping.reason}`;
-  const verified = report.verified ? "" : "Fault verification failed · ";
-  message.textContent = verified + mapped;
+    : `Parallel schedule unavailable · ${mapping.reason}`;
+  const verified = report.verified ? "" : "FT target missed · ";
+  const best = report.fallback?.max_d_ext;
+  const recovery = best ? ` · Best d_ext (X/Z) ${best.X}/${best.Z} on this placement` : "";
+  message.textContent = verified + mapped + recovery;
+  message.title = report.fallback?.reason ?? "";
   message.classList.toggle("warning", !report.verified || !mapping.ok);
   el("borisOpen").textContent = report.verified ? "Open decoder" : "Inspect faults";
   click("borisOpen", () => {

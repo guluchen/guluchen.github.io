@@ -1,13 +1,16 @@
-//! Boris FT protocol for CSS codes with sector distances 3 and 4.
+//! Boris FT for CSS codes with sector distances 3 and 4, and three-round
+//! memory sampling of the actual Basic syndrome extraction circuit.
 //!
 //! A distance calculation, event verification and a physical mapping are
 //! different results. The report retains each even when another fails.
 
+mod basic;
 mod binary;
 mod decoder;
 mod events;
 mod flags;
 mod hardware;
+mod orders;
 mod placement;
 mod rounds;
 mod schedule;
@@ -112,7 +115,7 @@ fn process(req: Request) -> Result<Value> {
     let k = logical.x.len();
     let dx = sector_distance(n, &code.rows.z, &logical.z, Basis::X)?;
     let dz = sector_distance(n, &code.rows.x, &logical.x, Basis::Z)?;
-    let order = Sectors {
+    let mut order = Sectors {
         x: orders(&code.rows.x, req.orders.as_ref().map(|o| &o.x)).context("X checks")?,
         z: orders(&code.rows.z, req.orders.as_ref().map(|o| &o.z)).context("Z checks")?,
     };
@@ -127,26 +130,62 @@ fn process(req: Request) -> Result<Value> {
         "dangerous" => true,
         _ => bail!("Expected table to be all or dangerous"),
     };
-    let synth = |kind, other, d| {
-        let given = req.flags.as_ref().map(|fs| fs.get(kind).as_slice());
-        flags::synthesize(
-            n,
-            order.get(kind),
-            code.rows.get(other),
-            logical.get(other),
-            d,
-            given,
-        )
-        .with_context(|| format!("{kind:?} interval synthesis"))
+    let synth = |seq: &Sectors<Vec<Vec<usize>>>,
+                 given: Option<&Sectors<Vec<Flag>>>|
+     -> Result<Sectors<Plan>> {
+        let make = |kind, other, d| {
+            flags::synthesize(
+                n,
+                seq.get(kind),
+                code.rows.get(other),
+                logical.get(other),
+                d,
+                given.map(|fs| fs.get(kind).as_slice()),
+            )
+            .with_context(|| format!("{kind:?} interval synthesis"))
+        };
+        Ok(Sectors {
+            x: make(Basis::X, Basis::Z, dx)?,
+            z: make(Basis::Z, Basis::X, dz)?,
+        })
     };
-    let plans = Sectors {
-        x: synth(Basis::X, Basis::Z, dx)?,
-        z: synth(Basis::Z, Basis::X, dz)?,
+    let chosen = |p: &Sectors<Plan>| Sectors {
+        x: p.x.flags.clone(),
+        z: p.z.flags.clone(),
     };
-    let flags = Sectors {
-        x: plans.x.flags.clone(),
-        z: plans.z.flags.clone(),
+    let original = synth(&order, req.flags.as_ref());
+    let mut fallback = None;
+    let empty = Sectors::<Vec<Flag>>::default();
+    // Explicit flag lists are pinned to their intervals. A bare round must
+    // already be physically valid before any change of order can help.
+    let reason = if req.flags.is_none() && req.layout.is_some() && code.mapping(&empty).is_ok() {
+        match &original {
+            Ok(initial) => code.mapping(&chosen(initial)).err().map(|e| e.to_string()),
+            Err(e) => Some(format!("{e:#}")),
+        }
+    } else {
+        None
     };
+    let plans = if let Some(reason) = reason {
+        let bare = synth(&order, Some(&empty))?;
+        let (x, bx) = orders::maximize(n, &order.x, &code.rows.z, &logical.z, dx, bare.x.d_ext);
+        let (z, bz) = orders::maximize(n, &order.z, &code.rows.x, &logical.x, dz, bare.z.d_ext);
+        fallback = Some(json!({"objective":"max-d-ext","reason":reason,
+            "requested_orders":order,"original_d_ext":{"X":bare.x.d_ext,"Z":bare.z.d_ext},
+            "max_d_ext":{"X":bx,"Z":bz}}));
+        order = Sectors { x, z };
+        let feasible = flags::fit(&code, &order, &logical, (dx, dz), (bx, bz));
+        let p = synth(&order, Some(&feasible))?;
+        ensure!(
+            (p.x.d_ext, p.z.d_ext) == (bx, bz),
+            "Optimized distance check failed"
+        );
+        code.mapping(&feasible)?;
+        p
+    } else {
+        original?
+    };
+    let flags = chosen(&plans);
     let circuit = schedule::schedule(n, &order, &flags);
     let mut reports = json!({});
     let mut memory = None;
@@ -192,18 +231,48 @@ fn process(req: Request) -> Result<Value> {
     let mapping = code
         .mapping(&flags)
         .unwrap_or_else(|e| json!({"ok":false, "reason":e.to_string()}));
-    Ok(
-        json!({"schema":"EasyQECC-Boris-v1","protocol":{"id":"boris-ft","name":"Boris FT protocol"},
+    let mut result = json!({"schema":"EasyQECC-Boris-v1","protocol":{"id":"boris-ft","name":"Boris FT protocol"},
         "n":n,"k":k, "orders":order,"flags":flags,"sectors":reports,
         "flag_source":if req.flags.is_some() {"provided"} else {"minimum"},
         "backprop":backprop,"verified":ok,"mapping":mapping,"readouts":readouts,
-        "circuit":circuit, "memory":memory}),
-    )
+        "circuit":circuit, "memory":memory});
+    if let Some(info) = fallback {
+        result["flag_source"] = json!("hardware-d-ext");
+        result["fallback"] = info;
+    }
+    Ok(result)
 }
 
 /// Build, verify and optionally decode a protocol request. This entry point
 /// is shared by the native CLI and the web worker.
 pub fn run(mut request: Value) -> Result<Value> {
+    if request["schema"] == "EasyQECC-memory-comparison-v1" {
+        let rows = request["runs"]
+            .as_array_mut()
+            .context("Missing memory runs")?;
+        ensure!((1..=4).contains(&rows.len()), "Expected 1–4 memory runs");
+        let mut runs = Vec::new();
+        for row in rows {
+            let input = row
+                .get_mut("request")
+                .context("Missing replay request")?
+                .take();
+            ensure!(input.get("memory").is_some(), "Missing memory options");
+            let report = run_one(input.clone())?;
+            runs.push(json!({"request":input, "report":report}));
+        }
+        return Ok(json!({"schema":"EasyQECC-memory-comparison-v1","runs":runs}));
+    }
+    run_one(request)
+}
+
+fn run_one(mut request: Value) -> Result<Value> {
+    if request
+        .get("protocol")
+        .is_some_and(|s| s == "basic-syndrome-extraction")
+    {
+        return basic::run(request);
+    }
     // A browser export bundles the original input with the results. Always
     // recompute from its input, even if the exported results were edited.
     if request

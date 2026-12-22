@@ -1,5 +1,5 @@
 /* EasyQECC demo UI — Live (local server) + Static (saved cases). */
-import { createSyndromeView } from "./syndrome-view.js?v=20261222-boris2";
+import { createSyndromeView } from "./syndrome-view.js?v=20261222-ler1";
 
 const COLORS = {
   bg: "#162028",
@@ -915,7 +915,7 @@ function normalizeDistanceMode(raw) {
   return null;
 }
 
-function setMode(mode, borisExample = false) {
+function setMode(mode, example = null) {
   if (mode === state.mode) return;
 
   state.mode = mode;
@@ -933,8 +933,11 @@ function setMode(mode, borisExample = false) {
     refreshCatalog().then(async () => {
       if (state.mode !== "static") return;
       fillCaseSelect();
-      const id = borisExample ? BORIS_CASE : el("caseSelect").value;
-      if (id) await loadCase(id, borisExample);
+      const select = el("caseSelect");
+      const requested = example && new URLSearchParams(location.search).get("case");
+      const id = requested && [...select.options].some(o => o.value === requested)
+        ? requested : example ? BORIS_CASE : select.value;
+      if (id) await loadCase(id, example);
       else {
         el("log").textContent = "";
         viewLog("No saved cases yet. Run Live with “Save result” checked.", "info");
@@ -1238,7 +1241,7 @@ async function loadGraph(id) {
   );
 }
 
-async function loadCase(id, borisExample = false) {
+async function loadCase(id, example = null) {
   if (!id || state.mode !== "static") return;
   state.staticRequest?.abort();
   state.staticRequest = new AbortController();
@@ -1308,7 +1311,14 @@ async function loadCase(id, borisExample = false) {
   state.layout = doc.layout || null;
   renderPcmDom(state.layout);
   draw();
-  if (borisExample) {
+  if (example === "ler") {
+    syndromeView.selectProtocol("basic-syndrome-extraction");
+    el("memoryPanel").open = true;
+    el("memoryP").value = "0.001";
+    el("memoryShots").value = "10000";
+    el("memoryRun").click();
+    el("syndromeCircuit").scrollIntoView({ block: "start" });
+  } else if (example === "boris") {
     syndromeView.selectProtocol("boris-ft");
     el("syndromeCircuit").scrollIntoView({ block: "start" });
   }
@@ -2024,12 +2034,14 @@ async function cancelJob() {
 
 el("modeLive").addEventListener("click", () => setMode("live"));
 el("modeStatic").addEventListener("click", () => setMode("static"));
-el("borisExample").addEventListener("click", event => {
-  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-  event.preventDefault();
-  if (state.mode === "static") loadCase(BORIS_CASE, true);
-  else setMode("static", true);
-});
+for (const example of ["boris", "ler"]) {
+  el(example + "Example").addEventListener("click", event => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    if (state.mode === "static") loadCase(BORIS_CASE, example);
+    else setMode("static", example);
+  });
+}
 el("runMode").addEventListener("change", syncTaskParams);
 el("bridgeJump").addEventListener("click", () => el("syndromeCircuit").scrollIntoView({ block: "start" }));
 el("bridgeFocus").addEventListener("click", () => {
@@ -2192,7 +2204,8 @@ async function boot() {
     updateRunBadge();
   }
   if (state.mode === "live") setModeHint(liveHintForBackend());
-  if (new URLSearchParams(location.search).get("example") === "boris") setMode("static", true);
+  const demo = new URLSearchParams(location.search).get("example");
+  if (demo === "boris" || demo === "ler") setMode("static", demo);
 }
 
 boot();

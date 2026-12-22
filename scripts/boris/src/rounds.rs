@@ -104,6 +104,30 @@ pub(super) fn decide(
     rounds: &[(Bits, Bits)],
     agree: usize,
     boundary: Option<Bits>,
+    observe: impl FnMut(usize, Bits, Bits, Option<Bits>, Bits),
+) -> Decision {
+    // Boris measures X then Z. Basic follows the actual acquisition order.
+    let history = rounds.iter().map(|&(syndrome, flags)| Reading {
+        syndrome,
+        before: if sector == Basis::X { flags } else { 0 },
+        during: 0,
+        after: if sector == Basis::Z { flags } else { 0 },
+    });
+    decide_ordered(dec, history, agree, boundary, observe)
+}
+
+pub(super) struct Reading {
+    pub syndrome: Bits,
+    pub before: Bits,
+    pub during: Bits,
+    pub after: Bits,
+}
+
+pub(super) fn decide_ordered(
+    dec: &mut Decoder<'_>,
+    history: impl Iterator<Item = Reading>,
+    agree: usize,
+    boundary: Option<Bits>,
     mut observe: impl FnMut(usize, Bits, Bits, Option<Bits>, Bits),
 ) -> Decision {
     let mut pending = 0;
@@ -111,15 +135,21 @@ pub(super) fn decide(
     let mut last = 0;
     let mut run = 0;
     let mut stuck = false;
-    for (i, &(m, f)) in rounds.iter().enumerate() {
-        // X checks always come first. Z memory observes flags before
-        // its syndrome, X memory observes them after its syndrome.
-        if sector == Basis::X && f != 0 {
-            pending |= f;
+    for (i, reading) in history.enumerate() {
+        let m = reading.syndrome;
+        if reading.before != 0 {
+            pending |= reading.before;
             run = 0;
         }
         run = if last == m { run + 1 } else { 1 };
         last = m;
+        // A flag inside a split syndrome invalidates this observation for
+        // agreement. Preserve the flag for the next full syndrome or final readout.
+        if reading.during != 0 {
+            pending |= reading.during | reading.after;
+            run = 0;
+            continue;
+        }
         let s = last ^ parity(dec.checks, frame);
         if !stuck && run >= agree && (pending | s) != 0 {
             let delta = dec.decode(pending, s);
@@ -128,8 +158,8 @@ pub(super) fn decide(
             observe(i + 1, pending, s, delta, frame);
             pending = 0;
         }
-        if sector == Basis::Z && f != 0 {
-            pending |= f;
+        if reading.after != 0 {
+            pending |= reading.after;
             run = 0;
         }
     }

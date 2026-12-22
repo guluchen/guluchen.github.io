@@ -2,7 +2,7 @@
 name = "easyqecc-boris"
 version = "0.1.0"
 edition = "2021"
-description = "Boris FT protocol for small CSS codes and fixed hardware placements"
+description = "Boris FT and Basic syndrome extraction memory experiments for EasyQECC"
 publish = false
 
 [lib]

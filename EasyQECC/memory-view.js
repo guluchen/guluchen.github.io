@@ -1,0 +1,169 @@
+import { basicId, borisId, compareMemory, resources, wilson } from "./memory-experiment.js?v=20261222-ler1";
+import { supportsBoris } from "./boris-protocol.js?v=20261222-ler1";
+
+const el = id => document.getElementById(id);
+const names = { [basicId]: "Basic", [borisId]: "Boris FT" };
+const count = n => n.toLocaleString("en-US");
+const pct = ratio => {
+  const digits = ratio && ratio < 0.00001 ? (100 * ratio).toPrecision(3) : (100 * ratio).toFixed(3);
+  return digits + "%";
+};
+
+function download(name, text, type) {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([text], { type }));
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+function element(tag, text) {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  return node;
+}
+
+function line(title, values, header = false) {
+  const row = document.createElement("tr");
+  const key = element("th", title);
+  key.scope = header ? "col" : "row";
+  row.append(key);
+  for (const value of values) {
+    const cell = element(header ? "th" : "td", value);
+    if (header) cell.scope = "col";
+    row.append(cell);
+  }
+  return row;
+}
+
+function render(experiment) {
+  const { runs, unavailable } = experiment;
+  const warnings = Object.entries(unavailable).map(([id, reason]) => `${names[id]} unavailable. ${reason}`);
+  const groups = [basicId, borisId].map(id => runs.filter(r => r.report.protocol.id === id))
+    .filter(group => group.length);
+  const selected = runs.find(r => r.report.protocol.id === borisId)?.report;
+  if (selected?.fallback && !selected.verified) {
+    warnings.push("† Boris misses the FT target. Rates below use the physically available circuit.");
+  }
+  el("memoryStatus").textContent = warnings.join(" ");
+  el("memoryStatus").classList.toggle("warning", warnings.length > 0);
+  if (!groups.length) return;
+  const reports = groups.map(g => g[0].report);
+  const basic = reports.find(r => r.protocol.id === basicId);
+  el("memoryHead").replaceChildren(line("Memory", reports.map(r =>
+    r.protocol.id === borisId && !r.verified ? "Boris†" : names[r.protocol.id]), true));
+  const body = el("memoryRows");
+  const counts = el("memoryCounts");
+  body.replaceChildren();
+  counts.replaceChildren();
+  for (const basis of ["X", "Z"]) {
+    const rates = [];
+    for (const g of groups) {
+      const { report } = g.find(r => r.report.memory.basis === basis);
+      const { sample, stim } = report.memory;
+      const { pass, logical, rejected, shots } = sample;
+      const rate = pct(logical / shots);
+      rates.push(rate);
+      const [lo, hi] = wilson(logical, shots).map(pct);
+      const title = `${names[report.protocol.id]} · ${basis}`;
+      const detail = element("div", "");
+      const save = element("button", "Stim ↓");
+      save.type = "button";
+      save.className = "cancel";
+      save.setAttribute("aria-label", `Download ${title} memory Stim circuit`);
+      save.addEventListener("click", () => download(`${report.protocol.id}-${basis}-3.stim`, stim, "text/plain"));
+      detail.append(element("strong", title), save,
+        element("span", `${count(logical)} logical · ${count(pass)} pass · ${count(rejected)} rejected`),
+        element("span", `95% Wilson interval ${lo} – ${hi}`));
+      counts.append(detail);
+    }
+    body.append(line(`${basis} LER`, rates));
+  }
+  const used = groups.map(([{report, request}]) => resources(report, request));
+  body.append(line("Qubits", used.map(r => r.qubits)), line("Flag sites", used.map(r => r.flags)),
+    line("Layers/round", used.map(r => r.layers)));
+  const { sample } = reports[0].memory;
+  const note = [`LER = logical failures / ${count(sample.shots)} shots per basis, over all 3 rounds.`];
+  const boris = used.find(r => r.extra !== undefined);
+  if (selected?.fallback) {
+    const { X, Z } = selected.sectors;
+    note.push(`Best d_ext (X/Z) ${X.d_ext}/${Z.d_ext} on this placement. With flags, d_fext is ${X.d_fext}/${Z.d_fext}.`);
+  }
+  if (boris?.extra) note.push(`Boris uses ${boris.extra} extra flag site${boris.extra === 1 ? "" : "s"} beyond the placement reservations.`);
+  else if (boris?.flags) note.push("All Boris flags fit the reserved sites.");
+  if (groups.length > 1) note.push("Basic runs checks in series. Boris runs parallel layers. Idle exposure differs.");
+  if (basic && !basic.css) note.push("Mixed checks use the measured history and final readout. X and Z may probe different logical observables.");
+  else note.push("CSS decoding uses two matching syndromes and a final data correction.");
+  if (runs.some(r => r.report.memory.sample.rejected)) note.push("Rejected shots are included in the denominator and listed separately below.");
+  el("memoryNote").textContent = note.join(" ");
+  el("memoryResults").hidden = false;
+}
+
+export function showMemory(context) {
+  const { signal, layout, orders } = context;
+  const panel = el("memoryPanel");
+  const status = el("memoryStatus");
+  const form = el("memoryForm");
+  let task;
+  let result;
+  const paired = supportsBoris(context);
+  const title = paired ? "Compare Basic and Boris FT on this placement" : "Run Basic syndrome extraction";
+  const note = layout.bridge_profile ? " Only the primary circuit repeats. Adaptive probes are excluded." :
+    paired && orders ? " Boris uses your applied order." : "";
+  el("memoryDescription").textContent =
+    title + ". Both X and Z memory use noisy preparation, gates, idle qubits and final readout." + note;
+  panel.hidden = false;
+  function clear() {
+    task?.abort();
+    task = null;
+    result = null;
+    el("memoryRun").disabled = false;
+    el("memoryStop").hidden = el("memoryResults").hidden = true;
+    el("memoryDetails").open = false;
+    el("memoryCounts").replaceChildren();
+    el("memoryRows").replaceChildren();
+    el("memoryHead").replaceChildren();
+    status.textContent = "";
+    status.classList.remove("warning");
+  }
+  clear();
+  signal.addEventListener("abort", () => {
+    clear();
+    panel.hidden = true;
+  }, { once: true });
+  form.addEventListener("input", clear, { signal });
+  el("memoryStop").addEventListener("click", () => {
+    clear();
+    status.textContent = "Stopped.";
+  }, { signal });
+  el("memoryExport").addEventListener("click", () => {
+    if (result) download("easyqecc-memory.json", JSON.stringify(result, null, 2) + "\n", "application/json");
+  }, { signal });
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    clear();
+    const p = el("memoryP").valueAsNumber;
+    const shots = el("memoryShots").valueAsNumber;
+    task = new AbortController();
+    const active = task.signal;
+    el("memoryRun").disabled = true;
+    el("memoryStop").hidden = false;
+    status.textContent = "Sampling X and Z memory…";
+    try {
+      const output = await compareMemory(context, { p, shots }, active);
+      if (active.aborted) return;
+      result = output;
+      render(output);
+    } catch (error) {
+      if (active.aborted) return;
+      status.textContent = error.message || String(error);
+      status.classList.add("warning");
+    } finally {
+      if (!active.aborted) {
+        el("memoryRun").disabled = false;
+        el("memoryStop").hidden = true;
+        task = null;
+      }
+    }
+  }, { signal });
+}

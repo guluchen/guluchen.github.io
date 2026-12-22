@@ -6,6 +6,7 @@
 //! with raw weight at least d_code.
 
 use super::binary::{bit, mask, parity, Bits};
+use super::{placement::Code, Sectors};
 use anyhow::{bail, ensure, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -132,7 +133,7 @@ struct Cover<'a> {
 impl Cover<'_> {
     // Branch on a tight requirement. A collection of disjoint unresolved
     // requirements gives a lower bound on additional flags.
-    fn search(&mut self, selected: &mut Vec<usize>) {
+    fn search(&mut self, selected: &mut Vec<usize>, fits: &mut impl FnMut(&[usize]) -> bool) {
         let limit = self.best.as_ref().map_or(self.state.len() + 1, Vec::len);
         if selected.len() >= limit {
             return;
@@ -192,17 +193,19 @@ impl Cover<'_> {
             .expect("positive unmet demand");
         self.state[v] = State::In;
         selected.push(v);
-        self.search(selected);
+        if fits(selected) {
+            self.search(selected, fits);
+        }
         selected.pop();
         if slack > 0 && self.best.as_ref().is_none_or(|best| bound < best.len()) {
             self.state[v] = State::Out;
-            self.search(selected);
+            self.search(selected, fits);
         }
         self.state[v] = State::Free;
     }
 }
 
-fn minimum(cols: &[Column], order: &[Vec<usize>], d: usize) -> Result<Vec<Flag>> {
+fn problem(cols: &[Column], order: &[Vec<usize>], d: usize) -> (Vec<Flag>, Vec<Requirement>) {
     let mut candidates = Vec::new();
     let mut ranges = Vec::new();
     for (c, row) in order.iter().enumerate() {
@@ -216,6 +219,9 @@ fn minimum(cols: &[Column], order: &[Vec<usize>], d: usize) -> Result<Vec<Flag>>
     }
     let mut demands = BTreeMap::<Vec<usize>, usize>::new();
     failures(cols, d, |ids| {
+        if ids.len() >= d {
+            return;
+        }
         realizations(cols, ids, |s| {
             let mut cover = vec![];
             for (i, &(c, _)) in s.iter().enumerate() {
@@ -233,17 +239,99 @@ fn minimum(cols: &[Column], order: &[Vec<usize>], d: usize) -> Result<Vec<Flag>>
         .map(|(choices, count)| Requirement { choices, count })
         .collect();
     requirements.sort_by_key(|r| r.choices.len());
+    (candidates, requirements)
+}
+
+fn minimum(cols: &[Column], order: &[Vec<usize>], d: usize) -> Result<Vec<Flag>> {
+    let (candidates, requirements) = problem(cols, order, d);
     let mut solver = Cover {
         requirements: &requirements,
         state: vec![State::Free; candidates.len()],
         best: None,
     };
-    solver.search(&mut Vec::new());
+    solver.search(&mut Vec::new(), &mut |_| true);
     let Some(mut best) = solver.best else {
         bail!("No interval flag set reaches distance {d} for this order");
     };
     best.sort_unstable();
     Ok(best.into_iter().map(|i| candidates[i]).collect())
+}
+
+// Once bare distance is maximized, spend the available flag sites on
+// protecting the weaker sector first. X and Z compete for physical sites.
+pub(super) fn fit(
+    code: &Code,
+    order: &Sectors<Vec<Vec<usize>>>,
+    logical: &Sectors<Vec<Bits>>,
+    full: (usize, usize),
+    bare: (usize, usize),
+) -> Sectors<Vec<Flag>> {
+    let cx = columns(code.n, &order.x, &code.rows.z, &logical.z);
+    let cz = columns(code.n, &order.z, &code.rows.x, &logical.x);
+    let mut targets: Vec<_> = (bare.0..=full.0)
+        .flat_map(|x| (bare.1..=full.1).map(move |z| (x, z)))
+        .collect();
+    targets.sort_by_key(|&(x, z)| std::cmp::Reverse((x.min(z), x + z)));
+    let mut cache = HashMap::new();
+    let mut best: Option<(usize, usize, Sectors<Vec<Flag>>)> = None;
+    for (x, z) in targets {
+        let score = (x.min(z), x + z);
+        if best.as_ref().is_some_and(|(a, b, _)| (*a, *b) > score) {
+            break;
+        }
+        let (xs, mut rules) = problem(&cx, &order.x, x);
+        let (zs, other) = problem(&cz, &order.z, z);
+        rules.extend(other.into_iter().map(|mut r| {
+            for i in &mut r.choices {
+                *i += xs.len();
+            }
+            r
+        }));
+        let split = |ids: &[usize]| {
+            let mut f = Sectors::<Vec<Flag>>::default();
+            for &i in ids {
+                if i < xs.len() {
+                    f.x.push(xs[i]);
+                } else {
+                    f.z.push(zs[i - xs.len()]);
+                }
+            }
+            f
+        };
+        let mut solver = Cover {
+            requirements: &rules,
+            state: vec![State::Free; xs.len() + zs.len()],
+            best: None,
+        };
+        solver.search(&mut Vec::new(), &mut |selected| {
+            let flags = split(selected);
+            if flags.x.len() > 128 || flags.z.len() > 128 {
+                return false;
+            }
+            let mut counts = vec![0usize; order.x.len() + order.z.len()];
+            for f in &flags.x {
+                counts[f.0] += 1;
+            }
+            for f in &flags.z {
+                counts[order.x.len() + f.0] += 1;
+            }
+            // Adding more exclusive wires cannot rescue a failed matching.
+            *cache
+                .entry(counts)
+                .or_insert_with(|| code.mapping(&flags).is_ok())
+        });
+        if let Some(mut ids) = solver.best {
+            if best
+                .as_ref()
+                .is_none_or(|(_, _, b)| ids.len() < b.x.len() + b.z.len())
+            {
+                ids.sort_unstable();
+                best = Some((score.0, score.1, split(&ids)));
+            }
+        }
+    }
+    // The empty plan always implements the optimized bare distances.
+    best.map(|(_, _, f)| f).unwrap_or_default()
 }
 
 // Independent check over location columns as in the reference brute-force
@@ -355,7 +443,7 @@ mod tests {
                 state: vec![State::Free; n],
                 best: None,
             };
-            solver.search(&mut Vec::new());
+            solver.search(&mut Vec::new(), &mut |_| true);
             let valid = |subset: &usize| {
                 requirements.iter().all(|r| {
                     r.choices

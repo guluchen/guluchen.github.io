@@ -15,7 +15,7 @@ struct Entry {
 // Unflagged minimum weight is over data columns plus distinct additional
 // single-fault syndromes. Traverse equal-cost paths in input-column order.
 // For unusually high rank switch to iterative deepening to bound memory.
-struct Minimum {
+pub(super) struct Minimum {
     columns: Vec<(Bits, Bits)>,
     reachable: Span,
     paths: HashMap<Bits, Bits>,
@@ -23,6 +23,10 @@ struct Minimum {
 }
 
 impl Minimum {
+    pub fn data_only(n: usize, checks: &[Bits]) -> Self {
+        Self::new(n, checks, &[], false)
+    }
+
     fn new(n: usize, checks: &[Bits], entries: &[Entry], extended: bool) -> Self {
         let mut seen = HashSet::from([0]);
         let mut columns = Vec::new();
@@ -48,7 +52,7 @@ impl Minimum {
         }
     }
 
-    fn correction(&mut self, syndrome: Bits) -> Option<Bits> {
+    pub fn correction(&mut self, syndrome: Bits) -> Option<Bits> {
         if self.reachable.reduce(syndrome) != 0 {
             return None;
         }
@@ -112,6 +116,18 @@ impl<'a> Decoder<'a> {
     ) -> Self {
         let stab = Span::new(&order.iter().map(|v| mask(v)).collect::<Vec<_>>());
         let events = events::enumerate(n, order, flags, rules.backprop);
+        Self::from_events(n, checks, stab, flags, d, rules, events)
+    }
+
+    pub fn from_events(
+        n: usize,
+        checks: &'a [Bits],
+        stab: Span,
+        flags: &'a [Flag],
+        d: usize,
+        rules: Rules,
+        events: Vec<Event>,
+    ) -> Self {
         let harmless: HashSet<_> = std::iter::once(0)
             .chain((0..n).map(|q| stab.reduce(bit(q))))
             .collect();
@@ -160,6 +176,27 @@ impl<'a> Decoder<'a> {
             rules,
             minimum,
         }
+    }
+
+    pub fn ambiguous_keys(&self) -> usize {
+        self.conflicts
+            .iter()
+            .map(|e| (&e["flags"], &e["syndrome"]))
+            .collect::<HashSet<_>>()
+            .len()
+    }
+
+    /// Basic circuits identify flags by acquisition bit, without Boris intervals.
+    pub fn basic_table(&self) -> Vec<Value> {
+        self.entries
+            .iter()
+            .map(|e| {
+                json!({
+                    "flags":indices(e.flags), "syndrome":indices(e.syndrome),
+                    "correction":indices(e.correction)
+                })
+            })
+            .collect()
     }
 
     pub fn decode(&mut self, flags: Bits, s: Bits) -> Option<Bits> {

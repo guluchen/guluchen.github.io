@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=20261222-boris2" />
+  <link rel="stylesheet" href="style.css?v=20261222-ler1" />
   <meta http-equiv="Cache-Control" content="no-cache" />
 </head>
 <body>
@@ -214,9 +214,9 @@
 
         <label for="fpa">Flags per ancilla (φ)</label>
         <input id="fpa" type="number" min="0" step="1" value="0" />
-        <p class="mode-hint" id="directFlagHint">Each stabilizer needs φ exclusive idle neighbors of its ancilla (degree ≥ weight+φ). Default 0. Reserving flags can rule out sparse chips.</p>
+        <p class="mode-hint" id="directFlagHint">Basic reserves φ exclusive neighbors per check (degree ≥ weight + φ). Default 0. Boris may use additional free neighbors if its verified circuit needs them.</p>
         <p class="mode-hint hidden" id="bridgeFlagHint">φ reserves additional exclusive neighbors of the readout ancilla. Each bridge also returns its own flag bit.</p>
-        <p class="mode-hint">Select Boris after direct CSS placement when both sector distances are 3 or 4. <a href="?example=boris" id="borisExample">Try the Boris FT example</a></p>
+        <p class="mode-hint">Select Boris after direct CSS placement when both sector distances are 3 or 4. <a href="?example=boris" id="borisExample">Try Boris FT</a> · <a href="?example=ler" id="lerExample">Compare memory LER</a></p>
 
         <label for="timeout" id="timeoutLabel">Time limit (seconds per size)</label>
         <input id="timeout" type="number" min="5" value="90" />
@@ -243,6 +243,29 @@
           </div>
         </div>
         <p id="ftBuildStatus" class="mode-hint" role="status" hidden></p>
+        <details id="memoryPanel" hidden>
+          <summary>Memory LER <span>3 rounds + data readout</span></summary>
+          <p id="memoryDescription"></p>
+          <form id="memoryForm" novalidate>
+            <label>Noise p<input type="number" id="memoryP" min="0" max="1" step="any" value="0.001" inputmode="decimal" required></label>
+            <label>Shots per basis<input type="number" id="memoryShots" min="1" max="4294967295" step="1" value="10000" inputmode="numeric" required></label>
+            <button type="submit" id="memoryRun" class="run">Run LER</button>
+            <button type="button" id="memoryStop" class="cancel" hidden>Stop</button>
+          </form>
+          <p id="memoryStatus" role="status" aria-live="polite"></p>
+          <div id="memoryResults" hidden>
+            <table aria-label="Logical error rates for three rounds with data readout">
+              <thead id="memoryHead"></thead>
+              <tbody id="memoryRows"></tbody>
+            </table>
+            <p id="memoryNote"></p>
+            <details id="memoryDetails">
+              <summary>Counts, 95% intervals &amp; Stim files</summary>
+              <div id="memoryCounts"></div>
+            </details>
+            <button type="button" class="cancel" id="memoryExport">Download experiment JSON</button>
+          </div>
+        </details>
         <div id="borisPanel" hidden>
           <div class="decoder-scroll">
             <table aria-label="Boris verification by error sector">
@@ -435,6 +458,6 @@
     </aside>
   </main>
 
-  <script type="module" src="app.js?v=20261222-boris2"></script>
+  <script type="module" src="app.js?v=20261222-ler1"></script>
 </body>
 </html>

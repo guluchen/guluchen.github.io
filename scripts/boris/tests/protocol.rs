@@ -91,8 +91,19 @@ fn non_contiguous_graph_ids_and_exclusive_flags() {
     let exclusive = e.split_off(e.len() - 2);
     req["graph"]["amo_groups"] = json!([exclusive]);
     let blocked = run(req.clone()).unwrap();
-    assert_eq!(blocked["mapping"]["ok"], false);
-    assert_eq!(blocked["verified"], true);
+    assert_eq!(blocked["mapping"]["ok"], true);
+    assert_eq!(blocked["verified"], false);
+    assert_eq!(blocked["fallback"]["max_d_ext"], json!({"X":2,"Z":2}));
+    let mut distances = ["X", "Z"].map(|s| blocked["sectors"][s]["d_fext"].as_u64().unwrap());
+    distances.sort_unstable();
+    assert_eq!(distances, [2, 3]);
+    // Explicit intervals must still be diagnosed exactly as supplied.
+    let mut pinned = req.clone();
+    pinned["flags"] = output["flags"].clone();
+    let explicit = run(pinned).unwrap();
+    assert_eq!(explicit["mapping"]["ok"], false);
+    assert_eq!(explicit["verified"], true);
+    assert!(explicit.get("fallback").is_none());
     req["layout"]["data_of_qubit"][1] = json!(13);
     assert!(run(req).is_err());
 }

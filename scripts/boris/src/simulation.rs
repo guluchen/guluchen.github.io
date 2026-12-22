@@ -56,8 +56,10 @@ impl Program {
             records: vec![],
         }
     }
+}
 
-    pub fn emit(&mut self, gate: &str, qs: &[usize]) {
+impl super::schedule::Emit for Program {
+    fn emit(&mut self, gate: &str, qs: &[usize]) {
         let x = self.sector == Basis::X;
         match gate {
             "CX" | "DEPOLARIZE2" => {
@@ -87,7 +89,9 @@ impl Program {
             }
         }
     }
+}
 
+impl Program {
     // Project a uniform nonidentity Pauli onto the chosen CSS component.
     // Two of three one-qubit Paulis toggle it. Of the fifteen two-qubit
     // Paulis, four each toggle only a, only b, or both.

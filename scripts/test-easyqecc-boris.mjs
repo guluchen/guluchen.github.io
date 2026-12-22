@@ -17,7 +17,7 @@ assert.equal(steane.memory.sample.shots, 10000);
 assert.equal(steane.memory.sample.final, "decode");
 assert.equal(steane.memory.sample.undecided, 0);
 assert.deepEqual(availableProtocols(null, {}), []);
-let compared = 0, eligible = 0, mapped = 0, unmapped = 0;
+let compared = 0, eligible = 0, mapped = 0, unmapped = 0, recovered = 0;
 
 function checkGates(circuit, graph, layout, report) {
   const busy = new Map();
@@ -95,7 +95,7 @@ for (const file of readdirSync(new URL("cases/",root))) {
       assert.ok(noisy.sample.undecided > 0);
     }
   }
-  const replay = { ...report, verified: false, request: { ...input, orders: report.orders } };
+  const replay = { ...report, verified: false, request: { ...input, orders: report.fallback?.requested_orders ?? report.orders } };
   assert.deepEqual(run(replay),report);
   assert.equal(report.protocol.id, borisFT.id);
   assert.equal(report.verified,true);
@@ -106,8 +106,17 @@ for (const file of readdirSync(new URL("cases/",root))) {
     assert.deepEqual(s.conflicts,[]);
   }
   const circuit = mappedCircuit(report);
+  if (report.fallback) {
+    assert.equal(report.fallback.objective, "max-d-ext");
+    assert.deepEqual(report.fallback.max_d_ext, {X:3, Z:3});
+    assert.ok(report.mapping.ok && report.verified);
+    assert.deepEqual(report.flags, {X:[], Z:[]});
+    assert.equal(report.sectors.X.d_ext, 3);
+    assert.equal(report.sectors.Z.d_ext, 3);
+    recovered++;
+  }
   if (!report.mapping.ok) {
-    assert.ok(report.mapping.reason);
+    assert.match(report.mapping.reason, /same sector share/);
     assert.equal(circuit,null);
     unmapped++;
   } else {
@@ -117,5 +126,6 @@ for (const file of readdirSync(new URL("cases/",root))) {
   assert.deepEqual(basic.build({layout,graph}).circuit,old);
 }
 assert.ok(mapped > 0 && unmapped > 0 && mapped + unmapped === eligible);
+assert.ok(recovered >= 6);
 assert.throws(() => run({ h_x:[[1,1,1,1]],h_z:[[1,1,1,1]] }), /distance is 2/);
 console.log(`Basic compared on ${compared} cases. Boris checked ${eligible} CSS cases, ${mapped} mapped, ${unmapped} with reported resource constraints.`);

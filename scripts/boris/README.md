@@ -1,4 +1,9 @@
-# Boris FT protocol for EasyQECC
+# Basic syndrome extraction and Boris FT for EasyQECC
+
+[Compare three-round memory LER](https://guluchen.github.io/EasyQECC/?example=ler)
+on a [[9,1,3]] surface code. The default 5 × 5 grid with diagonals can host two
+interval flags. [Try the same code on a plain 5 × 5 grid](https://guluchen.github.io/EasyQECC/?example=ler&case=grid-5x5-place-surface-9-1-3)
+to see automatic CNOT reordering when there are no free flag sites.
 
 [Open the interactive example](https://guluchen.github.io/EasyQECC/?example=boris) to inspect the
 [[9,1,3]] surface code on a 5 × 5 grid with diagonal edges. **Basic syndrome extraction**
@@ -89,13 +94,95 @@ Check numbers are local to the sector. The report also lists the original PCM ro
    need distinct ancillas. X and Z blocks may reuse one after reset. Each interval needs
    an exclusive adjacent idle qubit. The mapper first respects reservations, then matches
    free sites while checking mutually exclusive edges. It holds the original placement
-   fixed. If mapping fails, a different order or placement may work.
+   fixed. See the automatic recovery rules below.
 4. `circuit` schedules X then Z. Each layer contains `[control, target, sector_check]`.
    Circuit wires are data, X ancillas, Z ancillas, X flags and Z flags, in that order.
    `mapping.physical_ids` translates wires to hardware IDs. The Stim export uses circuit
    wires and remains an abstract experiment when mapping fails.
 
-## Readouts and memory experiments
+## When flags do not fit
+
+The placement setting φ reserves an exclusive neighbor for each requested flag of a
+check. Basic uses those reservations. Boris uses the reservations it needs and may
+assign more free neighbors. Unused reservations stay idle. Each assigned site belongs
+to one interval. Hardware limits include competing checks and mutually exclusive edges.
+
+If the requested order fits, the builder keeps it. If automatic interval synthesis or
+flag placement fails but the unflagged schedule fits, the builder maximizes **bare**
+`d_ext` for X and Z independently, keeping the PCM and physical placement. For each
+target from `d_code` downwards it searches CNOT permutations and prunes a prefix as
+soon as its syndrome and logical signature imply a shorter failure. A prefix is
+equivalent to its complementary suffix modulo the measured stabilizer. Reversal and
+swapping either endpoint pair preserve the bare distance. For distances three and
+four it suffices to test up to two and three fault columns, respectively.
+
+For the selected maximum-distance orders the builder jointly assigns X and Z
+intervals, prioritizing the smaller `d_fext`, then their sum, then fewer flags.
+An equally good bare order may have a different flagged distance or layer count.
+The search does not optimize LER. The report records `fallback.requested_orders`,
+`original_d_ext`, `max_d_ext` and the original failure reason. `orders` and `flags`
+always describe the circuit actually returned. An explicit `flags` list pins the
+intervals for diagnosis. A shared syndrome ancilla within a parallel block is a
+separate scheduling conflict that reordering cannot fix.
+
+A recovered schedule can have `mapping.ok = true` and `verified = false`. The
+comparison marks that circuit with † and gives its measured LER without claiming
+the original fault-tolerance target. No physically impossible circuit is included.
+
+## Compare Basic and Boris memory
+
+Open **Memory LER** on either protocol, set the physical noise probability and
+shots per basis, then choose **Run LER**. Each row measures a full memory experiment
+in X or Z. Every shot includes data preparation, three complete extraction rounds,
+and noisy data measurement in the preparation basis. The decoder makes the final
+correction from the parity of these data outcomes. The LER counts shots with any
+logical failure divided by all shots. Counts and 95% Wilson intervals are available
+per basis. A detected rejection is reported separately. The LER is per three-round
+experiment. It should not be interpreted as a per-round or per-logical-qubit rate.
+
+The common noise model applies a basis flip with probability `p` on reset and before
+measurement, `DEPOLARIZE2(p)` after a two-qubit gate, and `DEPOLARIZE1(p)` to each live
+idle qubit per layer. A Basic bridge Hadamard also receives `DEPOLARIZE1(p)`.
+Basic uses the actual gate stream in PCM order, retaining flags, wire reuse and
+explicit ticks. For an adaptive bridge profile it repeats the primary circuit only.
+Boris uses its parallel X and Z blocks and the currently applied orders. The two
+schedules can have different idle exposure, flag overhead and decoding rules.
+
+For CSS checks the two protocols wait for two equal syndrome readings and then
+use the data readout for the final decision. Basic propagates single Pauli faults
+through its gates to build a lookup keyed by relevant flags and opposite-check
+syndrome. Ambiguous entries prefer smaller data weight, then earlier columns.
+`decoder.ambiguous_keys` counts keys with inequivalent corrections. Lookups use
+the extended minimum-weight fallback and distance-four detection rule. Flag
+timing follows acquisition order. A flag inside a split syndrome resets agreement.
+
+For mixed Pauli checks, the initial product state may give random check results.
+Basic uses deterministic first-round products, later syndrome differences, measured
+flags, and the final data parities. A single-fault history table votes on the logical
+flip using the probability of each local Pauli. Unseen histories fall back to a
+minimum-data-weight correction of the final parity. The X and Z memory experiments
+can probe different logical observables. This decoder has no FT guarantee.
+
+**Download experiment JSON** saves the exact requests and reports. Recompute all
+rows or extract one input using the public CLI.
+
+```sh
+cargo run --release --locked -- easyqecc-memory.json > repeated.json
+jq '.runs[0].request' easyqecc-memory.json > basic.json
+cargo run --release --locked -- basic.json > basic-report.json
+jq -r .memory.stim basic-report.json > basic.stim
+```
+
+The Basic request takes `protocol` equal to `"basic-syndrome-extraction"`, `circuit`
+from the EasyQECC inspector and `memory` with `basis`, `p`, `rounds: 3`, optional
+`idle`, and optional `sample`. Set `sample.shots` and optionally `seed` (default 0).
+The comparison uses `agree: 2`, `final: "decode"` and idle noise. Basic supports up
+to 128 data qubits, 128 checks and 128 flag records. `wires` maps Stim indices to
+placement vertices. `memory.check_det` contains the first-round observable products
+and subsequent check differences. `flag_det` and `final_det` index the flag and
+boundary detectors. `syn_det` selects the basis-specific CSS syndrome detectors.
+
+## Boris readouts and configurable memory experiments
 
 For each `readouts` entry choose `sector` as the **error** component. X errors use
 Z syndromes and X flags. Z errors use X syndromes and Z flags. In each round supply raw
@@ -139,11 +226,13 @@ rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.129 --locked
 bash build-web.sh
 node ../test-easyqecc-boris.mjs
+node ../test-easyqecc-ler.mjs
 ```
 
 The worker loads `boris.js` and `boris_bg.wasm` under `EasyQECC/pkg/boris`. For an
 end-to-end check with Playwright installed, serve the site root over HTTP and run
 `node scripts/test-easyqecc-boris-browser.cjs http://127.0.0.1:8000/EasyQECC/`
+and `node scripts/test-easyqecc-ler-browser.cjs http://127.0.0.1:8000/EasyQECC/`
 from the site root. Set `BROWSER=webkit` for the mobile viewport.
 
 The original `flag-lookup` project credits A. Strikis, D. E. Browne and M. E. Beverland,

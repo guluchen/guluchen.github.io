@@ -470,7 +470,60 @@ button.cancel {
 }
 
 #gateControls[hidden] { display: none; }
-#borisExample { color: var(--accent); }
+#borisExample, #lerExample { color: var(--accent); }
+#memoryPanel {
+  margin-top: 0.65rem;
+  background: var(--bg1);
+  border: 1px solid #30404c;
+  padding: 0 0.75rem;
+  font-size: 0.86rem;
+  font-variant-numeric: tabular-nums;
+}
+#memoryPanel summary {
+  padding: 0.68rem 0;
+  color: var(--accent);
+  font-weight: 600;
+  cursor: pointer;
+}
+#memoryPanel summary span { margin-left: 0.35rem; font-weight: 400; color: var(--ink); }
+#memoryPanel[open] { padding-bottom: 0.7rem; }
+#memoryPanel p { color: #adbfca; margin: 0.15rem 0 0.6rem; line-height: 1.45; overflow-wrap: anywhere; }
+#memoryPanel #memoryStatus { margin: 0.6rem 0 0; }
+#memoryPanel #memoryStatus:empty { display: none; }
+#memoryPanel #memoryStatus.warning { color: #f1ad75; }
+#memoryForm {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+#memoryForm label { margin: 0; width: 7.5rem; color: #adbfca; }
+#memoryForm input { display: block; margin-top: 0.24rem; font-size: 1rem; }
+#memoryPanel button, #memoryPanel input { min-height: 2.4rem; }
+#memoryPanel table { width: 100%; border-collapse: collapse; text-align: right; margin: 0.68rem 0; }
+#memoryPanel th, #memoryPanel td { padding: 0.43rem 0.12rem; border-bottom: 1px solid #30404c; }
+#memoryPanel th:first-child { text-align: left; }
+#memoryPanel th[scope=row] { font-weight: 400; color: #adbfca; }
+#memoryRows tr:nth-child(-n+2) td { font-weight: 600; font-size: 1rem; color: var(--accent); }
+#memoryDetails { border-top: 1px solid #30404c; }
+#memoryCounts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: 0.6rem;
+  margin-bottom: 0.65rem;
+}
+#memoryCounts div { background: var(--bg0); padding: 0.65rem; }
+#memoryCounts button { float: right; padding: 0.25rem 0.55rem; min-height: 1.9rem; color: var(--ink); }
+#memoryCounts span { display: block; clear: both; line-height: 1.5; color: #adbfca; }
+#memoryPanel #memoryExport { color: var(--ink); }
+@media (max-width: 540px) {
+  #memoryPanel { padding-inline: 0.55rem; }
+  #memoryForm label { flex: 1 1 40%; }
+  #memoryForm button { flex: 1 1 40%; }
+  #memoryPanel button, #memoryPanel input { min-height: 2.7rem; }
+  #memoryPanel th, #memoryPanel td { font-size: 0.81rem; }
+  #memoryRows tr:nth-child(-n+2) td { font-size: 0.91rem; }
+}
 #ftProtocol { color: var(--ink); border-color: var(--accent-dim); }
 #ftBuildStatus, #borisMapping, #borisDecoder p, #borisInterval {
   margin: 0.45rem 0;

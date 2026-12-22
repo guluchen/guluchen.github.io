@@ -85,7 +85,7 @@ impl Span {
         true
     }
 
-    fn logicals(&self, checks: &[Bits], n: usize) -> Vec<Bits> {
+    pub fn logicals(&self, checks: &[Bits], n: usize) -> Vec<Bits> {
         let mut extended = self.clone();
         let kernel = Span::new(checks);
         let pivots = kernel

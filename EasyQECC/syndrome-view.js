@@ -1,5 +1,6 @@
-import { availableProtocols } from "./extraction-protocols.js?v=20261222-boris2";
-import { createBridgeView } from "./bridge-view.js?v=20261222-boris2";
+import { availableProtocols } from "./extraction-protocols.js?v=20261222-ler1";
+import { createBridgeView } from "./bridge-view.js?v=20261222-ler1";
+import { showMemory } from "./memory-view.js?v=20261222-ler1";
 
 const PAGE_SIZE = 24;
 
@@ -282,6 +283,9 @@ export function createSyndromeView(onGateChange, graphEl) {
       install(result);
       protocol.show?.(result, context);
       savedOrders.set(protocol.id, orders);
+      if (result?.circuit || result?.report) {
+        showMemory({ ...context, orders: savedOrders.get("boris-ft"), boris: result.report });
+      }
       panel.hidden = !primary && !protocol.show && protocolSelect.hidden;
       if (asyncBuild) onGateChange();
     } catch (error) {

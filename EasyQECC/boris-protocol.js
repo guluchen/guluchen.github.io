@@ -15,10 +15,10 @@ export function supportsBoris({ layout }) {
   return hasX && hasZ;
 }
 
-function request(input, signal) {
+export function request(input, signal) {
   return new Promise((resolve, reject) => {
     if (signal.aborted) return reject(signal.reason);
-    const worker = new Worker(new URL("./boris-worker.js?v=20261222-boris2", import.meta.url), { type: "module" });
+    const worker = new Worker(new URL("./boris-worker.js?v=20261222-ler1", import.meta.url), { type: "module" });
     function stop() {
       worker.terminate();
       signal.removeEventListener("abort", abort);
@@ -35,9 +35,14 @@ function request(input, signal) {
     };
     worker.onerror = event => {
       stop();
-      reject(new Error(event.message || "Could not start the Boris FT worker. Reload and try again."));
+      reject(new Error(event.message || "Could not start the circuit worker. Reload and try again."));
     };
-    worker.postMessage(input);
+    try {
+      worker.postMessage(input);
+    } catch (error) {
+      stop();
+      reject(error);
+    }
   });
 }
 
@@ -100,8 +105,9 @@ export async function buildBoris({ layout, graph, graphEl, signal, orders }) {
   // Do not alter the original placement or the reservations seen by Basic.
   const overlay = circuit ? { ...layout, flags_of_stab: report.mapping.flags_of_stab,
     active_couplers: report.mapping.active_couplers } : null;
-  const run = (options, cancel = signal) => request({ ...input, flags: report.flags, ...options }, cancel);
+  const run = (options, cancel = signal) =>
+    request({ ...input, orders: report.orders, flags: report.flags, ...options }, cancel);
   const initialGate = circuit?.checks.find(c => c.flags.length)?.firstGate;
-  const replay = { ...input, orders: report.orders };
+  const replay = { ...input, orders: report.fallback?.requested_orders ?? report.orders };
   return { circuit, overlay, report, replay, run, initialGate };
 }

@@ -93,21 +93,39 @@ pub(super) struct Memory {
     sample: Option<Sample>,
 }
 
-struct Stim {
-    program: Option<Program>,
-    text: String,
+/// A sampler records exactly the operations written to the Stim circuit.
+pub(super) trait Emit {
+    fn emit(&mut self, gate: &str, qs: &[usize]);
+}
+
+pub(super) struct Stim<P> {
+    pub program: Option<P>,
+    pub text: String,
     p: f64,
     measurements: usize,
     detectors: usize,
 }
 
-impl Stim {
-    fn gate(&mut self, name: &str, qs: &[usize], noisy: bool) {
-        if qs.is_empty() {
+impl<P: Emit> Stim<P> {
+    pub fn new(p: f64, program: Option<P>) -> Self {
+        Self {
+            program,
+            p,
+            text: String::new(),
+            measurements: 0,
+            detectors: 0,
+        }
+    }
+
+    pub fn gate(&mut self, name: &str, qs: &[usize], noisy: bool) {
+        if qs.is_empty() && name != "TICK" {
             return;
         }
         if let Some(sim) = &mut self.program {
             sim.emit(name, qs);
+        }
+        if matches!(name, "M" | "MX") {
+            self.measurements += qs.len();
         }
         self.text.push_str(name);
         if noisy {
@@ -118,27 +136,27 @@ impl Stim {
         }
         self.text.push('\n');
     }
-    fn tick(&mut self) {
-        self.text.push_str("TICK\n");
+    pub fn tick(&mut self) {
+        self.gate("TICK", &[], false);
     }
 
     fn flip(&mut self, x: bool, qs: &[usize]) {
         self.gate(if x { "Z_ERROR" } else { "X_ERROR" }, qs, true);
     }
 
-    fn reset(&mut self, x: bool, qs: &[usize]) {
+    pub fn reset(&mut self, x: bool, qs: &[usize]) {
         self.gate(if x { "RX" } else { "R" }, qs, false);
         self.flip(x, qs);
     }
 
-    fn measure(&mut self, x: bool, qs: &[usize]) -> usize {
+    pub fn measure(&mut self, x: bool, qs: &[usize]) -> usize {
+        let offset = self.measurements;
         self.flip(x, qs);
         self.gate(if x { "MX" } else { "M" }, qs, false);
-        self.measurements += qs.len();
-        self.measurements - qs.len()
+        offset
     }
 
-    fn record(&mut self, name: &str, refs: &[usize]) {
+    pub fn record(&mut self, name: &str, refs: &[usize]) {
         self.text.push_str(name);
         for &r in refs {
             write!(self.text, " rec[-{}]", self.measurements - r).unwrap();
@@ -146,7 +164,7 @@ impl Stim {
         self.text.push('\n');
     }
 
-    fn detector(&mut self, refs: &[usize]) -> usize {
+    pub fn detector(&mut self, refs: &[usize]) -> usize {
         self.record("DETECTOR", refs);
         self.detectors += 1;
         self.detectors - 1
@@ -183,13 +201,7 @@ impl Memory {
             + blocks.z.ancillas.len()
             + blocks.x.flags.len()
             + blocks.z.flags.len();
-        let mut stim = Stim {
-            text: String::new(),
-            p: self.p,
-            measurements: 0,
-            detectors: 0,
-            program: self.sample.as_ref().map(|_| Program::new(sector)),
-        };
+        let mut stim = Stim::new(self.p, self.sample.as_ref().map(|_| Program::new(sector)));
         stim.reset(basis == Basis::X, &data);
         stim.tick();
         let mut syn_det = vec![];
