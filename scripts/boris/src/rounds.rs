@@ -1,7 +1,7 @@
 //! Raw cumulative syndrome readouts in measurement order, not detector
 //! differences. A sector X correction uses Z syndromes and X flags.
 use super::binary::{bits, indices, parity, parse, Bits};
-use super::decoder::Decoder;
+use super::decoder::{Decoder, FlagKey};
 use crate::Basis;
 use anyhow::{ensure, Result};
 use serde::Deserialize;
@@ -84,7 +84,7 @@ pub(super) struct Decision {
 }
 
 impl Decision {
-    pub fn classify(&self, dec: &Decoder<'_>, error: Bits) -> Outcome {
+    pub fn classify<F>(&self, dec: &Decoder<'_, F>, error: Bits) -> Outcome {
         let residual = error ^ self.frame;
         if self.rejected {
             Outcome::Rejected
@@ -116,57 +116,58 @@ pub(super) fn decide(
     decide_ordered(dec, history, agree, boundary, observe)
 }
 
-pub(super) struct Reading {
+pub(super) struct Reading<F> {
     pub syndrome: Bits,
-    pub before: Bits,
-    pub during: Bits,
-    pub after: Bits,
+    pub before: F,
+    pub during: F,
+    pub after: F,
 }
 
-pub(super) fn decide_ordered(
-    dec: &mut Decoder<'_>,
-    history: impl Iterator<Item = Reading>,
+pub(super) fn decide_ordered<F: FlagKey>(
+    dec: &mut Decoder<'_, F>,
+    history: impl Iterator<Item = Reading<F>>,
     agree: usize,
     boundary: Option<Bits>,
-    mut observe: impl FnMut(usize, Bits, Bits, Option<Bits>, Bits),
+    mut observe: impl FnMut(usize, F, Bits, Option<Bits>, Bits),
 ) -> Decision {
-    let mut pending = 0;
+    let mut pending = F::default();
     let mut frame = 0;
     let mut last = 0;
     let mut run = 0;
     let mut stuck = false;
     for (i, reading) in history.enumerate() {
         let m = reading.syndrome;
-        if reading.before != 0 {
-            pending |= reading.before;
+        if !reading.before.is_clear() {
+            pending.include(reading.before);
             run = 0;
         }
         run = if last == m { run + 1 } else { 1 };
         last = m;
         // A flag inside a split syndrome invalidates this observation for
         // agreement. Preserve the flag for the next full syndrome or final readout.
-        if reading.during != 0 {
-            pending |= reading.during | reading.after;
+        if !reading.during.is_clear() {
+            pending.include(reading.during);
+            pending.include(reading.after);
             run = 0;
             continue;
         }
         let s = last ^ parity(dec.checks, frame);
-        if !stuck && run >= agree && (pending | s) != 0 {
-            let delta = dec.decode(pending, s);
+        if !stuck && run >= agree && (!pending.is_clear() || s != 0) {
+            let delta = dec.decode(pending.clone(), s);
             stuck = delta.is_none();
             frame ^= delta.unwrap_or(0);
             observe(i + 1, pending, s, delta, frame);
-            pending = 0;
+            pending = F::default();
         }
-        if reading.after != 0 {
-            pending |= reading.after;
+        if !reading.after.is_clear() {
+            pending.include(reading.after);
             run = 0;
         }
     }
     let final_value = boundary.unwrap_or(last);
     let s = final_value ^ parity(dec.checks, frame);
-    if !stuck && (pending | s) != 0 {
-        let delta = dec.decode(pending, s);
+    if !stuck && (!pending.is_clear() || s != 0) {
+        let delta = dec.decode(pending.clone(), s);
         stuck = delta.is_none();
         frame ^= delta.unwrap_or(0);
         observe(0, pending, s, delta, frame);

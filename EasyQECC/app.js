@@ -1,6 +1,7 @@
 /* EasyQECC · in-browser or local server synthesis. */
-import { workerTask } from "./worker-task.js?v=20261222-flow2";
-import { createSyndromeView } from "./syndrome-view.js?v=20261222-flow2";
+import { workerTask } from "./worker-task.js?v=20261223-bridge1";
+import { syncMemoryAction } from "./memory-view.js?v=20261223-bridge1";
+import { createSyndromeView } from "./syndrome-view.js?v=20261223-bridge1";
 
 const COLORS = {
   bg: "#162028",
@@ -21,7 +22,7 @@ const COLORS = {
 
 const SESSION_KEY = "easyqecc-demo-live-v5";
 /** Bump when static catalog/assets change so Pages CDN cannot serve stale JSON. */
-const ASSET_V = "20261222-flow2";
+const ASSET_V = "20261223-bridge1";
 const DEFAULT_PRESET_ID = "iqm-aphrodite-54";
 const DEFAULT_PLACE_CODE = "examples/matrices/surface-9-1-3.pcm";
 const AUTO_PCM = "qecchallenge:auto";
@@ -715,9 +716,14 @@ function syncBridgeProgress() {
     !el("useBridge").checked;
   el("bridgeRunStatus").textContent = message;
   el("bridgeRunStatus").hidden = message === el("runStatus").textContent;
-  el("bridgeRunInfo").classList.toggle("quiet", !result && el("bridgeRunStatus").hidden);
+  el("bridgeRunInfo").classList.toggle("quiet", el("bridgeRunStatus").hidden);
+  // The actions and LER always refer to the solved placement. The form
+  // can already contain the settings for a different run.
+  el("resultActions").hidden = !state.live.layout;
   el("bridgeJump").hidden = !result;
-  el("viewCircuit").hidden = !state.live.layout || !el("bridgeRunInfo").hidden;
+  el("viewCircuit").hidden = !state.live.layout || !!result;
+  el("memoryStale").hidden = !state.live.edited;
+  syncMemoryAction();
   el("nextRun").hidden = !state.live.layout || !!state.run;
 }
 
@@ -760,6 +766,8 @@ function syncTaskParams() {
   el("sharingHint").textContent = el("distinct").checked
     ? "Each check has its own ancilla and flag sites. Clear Distinct ancillas to allow reuse."
     : "Different ancillas can share flags between checks. Shared sites are measured and reset before reuse.";
+  el("flagLabel").textContent = bridge ? "Extra flags per check (φ)" : "Flags per ancilla (φ)";
+  el("surfaceExamples").hidden = bridge;
   el("directFlagHint").classList.toggle("hidden", bridge);
   el("bridgeFlagHint").classList.toggle("hidden", !bridge);
   el("timeoutLabel").textContent = mode === "place" ? "Time limit (seconds per search)" : "Time limit (seconds per size)";
@@ -1509,6 +1517,11 @@ function handleEvent(ev) {
   if (ev.type === "error" && ev.message?.endsWith("solver interrupted")) {
     ev = { ...ev, message: ev.message + ". Feasibility is still unknown. Run again or try a smaller graph." };
   }
+  if (state.bridgeRunning && ev.type === "done" && !ev.layout && ev.status !== "found") {
+    const message = ev.message || "No bridge layout returned.";
+    ev = { ...ev, message: message + (/[.!?]$/.test(message) ? " " : ". ") +
+      "Run LER needs a placement." };
+  }
   if (ev.message) updateRunStatus(ev.message, ev.type === "error" ||
     (ev.type === "done" && ev.status !== "found"));
   if (ev.layout && state.run) {
@@ -1728,7 +1741,8 @@ async function prepareExample(name, plainGrid = false) {
   if (name === "bridge-933") return prepareTrihexExample();
   if (state.jobId) return;
   const shared = name === "shared";
-  const chain = name === "bridge-search";
+  const flagDemo = name === "bridge-flags";
+  const chain = flagDemo || name === "bridge-search";
   const compare = name === "ler" || name === "boris";
   const id = shared || chain ? "custom" : compare && plainGrid ? "grid-5x5" : "grid-5x5-diag";
   if (![...el("presetSelect").options].some(o => o.value === id)) {
@@ -1746,7 +1760,18 @@ async function prepareExample(name, plainGrid = false) {
     ].join("\n");
   }
   if (chain) {
-    el("customEl").value = "# name: bridge-chain\n# Two end hubs and a middle hub with their own leaves.\n# xy 0 0 0\n# xy 1 0 2\n# xy 2 2 0\n# xy 3 4 0\n# xy 4 4 2\n# xy 5 1 1\n# xy 6 2 1\n# xy 7 3 1\n0 5\n1 5\n2 6\n3 7\n4 7\n5 6\n6 7";
+    const points = [[0,0],[0,2],[2,0],[4,0],[4,2],[1,1],[2,1],[3,1]];
+    const edges = [[0,5],[1,5],[2,6],[3,7],[4,7],[5,6],[6,7]];
+    if (flagDemo) {
+      points.push([1.5,2.2],[2.5,2.2]);
+      edges.push([8,6],[9,6]);
+    }
+    el("customEl").value = [
+      flagDemo ? "# name: bridge-flags" : "# name: bridge-chain",
+      "# Two end hubs and a middle hub with their own leaves.",
+      ...points.map(([x,y],i) => `# xy ${i} ${x} ${y}`),
+      ...edges.map(edge => edge.join(" ")),
+    ].join("\n");
     el("nFixed").value = "5";
     el("kFixed").value = "1";
   }
@@ -1757,7 +1782,7 @@ async function prepareExample(name, plainGrid = false) {
   el("distinct").checked = !shared && !chain;
   el("distanceMode").value = chain ? "cegar-classic" : "cegar-distqldpc";
   el("timeout").value = "90";
-  el("fpa").value = shared ? "1" : "0";
+  el("fpa").value = shared || flagDemo ? "1" : "0";
   el("autoKMin").value = "1";
   el("autoDMin").value = "3";
   applyBridgeForm({useBridge: chain, bridgeLimit: "2"});
@@ -1780,7 +1805,8 @@ async function prepareExample(name, plainGrid = false) {
   }
   clearLiveLog();
   if (!await loadGraph(id)) return;
-  const message = chain ? "8 sites · n = 5, k = 1. Press Run, then try a limit of 1." :
+  const message = flagDemo ? "10 sites · φ = 1. Press Run, then Run LER. Try φ = 0 or 2 and rerun." :
+    chain ? "8 sites · n = 5, k = 1. Press Run, then try a limit of 1." :
     shared ? "Steane · 11 sites · shared flags. Press Run." : "Example ready. Press Run.";
   updateRunStatus(message);
   liveLog(message);
@@ -1789,7 +1815,7 @@ async function prepareExample(name, plainGrid = false) {
 async function boot() {
   ensureCustomElDefault();
   const demo = new URLSearchParams(location.search).get("example");
-  const example = ["bridge-933", "bridge-search", "shared", "auto", "search", "boris", "ler"].includes(demo);
+  const example = ["bridge-933", "bridge-search", "bridge-flags", "shared", "auto", "search", "boris", "ler"].includes(demo);
   const saved = example ? null : restoreLiveSession();
   if (saved?.form) applyRestoredForm(saved.form);
   ensureCustomElDefault();

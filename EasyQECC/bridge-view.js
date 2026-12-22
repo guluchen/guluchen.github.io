@@ -1,6 +1,6 @@
-import { bridgeProgram, decodeBridge } from "./bridge-profile.js?v=20261222-flow2";
-import { scheduledCircuit } from "./syndrome-circuit.js?v=20261222-flow2";
-import { basicSyndromeExtraction } from "./extraction-protocols.js?v=20261222-flow2";
+import { bridgeProgram, decodeBridge } from "./bridge-profile.js?v=20261223-bridge1";
+import { scheduledCircuit, readoutsPerRound } from "./syndrome-circuit.js?v=20261223-bridge1";
+import { basicSyndromeExtraction } from "./extraction-protocols.js?v=20261223-bridge1";
 
 const el = id => document.getElementById(id);
 const examples = {
@@ -42,7 +42,8 @@ export function exportBridge(layout, graph, circuit, program, protocol = basicSy
       controls: controls.map(v => ids[v]),
     })),
     active_couplers: (layout.active_couplers ?? []).map(e => e.map(v => ids[v])),
-    bit_order: "Zero-based measurement bits. All syndromes in check order, then flags grouped by check.",
+    bit_order: "Syndromes first, then auxiliary bits grouped by check. Bridge and flag indices start at zero within those auxiliary bits.",
+    readouts_per_round: readoutsPerRound(circuit),
     checks: circuit.checks.map((c, i) => c.label || "S" + (i + 1)),
     primary: physicalCircuit(circuit, ids),
     adaptive: null,

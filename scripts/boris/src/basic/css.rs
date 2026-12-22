@@ -1,7 +1,7 @@
 //! Use Boris's agreement controller on the flags and syndromes measured
 //! by the Basic circuit. Only the emitted gates generate lookup entries.
 use super::circuit::Plan;
-use super::faults::Effect;
+use super::faults::{Effect, Raised};
 use super::Readout;
 use crate::binary::{bit, distance, indices, parity, Bits, Span};
 use crate::decoder::{Decoder, Rules};
@@ -11,10 +11,10 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 
 pub(super) struct Css<'a> {
-    decoder: Decoder<'a>,
-    before: Bits,
-    during: Bits,
-    after: Bits,
+    decoder: Decoder<'a, Raised>,
+    before: Raised,
+    during: Raised,
+    after: Raised,
     pub distance: Option<usize>,
 }
 
@@ -28,31 +28,38 @@ impl<'a> Css<'a> {
             .collect();
         let first = rows.iter().map(|&i| plan.record[i]).min().unwrap_or(0);
         let last = rows.iter().map(|&i| plan.record[i]).max().unwrap_or(0);
-        let (mut before, mut during, mut after) = (0, 0, 0);
+        let [mut before, mut during, mut after] = std::array::from_fn(|_| Raised::new());
         for (f, &row) in plan.flag_owners.iter().enumerate() {
             if rows.contains(&row) {
                 continue;
             }
             let r = plan.record[m + f];
             if r < first {
-                before |= bit(f)
+                before.insert(f);
             } else if r > last {
-                after |= bit(f)
+                after.insert(f);
             } else {
-                during |= bit(f)
+                during.insert(f);
             }
         }
-        let mut unique = HashSet::from([(0, 0)]);
+        let relevant = &(&before | &during) | &after;
+        let mut unique = HashSet::from([(Raised::new(), 0)]);
         // Include input data errors. A missing entry has the same extended
         // minimum-weight fallback as Boris, with detection at distance 4.
         for q in 0..plan.n {
-            unique.insert((0, bit(q)));
+            unique.insert((Raised::new(), bit(q)));
         }
         for e in plan.faults.sites.iter().flatten() {
-            unique.insert((e.f & (before | during | after), view.data(*e)));
+            unique.insert((&e.f & &relevant, view.data(e)));
         }
         let mut candidates = unique.into_iter().collect::<Vec<_>>();
-        candidates.sort_by_key(|&(flags, error)| (error.count_ones(), indices(error), flags));
+        // Preserve the earlier numeric mask ordering as a final tie-break.
+        candidates.sort_by(|(fa, a), (fb, b)| {
+            a.count_ones()
+                .cmp(&b.count_ones())
+                .then_with(|| indices(*a).cmp(&indices(*b)))
+                .then_with(|| fa.iter().rev().cmp(fb.iter().rev()))
+        });
         let events = candidates
             .into_iter()
             .map(|(raised, error)| Event {
@@ -89,16 +96,16 @@ impl<'a> Css<'a> {
     pub fn report(&self) -> Value {
         json!({"kind":"css-agreement","sector_distance":self.distance,
             "ambiguous_keys":self.decoder.ambiguous_keys(),
-            "flags_before":indices(self.before), "flags_during":indices(self.during),
-            "flags_after":indices(self.after), "lookup":self.decoder.basic_table()})
+            "flags_before":self.before, "flags_during":self.during,
+            "flags_after":self.after, "lookup":self.decoder.basic_table()})
     }
 
     pub fn classify(&mut self, view: &Readout, rounds: &[Effect; 3], data: Bits) -> Outcome {
         let history = rounds.iter().map(|e| Reading {
             syndrome: parity(&view.combinations, e.s),
-            before: e.f & self.before,
-            during: e.f & self.during,
-            after: e.f & self.after,
+            before: &e.f & &self.before,
+            during: &e.f & &self.during,
+            after: &e.f & &self.after,
         });
         let boundary = parity(&view.checks, data);
         let decision = decide_ordered(

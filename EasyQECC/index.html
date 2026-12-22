@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=20261222-flow2" />
+  <link rel="stylesheet" href="style.css?v=20261223-bridge1" />
   <meta http-equiv="Cache-Control" content="no-cache" />
 </head>
 <body>
@@ -34,11 +34,15 @@
       <div id="runStatusLine" hidden>
         <span id="runStatus" role="status" aria-live="polite"></span>
         <span id="runElapsed" aria-hidden="true"></span>
-        <button type="button" class="cancel" id="viewCircuit" hidden>View circuit</button>
       </div>
       <div id="bridgeRunInfo" hidden>
         <div id="bridgeRunStatus" role="status"></div>
+      </div>
+      <p id="bridgeCounts" hidden></p>
+      <div id="resultActions" hidden>
+        <button type="button" class="cancel" id="viewCircuit" hidden>View circuit</button>
         <button class="cancel" type="button" id="bridgeJump" hidden>View placement</button>
+        <button type="button" class="run" id="memoryJump" aria-controls="memoryPanel" hidden>Run LER</button>
       </div>
       <button class="cancel" type="button" id="retryCatalog" hidden>Retry loading graphs</button>
       <div id="controlsBody">
@@ -196,7 +200,7 @@
             <option value="2" selected>Up to 2 · 3 sites per check</option>
           </select>
           <p class="mode-hint">Each check can use direct links or a connected group. The limit excludes the readout and any reserved flags.</p>
-          <button type="button" class="cancel" id="bridgeSearchExample">Load 8-site synthesis example</button>
+          <button type="button" class="cancel" id="bridgeSearchExample">Load 8-site demo · φ = 0</button>
         </div>
 
         <div class="checks">
@@ -216,12 +220,12 @@
           <p class="mode-hint">DistQLDPC uses CSS and the native server. In this browser it falls back to local CEGAR.</p>
         </div>
 
-        <label for="fpa">Flags per ancilla (φ)</label>
-        <input id="fpa" type="number" required min="0" step="1" value="0" />
+        <label id="flagLabel" for="fpa">Flags per ancilla (φ)</label>
+        <input id="fpa" aria-describedby="directFlagHint bridgeFlagHint" type="number" required min="0" step="1" value="0" />
         <p class="mode-hint" id="directFlagHint">Each check needs φ idle neighbors (degree ≥ weight + φ). Boris may add flags if the placement allows it.</p>
-        <p class="mode-hint hidden" id="bridgeFlagHint">Each readout ancilla needs φ idle neighbors. Bridge measurements produce separate flag bits.</p>
+        <p class="mode-hint hidden" id="bridgeFlagHint">Basic measures φ extra flags (F) next to each readout ancilla. Every bridge (B) returns its own bit, even at φ = 0.</p>
         <p class="mode-hint" id="sharingHint"></p>
-        <p class="mode-hint">Try a Surface code example. <button type="button" class="example-link" id="borisExample">Try Boris FT</button> · <button type="button" class="example-link" id="lerExample">Compare memory LER</button></p>
+        <p class="mode-hint" id="surfaceExamples">Load a Surface code demo · <button type="button" class="example-link" id="borisExample">Boris FT</button> · <button type="button" class="example-link" id="lerExample">LER demo</button></p>
 
         <label for="timeout" id="timeoutLabel">Time limit (seconds per size)</label>
         <input id="timeout" type="number" required min="5" value="90" />
@@ -248,10 +252,12 @@
             <button id="circuitNext" class="cancel" type="button" aria-label="Next gate">→</button>
           </div>
         </div>
+        <p id="bridgeUsage" hidden></p>
         <p id="protocolPath" class="mode-hint" hidden></p>
         <p id="ftBuildStatus" class="mode-hint" role="status" hidden></p>
         <details id="memoryPanel" hidden>
           <summary>Memory LER <span>3 rounds + data readout</span></summary>
+          <p id="memoryStale" hidden>Using the last placement. Press Run in Hardware to apply your changes.</p>
           <p id="memoryDescription"></p>
           <form id="memoryForm" novalidate>
             <label>Noise p<input type="number" id="memoryP" min="0" max="1" step="any" value="0.001" inputmode="decimal" required></label>
@@ -472,6 +478,6 @@
     </aside>
   </main>
 
-  <script type="module" src="app.js?v=20261222-flow2"></script>
+  <script type="module" src="app.js?v=20261223-bridge1"></script>
 </body>
 </html>

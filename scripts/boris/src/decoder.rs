@@ -5,8 +5,27 @@ use super::flags::{Flag, Plan};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
-struct Entry {
-    flags: Bits,
+// Boris uses fixed-size sector masks. A Basic round can collect many more
+// flag measurements than it has data columns, especially with bridge reuse.
+pub(super) trait FlagKey: Clone + Eq + Default + std::hash::Hash {
+    fn is_clear(&self) -> bool;
+    fn positions(&self) -> Vec<usize>;
+    fn include(&mut self, other: Self);
+}
+impl FlagKey for Bits {
+    fn is_clear(&self) -> bool {
+        *self == 0
+    }
+    fn positions(&self) -> Vec<usize> {
+        indices(*self)
+    }
+    fn include(&mut self, other: Self) {
+        *self |= other;
+    }
+}
+
+struct Entry<F> {
+    flags: F,
     syndrome: Bits,
     correction: Bits,
     sources: Vec<Value>,
@@ -24,10 +43,10 @@ pub(super) struct Minimum {
 
 impl Minimum {
     pub fn data_only(n: usize, checks: &[Bits]) -> Self {
-        Self::new(n, checks, &[], false)
+        Self::new::<Bits>(n, checks, &[], false)
     }
 
-    fn new(n: usize, checks: &[Bits], entries: &[Entry], extended: bool) -> Self {
+    fn new<F: FlagKey>(n: usize, checks: &[Bits], entries: &[Entry<F>], extended: bool) -> Self {
         let mut seen = HashSet::from([0]);
         let mut columns = Vec::new();
         for q in 0..n {
@@ -38,7 +57,7 @@ impl Minimum {
         }
         if extended {
             for e in entries {
-                if e.flags == 0 && seen.insert(e.syndrome) {
+                if e.flags.is_clear() && seen.insert(e.syndrome) {
                     columns.push((e.syndrome, e.correction));
                 }
             }
@@ -91,15 +110,15 @@ pub(super) struct Rules {
     pub dangerous: bool,
 }
 
-pub(super) struct Decoder<'a> {
+pub(super) struct Decoder<'a, F = Bits> {
     pub n: usize,
     pub checks: &'a [Bits],
     pub flags: &'a [Flag],
     pub stab: Span,
     d: usize,
-    events: Vec<Event>,
-    entries: Vec<Entry>,
-    index: HashMap<(Bits, Bits), usize>,
+    events: Vec<Event<F>>,
+    entries: Vec<Entry<F>>,
+    index: HashMap<(F, Bits), usize>,
     conflicts: Vec<Value>,
     rules: Rules,
     minimum: Minimum,
@@ -118,7 +137,9 @@ impl<'a> Decoder<'a> {
         let events = events::enumerate(n, order, flags, rules.backprop);
         Self::from_events(n, checks, stab, flags, d, rules, events)
     }
+}
 
+impl<'a, F: FlagKey> Decoder<'a, F> {
     pub fn from_events(
         n: usize,
         checks: &'a [Bits],
@@ -126,29 +147,32 @@ impl<'a> Decoder<'a> {
         flags: &'a [Flag],
         d: usize,
         rules: Rules,
-        events: Vec<Event>,
+        events: Vec<Event<F>>,
     ) -> Self {
         let harmless: HashSet<_> = std::iter::once(0)
             .chain((0..n).map(|q| stab.reduce(bit(q))))
             .collect();
-        let mut entries = Vec::<Entry>::new();
+        let mut entries = Vec::<Entry<F>>::new();
         let mut index = HashMap::new();
         let mut conflicts = vec![];
         for ev in &events {
-            if rules.dangerous && ev.raised != 0 && harmless.contains(&stab.reduce(ev.error)) {
+            if rules.dangerous && !ev.raised.is_clear() && harmless.contains(&stab.reduce(ev.error))
+            {
                 continue;
             }
             let syndrome = parity(checks, ev.error);
-            let i = *index.entry((ev.raised, syndrome)).or_insert_with(|| {
-                let i = entries.len();
-                entries.push(Entry {
-                    flags: ev.raised,
-                    syndrome,
-                    correction: ev.error,
-                    sources: vec![],
+            let i = *index
+                .entry((ev.raised.clone(), syndrome))
+                .or_insert_with(|| {
+                    let i = entries.len();
+                    entries.push(Entry {
+                        flags: ev.raised.clone(),
+                        syndrome,
+                        correction: ev.error,
+                        sources: vec![],
+                    });
+                    i
                 });
-                i
-            });
             let e = &mut entries[i];
             e.sources.push(ev.source.clone());
             if stab.reduce(e.correction ^ ev.error) != 0 {
@@ -157,7 +181,7 @@ impl<'a> Decoder<'a> {
                     std::mem::swap(&mut e.correction, &mut other);
                 }
                 conflicts.push(
-                    json!({"flags":indices(ev.raised), "syndrome":indices(syndrome),
+                    json!({"flags":ev.raised.positions(), "syndrome":indices(syndrome),
                     "kept":indices(e.correction), "other":indices(other), "source":ev.source}),
                 );
             }
@@ -192,15 +216,15 @@ impl<'a> Decoder<'a> {
             .iter()
             .map(|e| {
                 json!({
-                    "flags":indices(e.flags), "syndrome":indices(e.syndrome),
+                    "flags":e.flags.positions(), "syndrome":indices(e.syndrome),
                     "correction":indices(e.correction)
                 })
             })
             .collect()
     }
 
-    pub fn decode(&mut self, flags: Bits, s: Bits) -> Option<Bits> {
-        if flags != 0 {
+    pub fn decode(&mut self, flags: F, s: Bits) -> Option<Bits> {
+        if !flags.is_clear() {
             if let Some(&i) = self.index.get(&(flags, s)) {
                 return Some(self.entries[i].correction);
             }
@@ -212,7 +236,7 @@ impl<'a> Decoder<'a> {
             return Some(0);
         }
         if self.rules.extended || self.rules.detect {
-            if let Some(&i) = self.index.get(&(0, s)) {
+            if let Some(&i) = self.index.get(&(F::default(), s)) {
                 return Some(self.entries[i].correction);
             }
         }
@@ -221,7 +245,9 @@ impl<'a> Decoder<'a> {
         }
         self.minimum.correction(s)
     }
+}
 
+impl Decoder<'_> {
     fn single(&mut self) -> (Value, Vec<Value>) {
         let mut stats = BTreeMap::new();
         let mut failures = Vec::new();

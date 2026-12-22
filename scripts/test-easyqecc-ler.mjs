@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { initSync, boris_protocol } from "../EasyQECC/pkg/boris/boris.js";
 import { basicId, borisId, compareMemory, resources, wilson } from "../EasyQECC/memory-experiment.js";
-import { hardware, readMatrix } from "../EasyQECC/bridge-placement.js";
+import { hardware, layoutForRoutes, readMatrix } from "../EasyQECC/bridge-placement.js";
 import { profileLayout } from "../EasyQECC/bridge-profile.js";
 
 const root = new URL("../EasyQECC/",import.meta.url);
@@ -104,6 +104,32 @@ const routedOut=await compare(context(routed,demo.graph),0.001,500);
 assert.equal(routedOut.runs.length,2,JSON.stringify(routedOut.unavailable));
 assert.ok(routedOut.runs.every(r=>r.report.css && r.request.circuit.flagCount===1));
 assert.ok((await compare(context(routed,demo.graph),0,500)).runs.every(r=>r.report.memory.sample.pass===500));
+
+// Repeated measurements on nine physical sites give 132 auxiliary bits.
+// A bridge and an extra flag need separate detector indices even after bit 127.
+const chip={vertices:[0,1,2,3,4,5,6,7,8],
+  edges:[[0,5],[1,5],[2,6],[3,7],[4,7],[5,6],[6,7],[6,8]]};
+const repeated=readMatrix("XZZXI\nIXZZX\nXIXZZ\nZXIXZ\n".repeat(11));
+const routes=repeated.support.map(cols=>({members:[6,5,7],edges:[[6,5],[6,7]],
+  controls:cols.map(q=>[5,5,6,7,7][q])}));
+const large=layoutForRoutes(hardware(chip),repeated,
+  {bridge_qubits:2,flags_per_ancilla:1,distinct_ancilla:false},[0,1,2,3,4],routes,routes.map(()=>[8]));
+let partials=0;
+const many=await compareMemory(context(large,chip),{p:0,shots:32},
+  new AbortController().signal,run,()=>partials++);
+assert.equal(partials,0);
+assert.deepEqual(many.runs.map(r=>r.report.memory.basis),["X","Z"]);
+for(const {request,report} of many.runs){
+  const summary=report.readouts_per_round;
+  assert.equal(request.circuit.flagCount,132);
+  assert.equal(summary.flag_sites,1);
+  assert.equal(summary.bridge_sites,2);
+  assert.deepEqual(summary.flags_per_check,Array(44).fill(1));
+  assert.deepEqual(summary.flag_bits.slice(-2),[128,131]);
+  assert.deepEqual(summary.bridge_bits.slice(-2),[129,130]);
+  assert.ok(report.memory.flag_det.every(r=>r.length===132 && new Set(r).size===132));
+  assert.equal(report.memory.sample.pass,32);
+}
 
 const abort=new AbortController();
 abort.abort();

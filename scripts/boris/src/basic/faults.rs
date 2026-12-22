@@ -6,28 +6,53 @@ use crate::{
     schedule::{Emit, Stim},
 };
 use anyhow::{bail, ensure, Result};
-use std::ops::{BitXor, BitXorAssign};
+use std::{
+    collections::BTreeSet,
+    ops::{BitXor, BitXorAssign},
+};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+// A flag is identified by its measurement index, even when several
+// measurements share a physical site. Propagated single faults and sampled
+// rounds generally raise only a few flags. Store just these positions.
+pub(super) type Raised = BTreeSet<usize>;
+
+impl crate::decoder::FlagKey for Raised {
+    fn is_clear(&self) -> bool {
+        self.is_empty()
+    }
+    fn positions(&self) -> Vec<usize> {
+        self.iter().copied().collect()
+    }
+    fn include(&mut self, other: Self) {
+        self.extend(other);
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub(super) struct Effect {
     pub x: Bits,
     pub z: Bits,
     pub s: Bits,
-    pub f: Bits,
+    pub f: Raised,
 }
-impl BitXorAssign for Effect {
-    fn bitxor_assign(&mut self, b: Self) {
+impl BitXorAssign<&Self> for Effect {
+    fn bitxor_assign(&mut self, b: &Self) {
         self.x ^= b.x;
         self.z ^= b.z;
         self.s ^= b.s;
-        self.f ^= b.f;
+        for &f in &b.f {
+            if !self.f.remove(&f) {
+                self.f.insert(f);
+            }
+        }
     }
 }
-impl BitXor for Effect {
-    type Output = Self;
-    fn bitxor(mut self, b: Self) -> Self {
-        self ^= b;
-        self
+impl BitXor for &Effect {
+    type Output = Effect;
+    fn bitxor(self, b: Self) -> Effect {
+        let mut ret = self.clone();
+        ret ^= b;
+        ret
     }
 }
 
@@ -83,7 +108,7 @@ impl Faults {
             if i < rows.len() {
                 read[r].s = bit(i)
             } else {
-                read[r].f = bit(i - rows.len())
+                read[r].f.insert(i - rows.len());
             }
         }
         let mut sites = vec![];
@@ -93,29 +118,34 @@ impl Faults {
                 "CX" | "CY" | "CZ" => {
                     let (a, b) = (qs[0], qs[1]);
                     let from = match name.as_str() {
-                        "CX" => x[b],
-                        "CY" => x[b] ^ z[b],
-                        _ => z[b],
+                        "CX" => x[b].clone(),
+                        "CY" => &x[b] ^ &z[b],
+                        _ => z[b].clone(),
                     };
-                    let back = z[a];
-                    x[a] ^= from;
+                    let back = z[a].clone();
+                    x[a] ^= &from;
                     if name != "CX" {
-                        x[b] ^= back;
+                        x[b] ^= &back;
                     }
                     if name != "CZ" {
-                        z[b] ^= back;
+                        z[b] ^= &back;
                     }
                 }
                 "H" => std::mem::swap(&mut x[qs[0]], &mut z[qs[0]]),
                 "DEPOLARIZE2" => {
                     let (a, b) = (qs[0], qs[1]);
                     let mut outcomes = Vec::with_capacity(15);
-                    for left in [Effect::default(), x[a], z[a], x[a] ^ z[a]] {
-                        for right in [Effect::default(), x[b], z[b], x[b] ^ z[b]] {
+                    let id = Effect::default();
+                    let ya = &x[a] ^ &z[a];
+                    let yb = &x[b] ^ &z[b];
+                    for (i, left) in [&id, &x[a], &z[a], &ya].into_iter().enumerate() {
+                        for right in [&id, &x[b], &z[b], &yb]
+                            .into_iter()
+                            .skip(usize::from(i == 0))
+                        {
                             outcomes.push(left ^ right);
                         }
                     }
-                    outcomes.remove(0);
                     sites.push(outcomes);
                 }
                 gate => {
@@ -127,12 +157,19 @@ impl Faults {
                             }
                             "M" | "MX" => {
                                 let m = read.pop().unwrap();
-                                x[q] = if gate == "M" { m } else { Effect::default() };
-                                z[q] = if gate == "MX" { m } else { Effect::default() };
+                                if gate == "M" {
+                                    x[q] = m;
+                                    z[q] = Effect::default();
+                                } else {
+                                    z[q] = m;
+                                    x[q] = Effect::default();
+                                }
                             }
-                            "X_ERROR" => sites.push(vec![x[q]]),
-                            "Z_ERROR" => sites.push(vec![z[q]]),
-                            "DEPOLARIZE1" => sites.push(vec![x[q], z[q], x[q] ^ z[q]]),
+                            "X_ERROR" => sites.push(vec![x[q].clone()]),
+                            "Z_ERROR" => sites.push(vec![z[q].clone()]),
+                            "DEPOLARIZE1" => {
+                                sites.push(vec![x[q].clone(), z[q].clone(), &x[q] ^ &z[q]])
+                            }
                             _ => bail!("Unhandled gate {gate}"),
                         }
                     }
@@ -199,7 +236,7 @@ impl Noise {
             let choices = &sites[i];
             // Draw a fixed-width value so that seed replay is identical on
             // wasm32 and native 64-bit targets.
-            net ^= choices[self.rng.u64(..choices.len() as u64) as usize];
+            net ^= &choices[self.rng.u64(..choices.len() as u64) as usize];
             i += 1;
         }
         net

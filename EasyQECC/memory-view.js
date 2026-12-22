@@ -1,5 +1,6 @@
-import { basicId, borisId, compareMemory, resources, wilson } from "./memory-experiment.js?v=20261222-flow2";
-import { supportsBoris } from "./boris-protocol.js?v=20261222-flow2";
+import { basicId, borisId, compareMemory, resources, wilson } from "./memory-experiment.js?v=20261223-bridge1";
+import { supportsBoris } from "./boris-protocol.js?v=20261223-bridge1";
+import { extractionCircuit, readoutsPerRound } from "./basic-circuit.js?v=20261223-bridge1";
 
 const el = id => document.getElementById(id);
 const names = { [basicId]: "Basic", [borisId]: "Boris FT" };
@@ -36,16 +37,29 @@ function line(title, values, header = false) {
   return row;
 }
 
-function render(experiment) {
+// A placement may have unsent edits. Never run its previous circuit just
+// because the user opened the link while editing the next set of inputs.
+export function syncMemoryAction() {
+  const waiting = el("memoryRun").disabled;
+  const saved = !el("memoryResults").hidden;
+  el("memoryJump").textContent = !el("memoryStale").hidden ? "Last run LER" :
+    waiting || saved ? "View LER" : "Run LER";
+}
+
+function render(experiment, paired, bridgeEnabled) {
   const { runs, unavailable } = experiment;
-  const warnings = Object.entries(unavailable).map(([id, reason]) => `${names[id]} unavailable. ${reason}`);
+  const warnings = Object.entries(unavailable)
+    .filter(([id]) => paired || id !== borisId)
+    .map(([id, reason]) => `${names[id]} unavailable. ${reason}`);
   const groups = [basicId, borisId].map(id => runs.filter(r => r.report.protocol.id === id))
     .filter(group => group.length);
   const selected = runs.find(r => r.report.protocol.id === borisId)?.report;
   if (selected?.fallback && !selected.verified) {
     warnings.push("† Boris misses the FT target. Rates below use the physically available circuit.");
   }
-  el("memoryStatus").textContent = warnings.join(" ");
+  el("memoryStatus").textContent = warnings.join(" ") || (groups.length === 1 && !paired ?
+    "Basic LER complete · X and Z memory" : "");
+  el("memoryStatus").classList.toggle("done", !warnings.length && groups.length === 1 && !paired);
   el("memoryStatus").classList.toggle("warning", warnings.length > 0);
   if (!groups.length) return;
   const reports = groups.map(g => g[0].report);
@@ -80,10 +94,27 @@ function render(experiment) {
     body.append(line(`${basis} LER`, rates));
   }
   const used = groups.map(([{report, request}]) => resources(report, request));
-  body.append(line("Qubits", used.map(r => r.qubits)), line("Flag sites", used.map(r => r.flags)),
-    line("Layers/round", used.map(r => r.layers)));
+  const routed = bridgeEnabled || used.some(r => r.bridgeBits);
+  body.append(line("Qubits", used.map(r => r.qubits)));
+  if (routed) {
+    const phi = reports.map(r => r.protocol.id === basicId ?
+      [...new Set(r.readouts_per_round.flags_per_check)].join(", ") : "By order");
+    body.append(line("Extra flags/check (φ)", phi),
+      line("Extra flag sites", used.map(r => r.flags)),
+      line("Extra flag bits/round", used.map(r => r.flagBits)),
+      line("Bridge sites", used.map(r => r.bridges)),
+      line("Bridge bits/round", used.map(r => r.bridgeBits)));
+  } else {
+    body.append(line("Flag sites", used.map(r => r.flags)));
+  }
+  body.append(line("Layers/round", used.map(r => r.layers)));
   const { sample } = reports[0].memory;
   const note = [`LER = logical failures / ${count(sample.shots)} shots per basis, over all 3 rounds.`];
+  if (routed) {
+    note.push(used.some(r => r.bridgeBits)
+      ? "Each bridge returns a separate bit. A site can play different roles across checks and counts once in the qubit total."
+      : "All checks use direct links, so no bridge bits are measured.");
+  }
   const boris = used.find(r => r.extra !== undefined);
   if (selected?.fallback) {
     const { X, Z } = selected.sectors;
@@ -104,16 +135,33 @@ export function showMemory(context) {
   const panel = el("memoryPanel");
   const status = el("memoryStatus");
   const form = el("memoryForm");
+  const jump = el("memoryJump");
   let task;
   let result;
   let pending;
   const paired = supportsBoris(context);
-  const title = paired ? "Compare Basic and Boris FT on this placement" : "Run Basic syndrome extraction";
+  const bridgeEnabled = !!layout.bridge_of_stab;
+  const routed = layout.bridge_of_stab?.some(r => r.members.length > 1);
+  const title = paired ? "Compare Basic and Boris FT on this placement" :
+    routed ? "Basic uses this placement’s bridge and flag measurements" : "Basic syndrome extraction on this placement";
   const note = layout.bridge_profile ? " Only the primary circuit repeats. Adaptive probes are excluded." :
     paired && orders ? " Boris uses your applied order." : "";
   el("memoryDescription").textContent =
     title + ". Both X and Z memory use noisy preparation, gates, idle qubits and final readout." + note;
-  panel.hidden = false;
+  const counts = el("bridgeCounts");
+  counts.hidden = !bridgeEnabled;
+  if (bridgeEnabled) {
+    const circuit = context.primary ?? extractionCircuit(layout);
+    const { flags_per_check, flag_bits, bridge_bits } = readoutsPerRound(circuit);
+    const phi = [...new Set(flags_per_check)].join(", ");
+    counts.textContent = `φ = ${phi} · Per round ${flag_bits.length} flag bits + ${bridge_bits.length} bridge bits`;
+  }
+  panel.hidden = jump.hidden = false;
+  jump.addEventListener("click", () => {
+    panel.open = true;
+    if (!task && !result?.runs.length && el("memoryStale").hidden) el("memoryRun").click();
+    panel.scrollIntoView({ block: "start" });
+  }, { signal });
   function clear() {
     task?.abort();
     task = null;
@@ -126,12 +174,14 @@ export function showMemory(context) {
     el("memoryRows").replaceChildren();
     el("memoryHead").replaceChildren();
     status.textContent = "";
-    status.classList.remove("warning");
+    status.classList.remove("warning", "done");
+    syncMemoryAction();
   }
   clear();
   signal.addEventListener("abort", () => {
     clear();
-    panel.hidden = true;
+    panel.hidden = jump.hidden = counts.hidden = true;
+    counts.textContent = "";
   }, { once: true });
   form.addEventListener("input", clear, { signal });
   el("memoryStop").addEventListener("click", () => {
@@ -146,7 +196,7 @@ export function showMemory(context) {
     pending = null;
     el("memoryRun").disabled = false;
     el("memoryStop").hidden = true;
-    render(result);
+    render(result, paired, bridgeEnabled);
     status.textContent = "Stopped. Kept the completed X and Z results.";
     status.classList.remove("warning");
   }, { signal });
@@ -163,18 +213,19 @@ export function showMemory(context) {
     el("memoryRun").disabled = true;
     el("memoryStop").hidden = false;
     status.textContent = "Sampling X and Z memory…";
+    syncMemoryAction();
     try {
       const output = await compareMemory(context, { p, shots }, active, undefined, (partial, id) => {
         if (active.aborted) return;
         pending = id;
         result = partial;
-        render(result);
+        render(result, paired, bridgeEnabled);
         status.textContent = `${names[partial.runs[0].report.protocol.id]} finished. Waiting for ${names[id]}… Stop to keep these results.`;
       });
       if (active.aborted) return;
       pending = null;
       result = output;
-      render(output);
+      render(output, paired, bridgeEnabled);
     } catch (error) {
       if (active.aborted) return;
       status.textContent = error.message || String(error);
@@ -184,6 +235,7 @@ export function showMemory(context) {
         el("memoryRun").disabled = false;
         el("memoryStop").hidden = true;
         task = null;
+        syncMemoryAction();
       }
     }
   }, { signal });

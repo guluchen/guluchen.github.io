@@ -1,7 +1,8 @@
-import { availableProtocols } from "./extraction-protocols.js?v=20261222-flow2";
-import { createBridgeView } from "./bridge-view.js?v=20261222-flow2";
-import { borisUnavailable } from "./boris-protocol.js?v=20261222-flow2";
-import { showMemory } from "./memory-view.js?v=20261222-flow2";
+import { availableProtocols } from "./extraction-protocols.js?v=20261223-bridge1";
+import { createBridgeView } from "./bridge-view.js?v=20261223-bridge1";
+import { borisUnavailable } from "./boris-protocol.js?v=20261223-bridge1";
+import { readoutsPerRound } from "./syndrome-circuit.js?v=20261223-bridge1";
+import { showMemory } from "./memory-view.js?v=20261223-bridge1";
 
 const PAGE_SIZE = 24;
 
@@ -66,7 +67,10 @@ export function createSyndromeView(onGateChange, graphEl) {
     if (gate.kind === "h") return `H · ${ids[0]}`;
     if (gate.kind === "control") return `C${gate.op} · ${ids[0]} → ${ids[1]}`;
     if (gate.kind === "prepare") return `Prepare ${gate.op === "X" ? "|+⟩" : "|0⟩"} · ${ids[0]}`;
-    const role = gate.bit < circuit.checks.length ? "syndrome" : "flag " + (gate.bit - circuit.checks.length + 1);
+    const index = gate.bit - circuit.checks.length;
+    const aux = circuit.checks[gate.check].flags.find(f => f.index === index);
+    const role = index < 0 ? "syndrome" : aux?.bridge ? `bridge ${aux.label}` :
+      `flag ${aux?.label || index + 1}`;
     return `Measure ${gate.op} · ${ids[0]} · ${role}`;
   }
 
@@ -278,10 +282,22 @@ export function createSyndromeView(onGateChange, graphEl) {
   function describePath() {
     const note = el("protocolPath");
     const parts = [];
+    const usage = el("bridgeUsage");
+    usage.replaceChildren();
+    usage.hidden = !primary || !!overlay || !layout?.bridge_of_stab;
+    if (!usage.hidden) {
+      const { flag_sites, flag_bits, flags_per_check, bridge_sites, bridge_bits } = readoutsPerRound(primary);
+      const sites = n => `${n} site${n === 1 ? "" : "s"}`;
+      const phi = [...new Set(flags_per_check)].join(", ");
+      usage.append(
+        node("span", "extra", `φ = ${phi} · ${flag_bits.length} extra flag bits/round on ${sites(flag_sites)}`),
+        node("span", "routed", `${bridge_bits.length} bridge bits/round on ${sites(bridge_sites)}`),
+      );
+    }
     if (layout?.bridge_profile) {
       parts.push("Adaptive decoder available. Memory LER repeats only the primary circuit.");
     } else if (layout?.bridge_of_stab?.some(r => r.members.length > 1)) {
-      parts.push("Basic includes the bridge gates in the lookup table and memory LER. Boris requires direct CSS checks.");
+      parts.push("Basic uses the bridge gates and flag readouts for LER. Boris FT requires direct CSS checks.");
     } else if (layout && available.length === 1) {
       const reason = borisUnavailable(layout);
       parts.push(reason?.startsWith("This PCM") ? reason : `Boris FT unavailable. ${reason}`);
@@ -290,7 +306,9 @@ export function createSyndromeView(onGateChange, graphEl) {
     }
     const flags = primary?.checks.flatMap(c => c.flags.filter(f => !f.bridge).map(f => f.vertex)) ?? [];
     const sites = new Set(flags).size;
-    if (!overlay && sites < flags.length) {
+    if (layout?.bridge_of_stab && !overlay && sites < flags.length) {
+      parts.push("Shared flags reset between checks.");
+    } else if (!overlay && sites < flags.length) {
       parts.push(`${flags.length} flag measurements use ${sites} physical site${sites === 1 ? "" : "s"} per round. Each reuse starts with a reset.`);
     }
     note.textContent = parts.join(" ");
@@ -346,7 +364,8 @@ export function createSyndromeView(onGateChange, graphEl) {
       protocol.show?.(result, context);
       savedOrders.set(protocol.id, orders);
       if (result?.circuit || result?.report) {
-        showMemory({ ...context, orders: savedOrders.get("boris-ft"), boris: result.report });
+        showMemory({ ...context, primary: overlay ? null : primary,
+          orders: savedOrders.get("boris-ft"), boris: result.report });
       }
       panel.hidden = !primary && !protocol.show && protocolSelect.hidden;
       if (asyncBuild) onGateChange();

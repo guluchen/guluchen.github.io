@@ -1,25 +1,33 @@
 //! Mixed Pauli checks can have random first measurement outcomes on a
 //! product input. Use only deterministic products, changes between rounds,
 //! measured flags and the final data parities. Never decode a hidden syndrome.
-use super::{circuit::Plan, faults::Effect, Readout};
+use super::{
+    circuit::Plan,
+    faults::{Effect, Raised},
+    Readout,
+};
 use crate::binary::{bit, indices, parity, Bits};
 use crate::decoder::Minimum;
 use crate::rounds::Outcome;
 use std::collections::HashMap;
 
-type Key = [Bits; 7];
+#[derive(Default, PartialEq, Eq, Hash)]
+struct Key {
+    checks: [Bits; 4],
+    flags: [Raised; 3],
+}
 
 fn signature(view: &Readout, records: &[Effect; 3], syndrome: Bits) -> Key {
     let [a, b, c] = records;
-    [
-        parity(&view.combinations, a.s),
-        b.s ^ a.s,
-        c.s ^ b.s,
-        a.f,
-        b.f,
-        c.f,
-        syndrome ^ parity(&view.combinations, c.s),
-    ]
+    Key {
+        checks: [
+            parity(&view.combinations, a.s),
+            b.s ^ a.s,
+            c.s ^ b.s,
+            syndrome ^ parity(&view.combinations, c.s),
+        ],
+        flags: std::array::from_fn(|i| records[i].f.clone()),
+    }
 }
 
 pub(super) struct Mixed {
@@ -43,8 +51,8 @@ impl Mixed {
                 s: parity(&view.on_basis, bit(q)),
                 ..Effect::default()
             };
-            add(&[a; 3], bit(q), 15);
-            add(&[Effect::default(); 3], bit(q), 15);
+            add(&std::array::from_fn(|_| a.clone()), bit(q), 15);
+            add(&Default::default(), bit(q), 15);
         }
         for site in &plan.faults.sites {
             for e in site {
@@ -56,10 +64,10 @@ impl Mixed {
                     later.s ^= plan.faults.z[q].s;
                 }
                 for r in 0..3 {
-                    let mut records = [Effect::default(); 3];
-                    records[r] = *e;
-                    records[r + 1..].fill(later);
-                    add(&records, view.data(*e), 15 / site.len());
+                    let mut records: [Effect; 3] = Default::default();
+                    records[r] = e.clone();
+                    records[r + 1..].fill(later.clone());
+                    add(&records, view.data(e), 15 / site.len());
                 }
             }
         }
@@ -74,7 +82,7 @@ impl Mixed {
                 (key, winner)
             })
             .collect::<HashMap<_, _>>();
-        table.insert([0; 7], 0);
+        table.insert(Key::default(), 0);
         Self {
             table,
             ambiguous,

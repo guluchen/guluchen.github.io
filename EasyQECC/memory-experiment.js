@@ -1,5 +1,5 @@
-import { extractionCircuit } from "./syndrome-circuit.js?v=20261222-flow2";
-import { borisGraph, borisUnavailable, directLayout, request } from "./boris-protocol.js?v=20261222-flow2";
+import { extractionCircuit, readoutsPerRound } from "./basic-circuit.js?v=20261223-bridge1";
+import { borisGraph, borisUnavailable, directLayout, request } from "./boris-protocol.js?v=20261223-bridge1";
 
 export const basicId = "basic-syndrome-extraction";
 export const borisId = "boris-ft";
@@ -16,6 +16,9 @@ export async function compareMemory(context, settings, signal, run = request, on
   const circuit = extractionCircuit(layout);
   if (!circuit) throw new Error("This placement has no Basic circuit.");
   const unavailable = {};
+  const reason = borisUnavailable(layout);
+  if (reason) unavailable[borisId] = reason;
+  const readouts = readoutsPerRound(circuit);
   async function experiment(id) {
     const runs = [];
     try {
@@ -24,8 +27,6 @@ export async function compareMemory(context, settings, signal, run = request, on
       if (id === basicId) {
         input = { protocol: basicId, circuit };
       } else {
-        const reason = borisUnavailable(layout);
-        if (reason) throw new Error(reason);
         const setup = { layout: directLayout(layout), graph: borisGraph(graph, graphEl()), orders };
         const checked = boris ?? await run(setup, signal);
         if (!checked.mapping.ok) throw new Error(checked.mapping.reason || "No physical flag placement.");
@@ -52,6 +53,15 @@ export async function compareMemory(context, settings, signal, run = request, on
             s.undecided || s.pass + s.logical + s.rejected !== shots) {
           throw new Error("Incomplete memory result. Reload the site and try again.");
         }
+        if (id === basicId) {
+          const actual = report.readouts_per_round;
+          if (!actual || Object.keys(readouts).some(key =>
+              JSON.stringify(actual[key]) !== JSON.stringify(readouts[key])) ||
+              result.flag_det?.length !== 3 ||
+              result.flag_det.some(row => row.length !== circuit.flagCount)) {
+            throw new Error("Basic readouts differ from the circuit. Reload the site and try again.");
+          }
+        }
         runs.push({ request, report });
       }
     } catch (error) {
@@ -64,7 +74,7 @@ export async function compareMemory(context, settings, signal, run = request, on
 
   // Publish complete X/Z pairs independently. Preserve a deterministic
   // Basic-then-Boris export order no matter which finishes first.
-  const ids = [basicId, borisId];
+  const ids = reason ? [basicId] : [basicId, borisId];
   const completed = new Map();
   const snapshot = () => ({
     schema: "EasyQECC-memory-comparison-v1",
@@ -75,7 +85,7 @@ export async function compareMemory(context, settings, signal, run = request, on
     const pair = await experiment(id);
     signal.throwIfAborted();
     completed.set(id, pair);
-    if (pair.length && completed.size === 1) {
+    if (pair.length && completed.size < ids.length) {
       onPartial?.(snapshot(), ids.find(other => other !== id));
     }
   }));
@@ -84,8 +94,9 @@ export async function compareMemory(context, settings, signal, run = request, on
 
 export function resources(report, request) {
   if (report.protocol.id === basicId) {
-    const flags = new Set(request.circuit.checks.flatMap(c => c.flags.map(f => f.vertex)));
-    return { qubits: report.wires.length, flags: flags.size, layers: report.layers_per_round };
+    const usage = report.readouts_per_round ?? readoutsPerRound(request.circuit);
+    return { qubits: report.wires.length, flags: usage.flag_sites, flagBits: usage.flag_bits.length,
+      bridges: usage.bridge_sites, bridgeBits: usage.bridge_bits.length, layers: report.layers_per_round };
   }
   const { X, Z } = report.circuit;
   const reserved = new Set(request.layout.flags_of_stab.flat());
@@ -93,6 +104,7 @@ export function resources(report, request) {
   const extra = [...used].filter(v => !reserved.has(v));
   const depth = block => 2 * (block.batches?.length ?? 1) + block.layers.length;
   return { qubits: new Set(report.mapping.wires).size, flags: used.size,
+    flagBits: report.mapping.flags_of_stab.flat().length, bridges: 0, bridgeBits: 0,
     extra: extra.length, layers: depth(X) + depth(Z) };
 }
 

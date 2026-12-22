@@ -104,7 +104,7 @@ impl Readout {
             logicals,
         })
     }
-    fn data(&self, e: Effect) -> Bits {
+    fn data(&self, e: &Effect) -> Bits {
         if self.basis == Basis::X {
             e.z
         } else {
@@ -149,7 +149,7 @@ fn simulate(
     let (mut pass, mut logical, mut undecided, mut rejected) = (0usize, 0usize, 0usize, 0usize);
     for _ in 0..sample.shots {
         let mut data = noise.sample(&flips);
-        let mut records = [Effect::default(); 3];
+        let mut records = std::array::from_fn(|_| Effect::default());
         for record in &mut records {
             let mut e = noise.sample(&plan.faults.sites);
             // The pre-existing data frame flips the appropriate syndrome
@@ -168,7 +168,8 @@ fn simulate(
             data.z ^= e.z;
             *record = e;
         }
-        let readout = view.data(data ^ noise.sample(&flips));
+        data ^= &noise.sample(&flips);
+        let readout = view.data(&data);
         match classify(&records, readout) {
             Outcome::Pass => pass += 1,
             Outcome::Logical => logical += 1,
@@ -246,7 +247,7 @@ pub(super) fn run(req: Value) -> Result<Value> {
     Ok(
         json!({"schema":"EasyQECC-Basic-memory-v1","protocol":{"id":protocol,"name":"Basic syndrome extraction"},
             "n":plan.n,"k":view.logicals.len(),"css":plan.css,"wires":plan.wires,
-            "layers_per_round":plan.layers,"decoder":decoder,
+            "layers_per_round":plan.layers,"readouts_per_round":circuit.readouts_per_round(),"decoder":decoder,
             "memory":{"n":plan.n,"num_qubits":plan.wires.len(),"basis":basis,"rounds":rounds,"p":p,"idle":idle,
             "sample":counts,"stim":acq.stim,"check_products":lists(&view.combinations),
             "syn_det":syn_det,"check_det":acq.check_det,"flag_det":acq.flag_det,"final_det":acq.final_det,

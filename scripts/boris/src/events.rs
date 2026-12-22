@@ -30,9 +30,9 @@ pub(super) fn sequence(c: usize, row: &[usize], flags: &[Flag]) -> Vec<Target> {
 }
 
 #[derive(Debug)]
-pub(super) struct Event {
+pub(super) struct Event<F = Bits> {
     pub error: Bits,
-    pub raised: Bits,
+    pub raised: F,
     pub kind: &'static str,
     pub source: Value,
 }

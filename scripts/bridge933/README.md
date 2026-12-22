@@ -5,6 +5,13 @@ loads Trihex 36 and sets Auto PCM to k ≥ 3, d ≥ 3, n ≤ 9 and weight ≤ 5.
 Press **Run**. These bounds isolate the QEC Challenge [[9,3,3]] in this
 catalog. A search with wider bounds can find a higher-scoring code.
 
+The [10-site example](https://guluchen.github.io/EasyQECC/?example=bridge-flags)
+uses Fixed size with n = 5, k = 1 and shared ancillas. Press **Run**, then
+**Run LER**. Set **Extra flags per check** to 0, 1 or 2 and run again. The
+four checks return 0, 4 or 8 extra flag bits per round, respectively.
+Bridge readouts are counted separately. A new layout can change the gates,
+the number of bridges and the idle time, so LER need not decrease with φ.
+
 ## Placement contract
 
 Choose **Place known code → Auto · best placeable PCM → Use bridge qubits**.
@@ -19,11 +26,11 @@ CSS checks with one syndrome ancilla each.
   two extra ancillas, according to the selected cap. Every non-identity
   column has a physical coupling to at least one member. Data stay at the same
   sites for all checks.
-* **Distinct ancillas** reserves the whole group per row. Clearing it permits
-  reuse after measurement and reset. Extra flags φ are exclusive to one row,
-  next to its readout site and disjoint from all data and group members.
-  A bridge can return a flag measurement of its own. Those measurements
-  never satisfy the additional φ reservation.
+* **Distinct ancillas** reserves the entire group and the φ extra flags per
+  check. Clearing it permits different checks to share a flag after measurement
+  and reset, even when they have different readout ancillas. Each check needs
+  φ distinct flag neighbors of its readout, separate from every data and
+  group site. Each bridge also contributes a separate measurement at φ = 0.
 * A coupler in an at-most-one group competes globally with the other
   couplers in the same group. This also applies to possible follow-up checks.
 * Auto merges the existing weight 4, 5 and 6 indexes up to the selected
@@ -65,7 +72,7 @@ sites, with reset between checks.
 
 The stage shows the used sites by default. **Full chip** brings back the
 whole graph. The readout site is A, extra members are B1 and B2, and
-dedicated flags are F1, F2, etc. The selected check's couplers are bright.
+extra flags are F1, F2, etc. The selected check's couplers are bright.
 A dot marks an idle ancilla. The circuit selector steps through primary
 checks and, where available, individual follow-up probes.
 
@@ -84,6 +91,20 @@ support site, then reverses the tree. The root is measured in X, the
 partners in Z. Placement alone provides no fault-tolerance certificate.
 The separate diagnostic lookup table uses an ideal follow-up syndrome in
 circuit-fault mode and may report inequivalent corrections.
+
+## Memory LER
+
+Choose **Run LER** beside a solved placement. Basic simulates three extraction
+rounds and noisy data readout for X and Z memory. The two-site [[9,3,3]]
+schedule uses the primary circuit only. Its optional adaptive measurements
+are excluded. To change p or shots first, expand **Memory LER**.
+
+Read `readouts_per_round` in the circuit JSON and in the Basic report.
+`flags_per_check` gives the actual extra flag count per check. `flag_bits`
+and `bridge_bits` index the auxiliary part of the readout in every round.
+`flag_sites` and `bridge_sites` count distinct sites in each role. A qubit
+can return a bridge bit in one check and a syndrome in another.
+The [protocol guide](../boris/README.md) describes decoding and replay.
 
 ## Verified [[9,3,3]] program
 
@@ -155,6 +176,8 @@ With Playwright and its browsers available, run in another terminal
 ```sh
 node scripts/test-easyqecc-bridge-browser.cjs
 BROWSER=webkit node scripts/test-easyqecc-bridge-browser.cjs
+node scripts/test-easyqecc-bridge-ler-browser.cjs
+BROWSER=webkit node scripts/test-easyqecc-bridge-ler-browser.cjs
 ```
 
 The browser tests exercise the real worker, the low-degree examples,

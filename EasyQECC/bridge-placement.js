@@ -1,7 +1,9 @@
+import { edgeKey } from "./hardware.js?v=20261223-bridge1";
+export { hardware } from "./hardware.js?v=20261223-bridge1";
+
 // A bridge is a connected set of one, two or three ancillas. The data
 // assignment is shared by all checks. Optional flag wires are additional.
 const range = n => Array.from({ length: n }, (_, i) => i);
-const edgeKey = (u, v) => u < v ? u + ":" + v : v + ":" + u;
 const timedOut = Symbol("time limit");
 
 export function readMatrix(text, code) {
@@ -40,35 +42,6 @@ export function readMatrix(text, code) {
     throw new Error("PCM and placement index disagree for " + code.id + ".");
   }
   return { n, k, m, weight, css, rows, support, ...(code?.d ? { catalog_distance: code.d } : {}) };
-}
-
-// parseGraphEl has already validated the input. Graph JSON contains hard
-// edges only. Reconstruct potential couplers without confusing IDs and indices.
-export function hardware(graph, el = "") {
-  const ids = graph.vertices;
-  const index = new Map(ids.map((id, i) => [id, i]));
-  const adj = ids.map(() => new Set());
-  const hard = new Set(), groups = [];
-  function add(a, b) {
-    const u = index.get(a), v = index.get(b);
-    if (u == null || v == null || u === v) throw new Error("Invalid bridge coupling.");
-    adj[u].add(v);
-    adj[v].add(u);
-    return edgeKey(u, v);
-  }
-  for (const [a, b] of graph.edges) hard.add(add(a, b));
-  for (const raw of el.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line || line.startsWith("#") || !/\||\sor\s/i.test(line)) continue;
-    const parts = line.replace(/^(amo|mutex|any)\s+/i, "").split(/\||\s+or\s+/i);
-    const edges = new Set(parts.filter(s => s.trim()).map(s => add(...s.trim().split(/\s+/).map(Number))));
-    groups.push([...edges].filter(key => !hard.has(key)));
-  }
-  if (graph.placement_degrees?.some((d, v) => d !== adj[v].size)) {
-    throw new Error("Bridge couplers do not match the parsed hardware graph.");
-  }
-  const vertices = range(ids.length);
-  return { ids, vertices, hard, groups, adj: adj.map(s => [...s]), N: ids.length };
 }
 
 // Every connected three-vertex subgraph has a center and two neighbors.

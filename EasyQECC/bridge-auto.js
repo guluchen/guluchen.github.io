@@ -1,7 +1,7 @@
 import {
   hardware, readMatrix, bridgeBounds, fitsBridgeBudget, solveBridge, compactLayout, searchGroups, bridgeTimeout,
-} from "./bridge-placement.js?v=20261222-flow2";
-import { bridgeProgram, profileLayout } from "./bridge-profile.js?v=20261222-flow2";
+} from "./bridge-placement.js?v=20261223-bridge1";
+import { bridgeProgram, profileLayout } from "./bridge-profile.js?v=20261223-bridge1";
 
 const score = code => (code.k * code.d ** 2 / code.n).toFixed(3);
 const rank = (a, b) => b.k * b.d ** 2 * a.n - a.k * a.d ** 2 * b.n || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);

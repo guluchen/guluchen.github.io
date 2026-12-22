@@ -91,7 +91,7 @@ async function test() {
       await page.setViewportSize(size);
       await locate("#language").click();
     }
-    for (const key of ["bridge-search","auto","bridge-933","boris","shared","search","ler","pcm"]) assert.ok(examples.has(key),key);
+    for (const key of ["bridge-search","bridge-flags","auto","bridge-933","boris","shared","search","ler","pcm"]) assert.ok(examples.has(key),key);
     for (const key of ["all","auto","search","bridge","shared","boris","ler","again"]) {
       await locate('[data-path="'+key+'"]').click();
       assert.equal(await locate('[data-path][aria-pressed="true"]').getAttribute("data-path"),key);

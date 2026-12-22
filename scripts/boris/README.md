@@ -147,9 +147,12 @@ the original fault-tolerance target. No physically impossible circuit is include
 
 ## Compare Basic and Boris memory
 
-Open **Memory LER** on either protocol, set the physical noise probability and
-shots per basis, then choose **Run LER**. Each row measures a full memory experiment
-in X or Z. Every shot includes data preparation, three complete extraction rounds,
+After solving, select **Run LER** next to the placement. To change the physical
+noise probability or shots per basis first, open **Memory LER** in the circuit
+panel. If you change the graph or φ, run the solver to apply those settings.
+**Last run LER** always refers to the last solved placement.
+
+Each row measures a full memory experiment in X or Z. Every shot includes data preparation, three complete extraction rounds,
 and noisy data measurement in the preparation basis. The decoder makes the final
 correction from the parity of these data outcomes. The LER counts shots with any
 logical failure divided by all shots. Counts and 95% Wilson intervals are available
@@ -194,10 +197,22 @@ The Basic request takes `protocol` equal to `"basic-syndrome-extraction"`, `circ
 from the EasyQECC inspector and `memory` with `basis`, `p`, `rounds: 3`, optional
 `idle`, and optional `sample`. Set `sample.shots` and optionally `seed` (default 0).
 The comparison uses `agree: 2`, `final: "decode"` and idle noise. Basic supports up
-to 128 data qubits, 128 checks and 128 flag records. `wires` maps Stim indices to
-placement vertices. `memory.check_det` contains the first-round observable products
+to 128 data qubits and 128 checks. The number of auxiliary measurements can
+exceed 128. `wires` maps Stim indices to placement vertices.
+`memory.check_det` contains the first-round observable products
 and subsequent check differences. `flag_det` and `final_det` index the flag and
 boundary detectors. `syn_det` selects the basis-specific CSS syndrome detectors.
+
+Basic reports `readouts_per_round.flags_per_check` for the extra flags (F).
+`flag_sites` counts the unique physical flag positions. A shared site is
+measured once per check that uses it and reset before reuse. `bridge_sites`
+counts unique bridge positions (B), including those that perform syndrome
+readout for a different check. The qubit total includes each physical site once.
+`flag_bits` and `bridge_bits` partition the zero-based indices into each
+`memory.flag_det` row. For example, on a [[9,3,3]] primary profile with
+φ = 0, three physical sites supply seven bridge bits and zero extra flag
+bits. Reserving extra flags selects the general placement path and can
+change routing, gate count and idle time.
 
 ## Boris readouts and configurable memory experiments
 

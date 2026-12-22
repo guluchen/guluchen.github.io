@@ -27,6 +27,8 @@ pub(super) struct Check {
 struct Flag {
     vertex: usize,
     index: usize,
+    #[serde(default)]
+    bridge: bool,
 }
 #[derive(Deserialize)]
 struct Term {
@@ -64,12 +66,48 @@ pub(super) struct Plan {
 // Measurement record offsets are in acquisition order. PCM rows and flags
 // may be interleaved on the same physical ancilla after a fresh reset.
 impl Circuit {
+    /// Indices in `flag_det[round]` follow the recorded flag index. A bridge
+    /// also produces a bit, but does not consume one of the φ flag slots.
+    /// Physical sites can be reset and reused by several checks.
+    pub fn readouts_per_round(&self) -> serde_json::Value {
+        let mut bridge_sites = HashSet::new();
+        let mut flag_sites = HashSet::new();
+        let mut bridge_bits = vec![];
+        let mut flag_bits = vec![];
+        let mut per_check = vec![];
+        for check in &self.checks {
+            let mut count = 0;
+            for f in &check.flags {
+                if f.bridge {
+                    bridge_sites.insert(f.vertex);
+                    bridge_bits.push(f.index);
+                } else {
+                    flag_sites.insert(f.vertex);
+                    flag_bits.push(f.index);
+                    count += 1;
+                }
+            }
+            per_check.push(count);
+        }
+        bridge_bits.sort_unstable();
+        flag_bits.sort_unstable();
+        serde_json::json!({
+            "bridge_sites":bridge_sites.len(), "bridge_bits":bridge_bits,
+            "flag_sites":flag_sites.len(), "flag_bits":flag_bits, "flags_per_check":per_check
+        })
+    }
+
     pub fn compile(&self, idle: bool) -> Result<Plan> {
         let n = self.data.len();
         let m = self.checks.len();
         ensure!(
-            (1..=128).contains(&n) && (1..=128).contains(&m) && self.flags <= 128,
-            "Basic memory supports 1–128 data qubits, 1–128 checks and at most 128 flag records"
+            (1..=128).contains(&n) && (1..=128).contains(&m),
+            "Basic memory supports 1–128 data qubits and 1–128 checks"
+        );
+        // Bound allocations by the actual records in the request.
+        ensure!(
+            self.flags == self.checks.iter().map(|c| c.flags.len()).sum::<usize>(),
+            "Flag count does not match the bridge and flag records"
         );
         let mut rows = vec![Row::default(); m];
         let mut flag_owners = vec![usize::MAX; self.flags];
