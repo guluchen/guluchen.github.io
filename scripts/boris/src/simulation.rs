@@ -44,8 +44,8 @@ enum Action {
 pub(super) struct Program {
     pub sector: Basis,
     actions: Vec<Action>,
-    // Start of each round's syndrome and flag records.
-    pub records: Vec<(usize, usize)>,
+    // Measurements in decoder order, even across physical reuse batches.
+    pub records: Vec<(Vec<usize>, Vec<usize>)>,
 }
 
 impl Program {
@@ -144,9 +144,17 @@ impl Sample {
         let mut traces = vec![];
         for _ in 0..self.shots {
             program.shot(p, &mut rng, &mut frame, &mut record);
-            for ((m, f), &(s, k)) in rounds.iter_mut().zip(&program.records) {
-                *m = readout(&record[s..s + dec.checks.len()]);
-                *f = readout(&record[k..k + dec.flags.len()]);
+            let gather = |indices: &[usize]| {
+                indices
+                    .iter()
+                    .enumerate()
+                    .fold(0, |m, (i, &r)| m | (Bits::from(record[r]) << i))
+            };
+            for ((m, f), (syndrome, flags)) in rounds.iter_mut().zip(&program.records) {
+                debug_assert_eq!(syndrome.len(), dec.checks.len());
+                debug_assert_eq!(flags.len(), dec.flags.len());
+                *m = gather(syndrome);
+                *f = gather(flags);
             }
             let data = readout(&record[record.len() - dec.n..]);
             let boundary =

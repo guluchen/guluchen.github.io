@@ -1,5 +1,6 @@
-import { scheduledCircuit } from "./syndrome-circuit.js?v=20261222-bridge1";
-import { basicSyndromeExtraction } from "./extraction-protocols.js?v=20261222-ler2";
+import { bridgeProgram, decodeBridge } from "./bridge-profile.js?v=20261222-flow2";
+import { scheduledCircuit } from "./syndrome-circuit.js?v=20261222-flow2";
+import { basicSyndromeExtraction } from "./extraction-protocols.js?v=20261222-flow2";
 
 const el = id => document.getElementById(id);
 const examples = {
@@ -28,6 +29,7 @@ export function exportBridge(layout, graph, circuit, program, protocol = basicSy
     schema: "EasyQECC-bridge-v1",
     protocol: { id: protocol.id, name: protocol.name },
     graph: graph.id,
+    distinct_ancilla: layout.distinct_ancilla,
     data: layout.data_of_qubit.map(v => ids[v]),
     pcm: layout.h_x.map((row, i) => layout.data_of_qubit.map(v =>
       "IXZY"[Number(row[v]) + 2 * Number(layout.h_z[i][v])]).join("")),
@@ -66,9 +68,8 @@ export function createBridgeView(showCircuit) {
   let primary;
   let protocol;
   let profile;
-  let revision = 0;
+  let loading;
   let program;
-  let decodeBridge;
   let replies = [];
   let pending;
   const panel = el("adaptivePanel");
@@ -176,11 +177,16 @@ export function createBridgeView(showCircuit) {
     setTimeout(() => URL.revokeObjectURL(link.href), 0);
   });
 
-  return {
+  const retry = el("bridgeRetry");
+  retry.addEventListener("click", () => view.update(layout, graph, primary, protocol));
+  const view = {
     async update(newLayout, newGraph, circuit, method) {
       // Protocol changes can reuse the same placement while an earlier
       // decoder is still loading. Only the current circuit may attach it.
-      const request = ++revision;
+      loading?.abort();
+      loading = null;
+      retry.hidden = true;
+      panel.open = false;
       layout = newLayout;
       graph = newGraph;
       primary = circuit;
@@ -196,11 +202,10 @@ export function createBridgeView(showCircuit) {
       if (!profile) return;
       download.disabled = true;
       const { limit } = profile;
+      const request = loading = new AbortController();
       try {
-        const api = await import("./bridge-profile.js?v=20261222-bridge1");
-        const loaded = await api.bridgeProgram();
-        if (request !== revision) return;
-        decodeBridge = api.decodeBridge;
+        const loaded = await bridgeProgram(request.signal);
+        if (request.signal.aborted) return;
         program = loaded;
         const { maxProbes, cases } = program.controllers[limit];
         phase.replaceChildren(new Option("Primary", ""), ...Object.entries(program.tests)
@@ -212,8 +217,11 @@ export function createBridgeView(showCircuit) {
         reset();
         download.disabled = open.hidden = panel.hidden = phase.hidden = false;
       } catch (error) {
-        if (request !== revision) return;
-        el("bridgeRoute").textContent = error.message;
+        if (request.signal.aborted) return;
+        retry.hidden = false;
+        el("bridgeRoute").textContent = "Could not load the adaptive decoder. The primary circuit is available.";
+      } finally {
+        if (loading === request) loading = null;
       }
     },
     route(check) {
@@ -227,4 +235,5 @@ export function createBridgeView(showCircuit) {
     },
     activeProfile: () => profile,
   };
+  return view;
 }

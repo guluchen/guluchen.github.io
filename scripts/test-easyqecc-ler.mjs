@@ -17,8 +17,9 @@ let basic = 0, paired = 0, mixed = 0, recovered = 0;
 let demo;
 for (const file of readdirSync(new URL("cases/",root))) {
   if (!file.endsWith(".json") || file === "index.json") continue;
-  const {layout, graph:id} = JSON.parse(read("cases/"+file));
+  const {layout, graph:id, params} = JSON.parse(read("cases/"+file));
   if (!layout?.data_of_qubit) continue;
+  if (params?.distinct_ancilla != null) layout.distinct_ancilla = params.distinct_ancilla;
   const c = context(layout,json("graphs/"+id));
   const out = await compare(c,0.001,512);
   assert.ok(out.runs.length === 2 || out.runs.length === 4, file);
@@ -32,12 +33,13 @@ for (const file of readdirSync(new URL("cases/",root))) {
     assert.equal(out.runs[2].report.mapping.ok,true);
     if (out.runs[2].report.fallback) recovered++;
   } else {
-    assert.match(out.unavailable[borisId], /direct CSS|same sector share/);
+    assert.match(out.unavailable[borisId], /direct CSS/);
   }
   for (const [i,{report,request}] of out.runs.entries()) {
     const m = report.memory;
     const {sample:s} = m;
     assert.equal(m.basis, "XZ"[i%2]);
+    assert.equal(m.num_qubits,resources(report,request).qubits);
     assert.deepEqual(request.memory,{basis:m.basis,p:0.001,rounds:3,idle:true,
       sample:{agree:2,shots:512,seed:0,final:"decode"}});
     assert.equal(s.undecided,0);
@@ -91,6 +93,9 @@ routed.bridge_of_stab=routed.ancilla_of_stab.map((a,i)=>{
   const controls=routed.data_of_qubit.filter(v=>routed.h_x[i][v]||routed.h_z[i][v]).map(()=>a);
   return {members:[a],edges:[],controls};
 });
+const noHops = await compare(context(routed,demo.graph),0,32);
+assert.equal(noHops.runs.length,4);
+assert.ok(noHops.runs.every(({report})=>report.memory.sample.pass===32));
 const first=routed.bridge_of_stab[0];
 first.members.push(5);
 first.edges.push([first.members[0],5]);

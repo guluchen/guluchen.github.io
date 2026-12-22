@@ -22,7 +22,7 @@ export function eligibleMatrices(index, graph, request) {
     const ancillas = request.distinct_ancilla ? code.m : 1;
     return code.k >= (request.auto_k_min ?? 1)
       && code.d >= (request.auto_d_min ?? 1)
-      && code.n + ancillas + code.m * flags <= graph.n_vertices
+      && code.n + ancillas * (1 + flags) <= graph.n_vertices
       && code.weight + flags <= maximum
       && (!request.css || code.type === "CSS")
       && (!request.distinct_ancilla || code.checksAtLeast.every(
@@ -88,8 +88,8 @@ export function filterBySharedNeighbors(candidates, graph, request) {
   const shared = sharedNeighborsByWeight(graph, flags);
   return candidates.filter(code => (code.checkOverlaps ?? []).every(([a, b, overlap]) =>
     overlap <= shared[a][b]
-    // On a shared ancilla, both supports and both sets of flags must fit.
-    || (!request.distinct_ancilla && a + b - overlap + 2 * flags <= maximum)
+    // On a shared ancilla, the support union and one reusable flag set must fit.
+    || (!request.distinct_ancilla && a + b - overlap + flags <= maximum)
   ));
 }
 
@@ -115,7 +115,7 @@ export async function findBestPcm(graph, request, { assetVersion, solve, report,
   if (request.bridge_qubits) {
     // A shared connected group need not satisfy the direct-center degree,
     // Tanner planarity, or pairwise common-neighbor bounds.
-    const { findBridgePcm } = await import("./bridge-auto.js?v=20261222-bridge1");
+    const { findBridgePcm } = await import("./bridge-auto.js?v=20261222-flow2");
     return findBridgePcm(graph, request, {
       assetVersion, report, createSolver, auto: request.matrix === AUTO_PCM,
       planar: await hasPrecomputedPlanarity(request),
@@ -194,6 +194,7 @@ export async function findBestPcm(graph, request, { assetVersion, solve, report,
       if (result?.type === "done" && result.status === "found") {
         return {
           ...result,
+          layout: { ...result.layout, catalog_distance: code.d },
           message: `Best placeable PCM · ${code.id} [[${code.n},${code.k},${code.d}]] · weight ${code.weight} · kd²/n ${score}`,
           params: { ...result.params, matrix: code.id, auto_pcm: true },
         };

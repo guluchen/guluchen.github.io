@@ -168,7 +168,10 @@ async function test() {
     }
     await pick("ftProtocol",boris);
     await ready();
-    await pick("caseSelect","grid-5x5-place-surface-9-1-3");
+    await pick("presetSelect","grid-5x5");
+    await el("runBtn").click();
+    await page.waitForFunction(() => !document.querySelector("#runBtn").disabled);
+    await pick("ftProtocol",boris);
     await el("borisMapping").getByText(/Best d_ext .*3\/3/).waitFor();
     await check("circuitDiagram");
     await check("ftProtocol");
@@ -180,7 +183,6 @@ async function test() {
     assert.notDeepEqual(recovered.request.orders,recovered.orders);
     await pick("ftProtocol",basic);
     await check("circuitDiagram");
-    await el("modeLive").click();
     await pick("presetSelect","grid-5x5-diag");
     await pick("runMode","place");
     await pick("placeCode","examples/matrices/surface-9-1-3.pcm");
@@ -202,7 +204,7 @@ async function test() {
     await ready();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth+1));
     assert.deepEqual(errors, []);
-    console.log("Boris Static, Live, flag binding, readouts, exports, order changes and Basic switching passed in " +
+    console.log("Boris live placements, flag binding, readouts, exports, order changes and Basic switching passed in " +
       (mobile ? "mobile WebKit" : "Chromium"));
   } finally { await browser.close(); }
 }

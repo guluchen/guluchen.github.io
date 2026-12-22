@@ -1,0 +1,805 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>操作流程圖 · EasyQECC</title>
+  <meta name="description" content="互動式 EasyQECC 操作流程圖。從硬體、Auto PCM、Bridge 與共用 flag，到解碼、Memory LER 及切換方案。">
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg:#0b1217; --panel:#111c23; --surface:#182730; --ink:#ecf5f6; --muted:#a7bac4;
+      --line:#364954; --edge:#86a6b6; --green:#52dfc9; --soft:#133b39; --violet:#c3acff;
+      --amber:#ffc383; --blue:#8dc8fc; --quiet:#91a4ae; --grid:#1b2931;
+      --mono:"SFMono-Regular",Consolas,"Liberation Mono",monospace;
+      font-family:"IBM Plex Sans",system-ui,-apple-system,BlinkMacSystemFont,"PingFang TC","Microsoft JhengHei",sans-serif;
+    }
+    * { box-sizing:border-box }
+    body,h1,h2,p,ol { margin:0 }
+    body { background:var(--bg); color:var(--ink); line-height:1.5 }
+    a { color:inherit; text-decoration:none }
+    a:hover { text-decoration:underline; text-underline-offset:3px }
+    a, button { touch-action:manipulation }
+    button { border:0; padding:0; cursor:pointer; color:inherit; font:inherit; background:none }
+    :focus-visible { outline:3px solid var(--blue); outline-offset:4px }
+    button:hover { color:var(--green) }
+    [hidden] { display:none !important }
+    svg { display:block; flex:none; fill:none; stroke:currentColor; stroke-width:1.65; stroke-linecap:round; stroke-linejoin:round }
+    .ico { width:19px; height:19px }
+    header { border-bottom:1px solid var(--line); background:var(--panel) }
+    header > div,main { width:min(1320px,94%); margin:auto }
+    header > div, .brand, nav, .utility, .legend, .modes, .detail-head, .go, .next, .section-title,
+    .shortcut, .signature { display:flex; align-items:center }
+    header > div { justify-content:space-between; min-height:58px }
+    .brand { gap:11px; font-size:19px; font-weight:680; letter-spacing:-.5px }
+    .brand svg { width:31px; height:31px; color:var(--green) }
+    nav { gap:24px; font-size:14px; font-weight:500; color:var(--muted) }
+    .utility { min-height:44px; gap:7px }
+    .open { color:var(--green) }
+    .download { gap:5px }
+    main { padding:25px 0 30px }
+    .section-title { justify-content:space-between; gap:8px 24px; flex-wrap:wrap }
+    h1 { font-size:clamp(23px,2.2vw,30px); font-weight:650; line-height:1.3; letter-spacing:.02em }
+    .legend { color:var(--muted); font-size:13px; gap:16px; flex-wrap:wrap }
+    .legend span { display:flex; align-items:center; gap:6px }
+    .legend i { height:0; width:22px; border-top:2px solid var(--edge) }
+    .legend span:nth-child(2) i { border-color:var(--violet); border-top-style:dashed }
+    .legend span:nth-child(3) i { border-color:var(--amber); border-top-style:dotted }
+    .modes { flex-wrap:wrap; gap:7px; margin:18px 0 }
+    .modes button { font-size:14px; padding:7px 16px; border-radius:24px; border:1px solid var(--line); line-height:1.45 }
+    .modes button[aria-pressed="true"] { background:var(--green); border-color:var(--green); color:#09211e; font-weight:680 }
+    .modes button:hover { border-color:var(--green) }
+    .board { display:grid; grid-template-columns:minmax(0,1fr) clamp(310px,28vw,365px); gap:22px; align-items:start }
+    .chart { --slot:clamp(66px,5.1vw,77px); --gutter:clamp(24px,2.5vw,40px);
+      position:relative; isolation:isolate;
+      display:grid; grid-template-columns:repeat(12,minmax(0,1fr)); grid-template-rows:repeat(9,minmax(var(--slot),auto));
+      row-gap:var(--gutter); padding:23px clamp(28px,3vw,46px);
+      border:1px solid var(--line); border-radius:17px;
+      background-image:radial-gradient(var(--grid) 1.1px, transparent 1.1px);
+      background-size:17px 17px; background-position:center }
+    .chart::before { content:""; border-radius:inherit; position:absolute; inset:0; pointer-events:none;
+      z-index:-2; background:color-mix(in srgb,var(--panel) 48%,transparent) }
+    .wires { position:absolute; top:0; left:0; pointer-events:none; width:100%; height:100%; z-index:-1; overflow:visible }
+    .edge { stroke:var(--edge); fill:none; stroke-width:1.6 }
+    .edge.conditional { stroke:var(--violet); stroke-dasharray:6 4 }
+    .edge.back { stroke:var(--amber); stroke-dasharray:2 5; stroke-width:1.9 }
+    .edge.dim { opacity:.21 }
+    .edge.emphasis { stroke-width:2.35 }
+    .edge.emphasis.normal { stroke:var(--green) }
+    .step { --tone:var(--blue);
+      margin:0 clamp(6px,.85vw,14px); display:flex; align-items:center; text-align:left; gap:12px; min-width:0;
+      background:var(--surface); border:1px solid #425c6c; border-radius:11px; padding:11px clamp(11px,1.2vw,19px);
+      transition:border-color .12s, background .12s; position:relative }
+    .step .ico { width:25px; height:25px; color:var(--tone) }
+    .step b,.step small { display:block; overflow-wrap:anywhere }
+    .step b { font-size:clamp(14px,1.13vw,16px); font-weight:620; line-height:1.38; letter-spacing:.005em }
+    .step small { font-size:clamp(12px,.98vw,14px); margin-top:3px; color:var(--muted); line-height:1.35 }
+    .step.entry, .step.main { --tone:var(--green); border-color:#3b7a78; background:var(--soft) }
+    .step.optional { --tone:var(--violet); border-color:#756992 }
+    .step.return { --tone:var(--amber); border-color:#735b41; background:#282524 }
+    .step.dim { background:var(--panel); border-color:var(--line); color:var(--muted) }
+    .step.dim :is(small,svg) { color:var(--quiet) }
+    .step:is(:hover,[aria-pressed="true"],.lit) { color:var(--ink); border-color:var(--tone) }
+    .step[aria-pressed="true"] { box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--tone); background:color-mix(in srgb,var(--tone) 12%, var(--surface)) }
+    .step[aria-pressed="true"] .ico { color:var(--tone) }
+    .step[aria-pressed="true"]::after { content:""; position:absolute; right:8px; top:8px; width:6px; height:6px;
+      border-radius:50%; background:var(--tone) }
+    .step[data-id=live],.step[data-id=rules],.step[data-id=save] { justify-content:center }
+    .step[data-id=run] { justify-content:center; border-radius:60px }
+    .step[data-id=layout] { border-radius:20px 7px; justify-content:center }
+    .step[data-id=basic], .step[data-id=boris] { justify-content:center }
+    .step:is([data-id=bridge],[data-id=direct]) { justify-content:center }
+    #commands { margin:0 0 15px; color:var(--muted); font-size:13px }
+    #commands summary { color:var(--green); padding:8px 0; cursor:pointer }
+    #commands pre { margin:5px 0 10px; padding:12px; border-radius:10px; background:var(--surface);
+      white-space:pre-wrap; overflow-wrap:anywhere; font:12px/1.55 var(--mono); color:var(--ink) }
+    #commands a { display:inline-block; padding:5px 0 }
+    .inspector { position:sticky; top:15px; min-width:0 }
+    .detail { padding:20px; background:var(--panel); border-radius:17px; border:1px solid var(--line) }
+    .detail-head { justify-content:space-between; font-size:12px; color:var(--green); font-family:var(--mono); gap:8px }
+    .detail-head span { letter-spacing:.065em; text-transform:uppercase }
+    .detail h2 { margin-top:8px; font-size:21px; line-height:1.35; font-weight:620 }
+    .picture { margin:14px 0 16px }
+    .picture svg { width:100%; height:auto; max-height:125px; color:var(--green); background:var(--bg); border-radius:10px }
+    .picture text { stroke:none; fill:var(--muted); font-family:var(--mono); font-size:12px }
+    .picture .base { stroke:var(--edge); stroke-width:1.25 }
+    .picture .fill { fill:var(--soft) }
+    .picture .second { stroke:var(--violet) }
+    .picture .signal { fill:var(--green); stroke:none }
+    ol { padding-left:1.4em }
+    li { font-size:14.5px; margin-bottom:10px; padding-left:2px; overflow-wrap:anywhere; line-height:1.65 }
+    li::marker { color:var(--green); font-family:var(--mono); font-size:13px }
+    .note { font-size:13.5px; color:#c1d1d9; border-left:2px solid var(--green); padding-left:10px; margin:15px 0; line-height:1.65 }
+    .go { justify-content:center; gap:8px; border-radius:8px; padding:10px 12px; min-height:44px; font-size:14px;
+      font-weight:620; background:var(--green); color:#09211e; text-align:center }
+    .go:hover,.modes button[aria-pressed="true"]:hover { text-decoration:none; background:#79e8d7 }
+    .next { flex-wrap:wrap; margin-top:18px; padding-top:13px; border-top:1px solid var(--line); gap:4px 12px }
+    .next span { font-size:12px; color:var(--muted); width:100% }
+    .next button,.shortcut { min-height:34px; font-size:14px; color:var(--green) }
+    .next button:hover { text-decoration:underline }
+    .jump { margin-top:15px; color:var(--muted); font-size:13px; line-height:1.65; padding:0 6px }
+    .shortcut { gap:8px; margin-top:5px; width:fit-content }
+    .signature { margin-top:17px; justify-content:space-between; gap:20px; color:var(--muted); font-size:13px }
+    .signature a { color:var(--green) }
+    dialog { color:var(--ink); padding:0; width:min(530px,100%); max-width:100vw; max-height:87vh; max-height:87dvh;
+      border:none; border-radius:20px; background:var(--panel); margin:auto auto 0; overscroll-behavior:contain }
+    dialog::backdrop { background:#0009 }
+    dialog .detail { padding-bottom:max(24px,env(safe-area-inset-bottom)) }
+    #close { display:none; align-items:center; justify-content:center; width:44px; height:44px; margin:-12px -11px -8px 0 }
+    dialog #close { display:flex }
+    body:has(dialog[open]) { overflow:hidden }
+    #printDetails { display:none }
+    #quick { display:none; color:var(--green); font-size:14px; margin:0 6px 9px; text-align:left; min-height:34px }
+    #announce { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+    @media (max-width:1150px) {
+      .board { gap:15px }
+      .step { gap:8px; padding:10px; margin-inline:7px }
+      .step .ico { width:21px; height:21px }
+      .chart { padding:21px 25px }
+      .detail { padding:16px }
+    }
+    @media (max-width:970px) {
+      #quick { display:block }
+      .board { display:block }
+      .inspector { display:none }
+      .chart { --gutter:30px; --slot:65px }
+      .step { gap:11px; justify-content:center }
+      .step b { font-size:15px }
+      .step small { font-size:13px }
+      .section-title { gap:11px }
+      .modes button { min-height:42px }
+      .next button { min-height:44px }
+    }
+    @media (max-width:650px) {
+      main, header > div { width:96% }
+      header > div { min-height:52px; padding:0 5px }
+      .brand { font-size:17px; gap:7px }
+      .brand svg { width:26px; height:26px }
+      nav { gap:14px; font-size:13px }
+      main { padding:16px 0 20px }
+      .print, .download span { display:none }
+      .download { min-width:32px; justify-content:center }
+      .section-title, .modes, .signature { padding-inline:5px }
+      .legend { font-size:12px; gap:12px }
+      .legend i { width:16px }
+      .modes { margin-block:13px; gap:6px }
+      .modes button { padding:6px 11px; font-size:13px; min-height:40px }
+      .chart { padding:15px; --gutter:26px; --slot:62px; border-radius:12px }
+      .step { flex-direction:column; text-align:center; gap:5px; margin-inline:4px; padding:9px 3px; border-radius:9px }
+      .step b { font-size:13.5px; line-height:1.32 }
+      .step small { font-size:11.5px; line-height:1.36; margin-top:3px }
+      .step .ico { width:20px; height:20px }
+      .step:is([data-id=live],[data-id=rules],[data-id=save]) { flex-direction:row; gap:10px }
+      .step[data-id=layout] { border-radius:12px 4px }
+      .step[data-id=run] { border-radius:21px }
+      .step[aria-pressed="true"]::after { right:6px; top:6px; width:5px; height:5px }
+      .signature { font-size:12px; flex-wrap:wrap; gap:5px 12px }
+      .detail { padding:17px 20px }
+      .picture svg { max-height:105px }
+    }
+    @media (max-width:370px) {
+      nav { gap:9px }
+      .brand { font-size:16px }
+      .chart { padding-inline:12px }
+      .step b { font-size:12.5px }
+      .step small { font-size:11px }
+      .step { margin-inline:3px }
+      .legend { gap:8px }
+      .modes button { font-size:12px; padding:5px 9px }
+    }
+    @media print {
+      @page { size:A4 portrait; margin:12mm }
+      :root { --ink:#172832; --bg:white; --panel:white; --muted:#31495b; --edge:#465d6a; --line:#aec0c9;
+        --surface:white; --soft:#e8f8f6; --green:#026957; --violet:#6346a4; --blue:#105d8f; --amber:#914409; --grid:transparent }
+      body { overflow:visible!important }
+      header>div,main { width:100% }
+      header>div { min-height:38px }
+      nav, #quick, .modes, .inspector, .signature, dialog, .step[aria-pressed="true"]::after, .shortcut { display:none!important }
+      .board { display:block }
+      main { padding:12px 0 }
+      h1 { font-size:20px }
+      .chart { margin-top:14px; --slot:62px; --gutter:27px; padding:16px 26px }
+      .chart .step { flex-direction:row; text-align:left; justify-content:center; margin-inline:7px; padding:7px; gap:9px;
+        box-shadow:none; border-radius:9px; background:white; border-color:var(--tone); color:var(--ink) }
+      .step .ico { width:21px; height:21px; color:var(--tone)!important }
+      .step b { font-size:13px }
+      .step small { font-size:11.5px; color:var(--muted)!important }
+      .wires .edge { opacity:1; stroke-width:1.6 }
+      #printDetails { display:block }
+      #printDetails section { break-before:page }
+      #printDetails h2 { font-size:18px; padding-bottom:8px; border-bottom:1px solid var(--line) }
+      #printDetails article { break-inside:avoid; margin-top:14px }
+      #printDetails h3 { font-size:14px; color:var(--green); margin:0 0 4px }
+      #printDetails li, #printDetails p { font-size:12px; line-height:1.45; margin:2px 0 }
+      #printDetails p { color:var(--muted) }
+    }
+    @media (prefers-reduced-motion:reduce) { * { transition:none!important } }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <a class="brand" data-open="" href="https://guluchen.github.io/EasyQECC/" target="_blank" rel="noopener">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 16 10 5H22L28 16 22 27H10L4 16H28M10 5 22 27M22 5 10 27"/>
+          <g fill="var(--panel)"><circle r="2.6" cx="10" cy="5"/><circle r="2.6" cx="22" cy="5"/><circle r="2.6" cx="4" cy="16"/><circle r="2.6" cx="28" cy="16"/><circle r="2.6" cx="10" cy="27"/><circle r="2.6" cx="22" cy="27"/></g>
+          <circle cx="16" cy="16" r="3.4" fill="currentColor"/></svg>
+        EasyQECC
+      </a>
+      <nav>
+        <button type="button" id="language" class="utility">English</button>
+        <a class="utility download" href="workflow.html" download="EasyQECC-workflow.html" aria-label="下載 HTML"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15V20H20V15M12 3V15M7 10L12 15L17 10"/></svg><span>下載 HTML</span></a>
+        <button type="button" id="print" class="utility print"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 17H2V8H22V17H19M6 8V3H18V8M6 14H18V21H6ZM17 11H18"/></svg><span>列印 / PDF</span></button>
+        <a class="utility open" data-open="" href="https://guluchen.github.io/EasyQECC/" target="_blank" rel="noopener"><span>開啟工作區</span> ↗</a>
+      </nav>
+    </div>
+  </header>
+  <main>
+    <div class="section-title">
+      <h1>操作流程圖</h1>
+      <div class="legend"><span><i></i>操作方向</span><span><i></i>符合條件</span><span><i></i>調整再跑</span></div>
+    </div>
+    <div class="modes" role="group" aria-label="選擇操作路徑"></div>
+    <button type="button" id="quick" aria-controls="detail"></button>
+    <span id="announce" role="status" aria-live="polite"></span>
+    <div class="board">
+      <div class="chart" id="chart" role="group" aria-label="功能流程圖">
+        <svg class="wires" aria-hidden="true"></svg>
+      </div>
+      <section class="inspector" aria-label="操作說明">
+        <div class="detail" id="detail">
+          <div class="detail-head"><span id="stage"></span><button id="close" type="button" aria-label="關閉"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5L19 19M19 5L5 19"/></svg></button></div>
+          <h2 id="title"></h2>
+          <div id="diagram" class="picture" aria-hidden="true"></div>
+          <ol id="instructions"></ol>
+          <p class="note" id="note"></p>
+          <details id="commands" hidden>
+            <summary></summary>
+            <p id="requires"></p>
+            <a download="bridge-chain.el" id="chain"></a>
+            <pre>easyqecc layout \
+  --graph bridge-chain.el \
+  --n 5 --k 1 --bridge-qubits 2 \
+  --json chain.json
+easyqecc-circuit basic \
+  bridge-chain.el chain.json \
+  --p 0.001 --shots 10000 \
+  --seed 0 &gt; memory.json
+easyqecc-circuit memory \
+  --request memory.json &gt; replay.json</pre>
+          </details>
+          <a class="go" id="launch" href="https://guluchen.github.io/EasyQECC/" target="_blank" rel="noopener"></a>
+          <div class="next"></div>
+        </div>
+        <p class="jump" id="help"></p>
+        <a class="jump shortcut" data-open="pcm/" target="_blank" rel="noopener" href="https://guluchen.github.io/EasyQECC/pcm/">PCM library ↗</a>
+      </section>
+    </div>
+    <div class="signature">
+      <span id="hint">點選流程節點看操作說明。範例會在新分頁開啟。</span>
+      <a data-open="pcm/" href="https://guluchen.github.io/EasyQECC/pcm/" target="_blank" rel="noopener">PCM library ↗</a>
+    </div>
+    <noscript>
+      <h2>完整流程</h2>
+      <p>選擇硬體 → 指定 PCM、Auto PCM 或合成新碼 → 選直連或 Bridge → 設定 CSS、Distinct ancillas、φ、時間和合成距離條件 → Run。</p>
+      <p>成功 → Basic（含 Bridge）或符合條件的 Boris FT（直接連線、CSS 且 X 和 Z 距離皆為 3 或 4）→ 解碼、Memory LER 或匯出。勾選 Bridge 後若實際用了多顆 ancilla 組成量測群組，請用 Basic。</p>
+      <p>取消勾選 Distinct ancillas 即可在不同檢查間重設並共用 flag。選 Try another → 修改設定 → Run 即可換方案。逾時代表仍未知。請啟用 JavaScript 查看分支圖與使用範例。</p>
+    </noscript>
+    <section id="printDetails"></section>
+  </main>
+  <dialog aria-labelledby="title" id="sheet"></dialog>
+  <script>
+    "use strict";
+    const $ = selector => document.querySelector(selector);
+    const all = selector => Array.from(document.querySelectorAll(selector));
+    const chart = $("#chart"), detail = $("#detail"), dialog = $("#sheet");
+    const phone = matchMedia("(max-width:970px)");
+    const url = new URL(location.href);
+    let en = url.searchParams.get("lang") === "en";
+    const tr = (zh, english) => en ? english : zh;
+    const base = location.protocol === "file:" ? "https://guluchen.github.io/EasyQECC/" : new URL("./", location.href).href;
+    const link = query => new URL(query, base).href;
+    const elt = (tag, text, to) => {
+      const item = document.createElement(tag);
+      if (text) item.textContent = text;
+      if (to) to.appendChild(item);
+      return item;
+    };
+    // Grid positions also define a keyboard-friendly order down the diagram.
+    const geometry = {
+      live:     [1,1,9,"entry","graph"],   example:  [1,9,13,"entry","terminal"],
+      auto:     [2,1,5,"","rank"],         known:    [2,5,9,"","matrix"],       search:  [2,9,13,"","search"],
+      direct:   [3,1,7,"","star"],         bridge:   [3,7,13,"","bridge"],
+      rules:    [4,2,12,"","tune"],
+      blocked:  [5,1,5,"return","undo"],   run:      [5,5,9,"main","play"],         distance:[5,9,13,"optional","shield"],
+      again:    [6,1,5,"return","again"],  layout:   [6,5,9,"main","graph"],
+      basic:    [7,1,7,"","circuit"],      boris:    [7,7,13,"optional","shield"],
+      lookup:   [8,1,5,"","table"],        memory:   [8,5,9,"main","trace"],     ft:      [8,9,13,"optional","decode"],
+      save:     [9,3,11,"","download"],
+    };
+    const symbols = {
+      graph:'<path d="M5 5H19V19H5Z M5 5L19 19 M19 5L5 19"/><g fill="var(--surface)"><circle cx="5" cy="5" r="3"/><circle cx="19" cy="5" r="3"/><circle cx="5" cy="19" r="3"/><circle cx="19" cy="19" r="3"/></g><circle cx="12" cy="12" r="2.5" fill="currentColor"/>',
+      terminal:'<rect x="2" y="4" width="20" height="16" rx="3"/><path d="M6 9L9 12L6 15 M12 15H18"/>',
+      rank:'<path d="M3 6H16 M3 12H12 M3 18H8 M18 10V20L14 16M18 20L22 16"/>',
+      matrix:'<path d="M6 3H3V21H6 M18 3H21V21H18 M8 7H10 M8 12H10 M14 12H16 M14 17H16"/><path d="M15 7V7.2 M9 17V17.2" stroke-width="3"/>',
+      search:'<circle cx="10" cy="10" r="7"/><path d="M15 15L21 21 M7 10H13 M10 7V13"/>',
+      star:'<circle cx="12" cy="12" r="3"/><path d="M12 9V3M9 12H3M15 12H21M12 15V21"/><path d="M3 12H3.2M20.8 12H21M12 3V3.2M12 20.8V21" stroke-width="4"/>',
+      bridge:'<path d="M3 15L9 8H15L21 15"/><g fill="var(--surface)"><circle cx="3" cy="15" r="2.3"/><circle cx="21" cy="15" r="2.3"/><circle cx="9" cy="8" r="2.3"/><circle cx="15" cy="8" r="2.3"/></g>',
+      shield:'<path d="M12 2L20 5V11Q20 18 12 22Q4 18 4 11V5Z M8 11.5L11 14.5L16 9"/>',
+      tune:'<path d="M3 6H8 M12 6H21M3 12H14M18 12H21M3 18H6M10 18H21"/><circle cx="10" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="8" cy="18" r="2"/>',
+      undo:'<path d="M3 8H15A6 6 0 0 1 15 20H9 M8 3L3 8L8 13"/>',
+      again:'<path d="M3 8H16Q21 8 21 13 M8 3L3 8L8 13 M21 16H8Q3 16 3 11 M16 11L21 16L16 21"/>',
+      play:'<path d="M6 3L21 12L6 21Z" fill="currentColor"/>',
+      circuit:'<path d="M2 6H22 M2 18H22 M8 6V18 M16 6V18"/><circle cx="8" cy="6" r="2" fill="currentColor"/><circle cx="16" cy="18" r="2" fill="currentColor"/><circle cx="8" cy="18" r="3.5"/><circle cx="16" cy="6" r="3.5"/>',
+      table:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9H21M3 14H21M10 9V20"/>',
+      trace:'<path d="M2 13H6L9 4L13 20L16 10L18 13H22"/>',
+      decode:'<path d="M2 5H6V19H2 M12 4L9 8L12 12L9 16L12 20 M15 13L18 16L22 10"/>',
+      download:'<path d="M4 15V20H20V15 M12 3V15 M7 10L12 15L17 10"/>'
+    };
+    const icon = name => '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">'+symbols[name]+'</svg>';
+
+    // Each panel gives the visible control names, the choices they unlock and their limits.
+    function guide() {
+      return {
+        live:tr(["選擇硬體","Chip / graph","從硬體開始",
+          "選擇一張晶片連線圖，或在 Custom edge list… 貼上 .el 格式的邊，每行兩個頂點 ID。",
+          "按 Preview graph 檢查連線。按 Edit 可從預設圖建立可編輯的副本，點選節點或邊可刪除。",
+          "從 Task 選 Place known code 放置已知碼，或選 Search 與 Fixed size 合成新碼。",
+          "想先試一次合成？打開「8 點範例」，可直接載入圖和參數，或下載同一張圖用 CLI 重跑。"],
+          ["Hardware","Chip / graph","Choose a graph",
+          "Select a preset chip or choose Custom edge list… and enter one edge per line as two vertex IDs.",
+          "Use Preview graph to check the edges. Edit makes an editable copy of a preset. Click a node or edge to delete it.",
+          "In Task, choose Place known code for a known PCM, or Search or Fixed size to synthesize one.",
+          "Try the 8-site example to load the graph and settings, or download the same graph to run the CLI."]),
+        example:tr(["8 點範例","CLI / 網頁","用同一張圖驗證 Bridge",
+          "載入 8 點範例。Fixed size 已設 n = 5、k = 1。取消 CSS 和 Distinct ancillas，φ = 0。",
+          "每列最多加 2 顆 Bridge，按 Run 可找到 [[5,1,3]]。改成只允許 1 顆再跑，這張圖就沒有解。",
+          "改選 Search k=1, smallest n，再把上限設回 2。檢查每列的讀出點、兩條樹邊與資料連線。",
+          "兩種求解器可能給出不同的 PCM。請比對實際 k、距離、連線及 Bridge 上限。"],
+          ["8-site demo","CLI / Browser","Check the bridge limit",
+          "Load the example with Fixed size, n = 5, k = 1, CSS and Distinct ancillas off, and φ = 0.",
+          "Allow two extra sites per check and press Run for [[5,1,3]]. With only one extra site this graph has no solution.",
+          "Try Search k=1, smallest n with the limit back at two. Inspect each root, both tree edges and the data couplers.",
+          "Solvers may find different PCMs. Compare actual k, distance, couplers and the bridge limit."]),
+        auto:tr(["Auto PCM","依 kd²/n 排序","自動找可放置的 PCM",
+          "選 Place known code → Auto · best placeable PCM，輸入 k 和 d 的下限。",
+          "直連會依可用度數、容量、共同鄰居和 CSS 等條件預篩。符合條件的平面預設圖也會使用預算好的平面索引。",
+          "開啟 Bridge 可以再限制 Max data n 和 Max weight。依 kd²/n 從高到低找可放置的候選。",
+          "Best PCM found 代表目前找到的解。仍有更高分候選未判定時，不能宣稱最佳。"],
+          ["Auto PCM","Rank by kd²/n","Find a placeable PCM",
+          "Select Place known code → Auto · best placeable PCM. Set the minimum k and d.",
+          "Direct placement filters by degree, capacity, common neighbors and CSS. Eligible planar presets also use a precomputed index.",
+          "With Bridge you can also set Max data n and Max weight. Candidates are ranked by decreasing kd²/n.",
+          "Best PCM found is an incumbent. A higher-ranked undecided candidate prevents a claim of optimality."]),
+        known:tr(["指定 PCM","Code to place","選擇要放置的碼",
+          "選 Place known code → Code to place，指定 Steane、Surface、[[9,3,3]] 等清單中的碼。",
+          "在 PCM library 可依名稱、最大權重或類型查詢及下載矩陣。Auto 會從對應索引挑選。",
+          "依硬體決定是否勾選 Use bridge qubits。[[9,3,3]] 含混合 Pauli 檢查，請取消 CSS stabilizers。",
+          "放置既有矩陣時，Distance check 設定不生效。"],
+          ["Choose PCM","Code to place","Place a known code",
+          "Select Place known code → Code to place, then pick Steane, Surface, [[9,3,3]] or another listed code.",
+          "PCM library lets you search and download matrices by name, maximum weight or type. Auto uses the corresponding indexes.",
+          "Choose whether to allow bridges. Clear CSS stabilizers for [[9,3,3]], which has mixed Pauli checks.",
+          "Distance check applies to synthesis only."]),
+        search:tr(["合成新碼","Search / Fixed","決定要搜尋的尺寸",
+          "固定 k 為 1 或 2 時，選 Search k=1 或 k=2, smallest n，從小到大試 n。",
+          "想優先找較大的 k，選 Search largest k first，填入允許的最小 k。",
+          "已決定尺寸時，選 Fixed size (n, k)，輸入 n 和 k，保持 1 ≤ k < n。",
+          "四種合成任務都支援 Bridge，預設關閉。開啟後，求解器會同時搜尋 PCM 和量測路徑。"],
+          ["Synthesize","Search / Fixed","Choose what to search",
+          "Use Search k=1 or k=2, smallest n to try increasing values of n with k fixed.",
+          "Use Search largest k first to start from large k. Enter your lower bound.",
+          "For a single size choose Fixed size (n, k). Enter 1 ≤ k < n.",
+          "All four synthesis tasks support bridges, off by default. Enabling them searches the PCM and the measurement routes together."]),
+        direct:tr(["直接連接","w + φ ≤ degree","每列都直接連到讀出點",
+          "不勾 Use bridge qubits。每一列需要一個 ancilla，直接連到該列作用的全部 data qubits。",
+          "若一列權重為 w，還需 φ 個空閒鄰居，讀出點至少要有 w + φ 條可用連線。",
+          "例如最大 degree 6、φ = 1，直接放置的 Auto 只查權重 4 和 5。φ = 0 時使用 4 和 6 的索引。",
+          "這個度數條件只做初篩。共同鄰居、互斥耦合與其他列也會影響結果。"],
+          ["Direct","w + φ ≤ degree","Use one readout per check",
+          "Leave Use bridge qubits off. Each check needs an ancilla directly adjacent to every data qubit it acts on.",
+          "For check weight w and φ idle flag neighbors, the readout needs at least w + φ available edges.",
+          "For maximum degree 6 and φ = 1, direct Auto uses weights 4 and 5. For φ = 0 it uses 4 and 6.",
+          "This degree test is necessary. Shared neighbors, excluded couplers and other checks can still rule out a placement."]),
+        bridge:tr(["允許 Bridge","每列最多加 1 或 2 顆","連線不足時使用 Bridge",
+          "放置或合成都能勾選 Use bridge qubits。每列最多加 1 或 2 顆，含讀出點共 2 或 3 顆。",
+          "每列可以直接連接或使用連通群組。橋接量測有獨立的 flag bits，φ 另保留在讀出點附近。",
+          "求解後查看實際路徑。用到多顆的群組可接 Basic、查表、Memory LER 和電路匯出。",
+          "若所有列最後都直接連接，符合 CSS 與距離條件時仍可選 Boris FT。"],
+          ["Allow Bridge","Up to 1 or 2 extra sites","Reach data through bridges",
+          "In placement or synthesis, enable Use bridge qubits. Allow one or two extra sites per check, up to three including the root.",
+          "Each check can be direct or use a connected group. Bridge measurements add their own flag bits. φ reserves separate neighbors at the root.",
+          "Inspect the actual routes. Multi-site routes support Basic, lookup, Memory LER and circuit export.",
+          "If all checks end up direct, eligible CSS layouts can still use Boris FT."]),
+        distance:tr(["距離檢查","只在合成時設定","設定合成時的距離條件",
+          "合成任務預設目標是 d ≥ 3。原生伺服器可對 CSS 使用 DistQLDPC，瀏覽器以本機 CEGAR 處理。",
+          "也可以切換 classic CEGAR、local CEGAR 或 eager。Strict 額外禁止權重不超過 2 的 stabilizer。",
+          "依晶片大小設定每個尺寸的時間。Progress 會列出正在嘗試的參數。",
+          "Strict 會排除一些有效的距離 3 碼。Auto PCM 的最小 d 請在 Code to place 設定。"],
+          ["Distance","Synthesis only","Set the synthesis check",
+          "The synthesis target is d ≥ 3. Native CSS runs can use DistQLDPC. The browser uses local CEGAR.",
+          "You can also select classic CEGAR, local CEGAR or eager. Strict also excludes stabilizers of weight two or less.",
+          "Set a time limit per size. Follow the current parameters in Progress.",
+          "Strict excludes some valid distance-three codes. Set the minimum d for Auto under Code to place."]),
+        rules:tr(["配置條件與 flag 共用","CSS · Distinct ancillas · φ · Time limit","不同 ancilla 如何共用 flag",
+          "勾選 CSS stabilizers 只接受 CSS 碼。Flags per ancilla (φ) 設每列要預留幾顆相鄰 flag。",
+          "勾選 Distinct ancillas 時，各列獨占 ancilla 與 flag。取消勾選後，不同 ancilla 可分時使用同一顆相鄰 flag。",
+          "先量測、重設才能再用。同一列的 flags 仍須分開，且不能佔用 data、讀出點或 bridge。互斥耦合限制仍適用。",
+          "試 Steane 範例。7 顆資料、3 個讀出點與 1 顆共用 flag，每輪可得到 6 個 flag bits。"],
+          ["Placement & flag reuse","CSS · Distinct ancillas · φ · Time limit","Share flags between ancillas",
+          "CSS stabilizers restricts the search to CSS codes. Flags per ancilla (φ) reserves adjacent sites per check.",
+          "Distinct ancillas gives each check its own ancilla and flags. Clear it for different ancillas to share a neighboring flag at different times.",
+          "Measure and reset before reuse. Flags within a check stay distinct, separate from data, readout and bridge sites. Coupler exclusions still apply.",
+          "Try Steane. Seven data sites, three readouts and one shared flag give six flag bits per round."]),
+        blocked:tr(["無解或中斷","調整後再跑","看 Progress 決定下一步",
+          "若顯示沒有相容配置，檢查 CSS、晶片容量與連線。可減少 φ、取消 Distinct ancillas、放寬 k 或 d，或允許 Bridge。",
+          "若顯示 Time limit 或 interrupted，此次結果仍未知。可增加時間、縮小搜尋範圍或先按 Cancel 再改設定。",
+          "下載或啟動失敗時，依畫面按 Retry loading catalog 或 Run。只缺解碼表時用 Retry 或 Retry decoder。",
+          "逾時不能證明無解。若畫面已列出可行但未證明最佳的配置，仍可以看電路。"],
+          ["No result","Adjust or retry","Check the reason in Progress",
+          "If no compatible layout exists, check CSS, graph size and connectivity. Try fewer flags, allow reuse, lower the k or d minimum, or allow bridges.",
+          "A timeout or interruption leaves the outcome unknown. Increase the limit or narrow the search. Use Cancel to stop a running job.",
+          "After a loading failure choose Retry loading catalog or Run. For a decoder-only failure use Retry or Retry decoder.",
+          "A timeout cannot establish infeasibility. Any feasible placement already returned can still be inspected."]),
+        run:tr(["Run","執行與進度","開始求解",
+          "確認 Time limit 後按 Run。放置已知碼使用整次搜尋的時間，搜尋不同尺寸時按每個尺寸計算。",
+          "在 Progress 看候選、跳過原因和結果。公開網站用瀏覽器求解。本機服務也能用原生求解器合成新碼。",
+          "找到配置後按 View circuit。過程中可按 Cancel，回到同一張表單後再跑。",
+          "重新整理會結束瀏覽器中的工作。若使用本機伺服器且原工作仍在，網頁會嘗試接回進度。"],
+          ["Run","Watch progress","Start the solver",
+          "Confirm Time limit and press Run. Placement uses a single search budget. A search over sizes uses a budget per size.",
+          "Watch candidates, exclusions and results in Progress. The public site runs in your browser. A local server can run synthesis natively.",
+          "After success choose View circuit. While running, Cancel releases the form for another attempt.",
+          "Reloading ends browser jobs. With the local server, the page tries to reconnect to an existing native job."]),
+        again:tr(["試下一個","Try another","跑完後換下一個方案",
+          "換晶片、PCM、Bridge、φ 或 Distinct ancillas 時，在結果旁按 Try another，原設定會保留。",
+          "改好參數後按 Run。若仍在執行，先按 Cancel。看到 Settings changed 時，舊配置尚未套用新設定。",
+          "只想換 Basic、Boris FT 或調整 p 與 shots，直接在同一份結果操作即可，省去重新放置。",
+          "需要保留舊實驗時，先下載 JSON。切換電路或重新放置會停止舊實驗並清除畫面上的取樣結果。"],
+          ["Try another","Edit settings","Start the next design",
+          "To change the graph, PCM, Bridge, φ or Distinct ancillas, choose Try another next to the result. The form retains your settings.",
+          "Edit and press Run. Use Cancel first if a search is active. Settings changed means the old placement has yet to be updated.",
+          "To switch Basic and Boris FT or change p and shots, stay on this result. There is no need to solve the placement again.",
+          "Export JSON first if you need the previous experiment. Rebuilding the circuit or placing again stops old sampling and clears its view."]),
+        layout:tr(["檢視配置","View circuit","確認實際配置與後續功能",
+          "按 View circuit 看硬體圖與 Parity checks。Bridge 也可按 View placement 和 Fit placement。",
+          "檢查 S 編號、每列的 data、讀出點與 flag。用左右鍵切換閘，硬體圖會標示涉及的 qubits。",
+          "預設為 Basic。Boris FT 需直接 CSS 配置並通過距離等檢查。可用的功能取決於實際電路。",
+          "確認使用的實體點數與每輪量測數。共用的 flag 只佔一個位置，仍會保留每次讀出的 bit。"],
+          ["Placement","View circuit","Inspect the actual layout",
+          "Choose View circuit to see the graph and Parity checks. Bridge also offers View placement and Fit placement.",
+          "Select a stabilizer and check its data, readout and flag sites. The arrow buttons step through gates and highlight the active sites.",
+          "Basic is the default. Boris FT needs a direct CSS layout and further distance checks. The actual circuit determines eligibility.",
+          "Compare sites and measurements. A shared flag uses one physical site and preserves a separate bit for each readout."]),
+        basic:tr(["Basic syndrome extraction","直連、混合碼及 Bridge","檢視基本量測電路",
+          "選取 stabilizer，逐閘查看準備、耦合、量測與 flag。Basic 依序執行各列，重用前會重新準備 qubit。",
+          "有實際橋接時，查表和記憶體實驗都使用橋接閘。若有 [[9,3,3]] 專用設定，可切換主電路與追加檢查。",
+          "可以直接開 Memory LER，或展開 Lookup table decoder 查看單一錯誤的修正。",
+          "Basic 是量測方法。電路能放置並不保證通過容錯驗證。"],
+          ["Basic extraction","Direct, mixed or routed","Basic syndrome extraction",
+          "Pick a stabilizer. Step through preparation, interactions, measurements and flags. Checks run in sequence and reused sites are prepared again.",
+          "On routed placements, lookup and memory use the bridge gates. Supported [[9,3,3]] profiles let you switch between the primary circuit and follow-up checks.",
+          "Open Memory LER directly, or inspect single-error corrections in Lookup table decoder.",
+          "A successful Basic placement alone gives no fault-tolerance guarantee."]),
+        boris:tr(["Boris FT protocol","直連 CSS · dX、dZ 各為 3 或 4","建構及驗證 Boris FT",
+          "選 Boris FT protocol。所有列須直連，X 和 Z 檢查皆存在，兩個方向的距離各為 3 或 4，至少有一個邏輯 qubit。",
+          "檢查 d_code、d_ext、d_fext 和單一故障結果。Boris 可使用預留位置，也可找額外空位。共用的 qubit 分批量測與重設。",
+          "若 flag 不夠，會在固定配置下搜尋各方向 d_ext 最大的可用順序，再分配可放的 flags。CNOT order 可手動修改。",
+          "† 表示電路可執行但未達容錯目標。建構中按 Stop and use Basic 可回到基本電路。"],
+          ["Boris FT protocol","Direct CSS · dX, dZ each 3 or 4","Build and verify Boris FT",
+          "Select Boris FT protocol. All checks must be direct, with both X and Z checks, each sector distance 3 or 4 and at least one logical qubit.",
+          "Inspect d_code, d_ext, d_fext and single faults. Boris can use reserved and extra free sites. Shared qubits are measured and reset between batches.",
+          "When flags do not fit, the builder seeks maximum d_ext per sector on this layout, then fits available flags. Use CNOT order to edit.",
+          "† marks a physical circuit below its FT target. During a build, Stop and use Basic returns to the original circuit."]),
+        lookup:tr(["查表與追加量測","Lookup / Adaptive","查修正表或跟隨追加檢查",
+          "打開 Lookup table decoder，選 Single data error 或 Single circuit fault。查 syndrome、flags 和修正，亦可下載 CSV。",
+          "配對到 [[9,3,3]] 專用 Bridge 設定時，按 Open decoder，輸入初始 syndrome、flags 和 prior frame，或先試選單範例。",
+          "若要求追加量測，先執行指定檢查，再按 Add readout 加入結果。可用 Undo 回上一步。",
+          "自適應解碼器假設單一輸入 Pauli 錯誤，或乾淨資料上的單一電路故障。下載中斷可按 Retry decoder。"],
+          ["Basic decoder","Lookup / Adaptive","Look up corrections or add probes",
+          "Expand Lookup table decoder. Select Single data error or Single circuit fault and inspect syndromes, flags and corrections. Download CSV if needed.",
+          "With a supported [[9,3,3]] Bridge profile, use Open decoder. Enter the syndrome, flags and prior frame or choose an example.",
+          "If prompted, measure the requested check before using Add readout. Undo goes back one step.",
+          "Adaptive decoding assumes one incoming Pauli error or one circuit fault on clean data. Retry decoder reloads a missing profile."]),
+        memory:tr(["Memory LER","三輪 + 讀出","比較三輪記憶實驗",
+          "直接展開 Memory LER，填 Noise p 和每個基底的 Shots，再按 Run LER。不必先開解碼器。",
+          "每次從準備開始，量三輪後讀出資料。X 和 Z 分開統計，LER 是邏輯錯誤次數除以該基底全部 shots。",
+          "可比較時會先列 Basic，再列 Boris。兩者用相同噪聲模型，但排程和 idle 時間可不同。展開明細看 95% 區間與資源。",
+          "自適應 Bridge 只重複主電路，未計入追加量測。按 Stop 會保留已完成 X、Z 兩組的方案。"],
+          ["Memory LER","3 rounds + readout","Compare memory experiments",
+          "Open Memory LER, set Noise p and Shots per basis and press Run LER. You can skip the interactive decoders.",
+          "Each trial includes preparation, three rounds and data readout. X and Z are separate. LER divides logical failures by all shots for that basis.",
+          "When eligible, Basic appears first and Boris follows. They use the same noise model but schedules and idle exposure can differ. Inspect 95% intervals and resources.",
+          "Adaptive Bridge repeats the primary circuit only. Stop retains each completed X/Z pair."]),
+        ft:tr(["Boris 解碼","Decode rounds","解碼多輪讀出",
+          "在 Boris FT 按 Open decoder，選錯誤方向。X 錯誤對應 Z memory，Z 錯誤對應 X memory。",
+          "按 Load example 或每行輸入一輪 syndrome 和 flags。設定 Matching rounds，視需要加 Final syndrome，按 Decode rounds。",
+          "展開 Lookup table 看修正。要自訂輪數、最後一步或單一基底取樣，展開 Memory experiment，再按 Sample memory。",
+          "要公平比對 Basic 與 Boris 的三輪結果，請使用共同的 Memory LER 面板。"],
+          ["Boris decoder","Decode rounds","Decode a readout history",
+          "In Boris FT choose Open decoder and select the error sector. X errors correspond to Z memory, Z errors to X memory.",
+          "Choose Load example or enter one syndrome and flags line per round. Set Matching rounds and an optional Final syndrome. Press Decode rounds.",
+          "Use Lookup table for corrections. The separate Memory experiment lets you change rounds, final step and sample one basis via Sample memory.",
+          "Use the common Memory LER panel for the three-round Basic and Boris comparison."]),
+        save:tr(["下載與重現","PCM · JSON · Stim","保存這次結果",
+          "Basic 的 Lookup table decoder 可下載 CSV。Bridge 的 Export circuit JSON 提供實體路徑，Boris 的 Export JSON 含建構設定與對應。",
+          "Memory LER 的 Download experiment JSON 保存請求與結果。展開明細可逐方案及基底下載 Stim。",
+          "換方案前，從 Parity checks 下載 Graph .el、Code .pcm 和 Placement JSON。這三份檔案都對應原始配置。",
+          "本機可用 easyqecc-circuit memory --request 加上實驗 JSON 檔名，重跑下載的實驗。"],
+          ["Export results","PCM · JSON · Stim","Keep a reproducible result",
+          "Use CSV for the Basic lookup table. Export circuit JSON includes Bridge routes. Boris Export JSON contains build inputs and mapping.",
+          "Download experiment JSON in Memory LER stores the requests and reports. Download Stim separately per protocol and basis under details.",
+          "Under Parity checks download Graph .el, Code .pcm and Placement JSON before starting another run. They describe the original placement.",
+          "Use easyqecc-circuit memory --request followed by the downloaded experiment JSON to replay the sample locally."]),
+      };
+    }
+
+    const targets = {
+      live:"", example:"bridge-search", auto:"auto", known:"pcm", search:"search", direct:"auto", bridge:"bridge-search",
+      distance:"search", rules:"shared", blocked:"", run:"auto", again:"", layout:"auto", basic:"bridge-search", boris:"boris",
+      lookup:"bridge-933", memory:"ler", ft:"boris", save:"ler",
+    };
+    function examples() {
+      return {
+        "":tr("開啟工作區","Open app"), pcm:tr("查詢 PCM library","Browse PCM library"),
+        "bridge-933":tr("開啟自適應解碼範例","Open adaptive decoder example"),
+        auto:tr("載入 Auto PCM 設定","Load an Auto PCM example"),
+        "bridge-search":tr("載入 8 點合成範例","Load the 8-site example"), search:tr("載入 k = 1 搜尋設定","Load a k = 1 search"),
+        shared:tr("試用 11 顆 qubit 共用範例","Try shared flags on 11 qubits"),
+        boris:tr("開啟 Boris FT 範例","Open the Boris FT example"), ler:tr("開啟 LER 比較範例","Compare memory LER")
+      };
+    }
+    const next = {
+      live:["auto","known","search","example"], example:["live","search","bridge"], auto:["direct","bridge"], known:["direct","bridge"],
+      search:["direct","bridge","distance"], direct:["rules"], bridge:["rules","example","basic","boris"], distance:["run"],
+      rules:["run","distance","direct","bridge"], blocked:["rules","live","run"], run:["layout","blocked"], again:["live","memory"],
+      layout:["basic","boris","again"], basic:["lookup","memory"], boris:["ft","memory","basic"],
+      lookup:["save","memory"], memory:["save","again"], ft:["save","memory"], save:["again","live"]
+    };
+    function routes() {
+      return {
+        all:[tr("全部路徑","All paths"),"live",""],
+        auto:["Auto PCM","auto","live auto direct rules run layout basic lookup memory save"],
+        search:[tr("合成新碼","Synthesis"),"search","example live search direct bridge rules distance run layout basic lookup memory save"],
+        bridge:["Bridge","bridge","example live auto known search bridge rules distance run layout basic lookup memory save"],
+        shared:[tr("共用 flag","Shared flags"),"rules","live known direct rules run layout basic boris lookup memory ft save"],
+        boris:["Boris FT","boris","live known direct rules run layout boris ft memory save"],
+        ler:[tr("比較 LER","Compare LER"),"memory","live known direct rules run layout basic boris memory save"],
+        again:[tr("試下一個","Try another"),"again","live auto known search direct bridge distance rules run blocked layout again"]
+      };
+    }
+    const diagrams = {
+      graph:'<path class="base" d="M31 20H115V84H31ZM31 52H115M73 20V84M31 20L115 84M31 84L115 20"/><g class="fill">'+
+        [20,52,84].flatMap(y => [31,73,115].map(x => '<circle cx="'+x+'" cy="'+y+'" r="6"'+(x===73&&y===52?' class="signal"':'')+'/>')).join("")+
+        '</g><path d="M136 52H161M155 46L161 52L155 58"/><path class="base" d="M189 18H181V86H189 M263 18H271V86H263"/><text x="193" y="38">1 1 0 1 0</text><text x="193" y="57">0 1 1 0 1</text><text x="193" y="76">1 0 1 1 0</text>',
+      bridge:'<path class="base" d="M34 22L100 52L34 82 M266 22L200 52L266 82"/><path d="M100 52H200"/><g class="fill"><circle cx="34" cy="22" r="9"/><circle cx="34" cy="82" r="9"/><circle cx="266" cy="22" r="9"/><circle cx="266" cy="82" r="9"/><circle cx="100" cy="52" r="16"/><circle class="second" cx="200" cy="52" r="16"/></g><text text-anchor="middle"><tspan x="100" y="56">A</tspan><tspan x="200" y="56">B</tspan><tspan x="100" y="89">readout</tspan><tspan x="200" y="89">bridge</tspan></text>',
+      shared:'<path d="M49 29L98 52L49 75" class="base"/><g class="fill"><circle cx="49" cy="29" r="16"/><circle cx="49" cy="75" r="16"/><rect x="82" y="36" rx="6" width="32" height="32" class="second"/></g><text text-anchor="middle"><tspan x="49" y="33">A1</tspan><tspan x="49" y="79">A2</tspan><tspan x="98" y="56">F</tspan></text><path class="base" d="M139 15V88M161 53H273M267 48L273 53L267 58"/><path d="M164 53V32H190V53M236 53V32H262V53"/><path class="second" d="M203 41L212 50L221 41"/><text text-anchor="middle"><tspan x="177" y="24">A1</tspan><tspan x="249" y="24">A2</tspan><tspan x="212" y="73">reset F</tspan></text>',
+      memory:'<path class="base" d="M39 34H277M39 76H277"/><text x="20" y="38">X</text><text x="20" y="80">Z</text>'+
+        [68,125,182,251].map((x,i) => [34,76].map(y => '<rect class="fill '+(i===3?'second':'')+'" x="'+(x-20)+'" y="'+(y-13)+'" width="40" height="26" rx="4"/><text x="'+x+'" y="'+(y+4)+'" text-anchor="middle">'+(i===3?'M':'R'+(i+1))+'</text>').join("")).join(""),
+      circuit:'<path class="base" d="M37 23H275 M37 52H275 M37 81H275"/><text x="16" y="27">D</text><text x="16" y="56">A</text><text x="16" y="85">F</text><path d="M66 23V52 M108 52V81 M150 23V52 M192 52V81"/><g class="signal"><circle cx="66" cy="52" r="4"/><circle cx="108" cy="52" r="4"/><circle cx="150" cy="52" r="4"/><circle cx="192" cy="52" r="4"/></g><circle cx="66" cy="23" r="7"/><circle cx="108" cy="81" r="7"/><circle cx="150" cy="23" r="7"/><circle cx="192" cy="81" r="7"/><path d="M66 16V30 M108 74V88 M150 16V30 M192 74V88"/><rect x="228" y="40" width="38" height="24" rx="4" class="fill"/><rect x="228" y="69" width="38" height="24" rx="4" class="second fill"/><text x="239" y="56">Mx</text><text x="239" y="85">Mz</text>',
+      again:'<path class="base" d="M73 29H228Q252 29 252 52T228 75H74Q49 75 49 52T73 29"/><path d="M143 23L149 29L143 35 M153 69L147 75L153 81"/><rect x="23" y="35" width="63" height="34" class="fill" rx="8"/><rect x="215" y="35" width="60" height="34" class="fill" rx="16"/><text x="40" y="56">Edit</text><text x="234" y="56">Run</text><text x="109" y="94">Try another</text>'
+    };
+    const selection = new URLSearchParams(location.hash.slice(1));
+    let route = Object.hasOwn(routes(),selection.get("path")) ? selection.get("path") : "all";
+    let current = Object.hasOwn(geometry,selection.get("step")) ? selection.get("step") : routes()[route][1];
+    let data;
+    const buttons = new Map();
+    function draw() {
+      const svg = $(".wires");
+      const {x,y,width,height} = svg.getBoundingClientRect();
+      if (!width || !height) return;
+      svg.setAttribute("viewBox", "0 0 "+width+" "+height);
+      const sites = {};
+      for (const [id,button] of buttons) {
+        const r = button.getBoundingClientRect();
+        sites[id] = {x:r.left-x+r.width/2,y:r.top-y+r.height/2,l:r.left-x,r:r.right-x,t:r.top-y,b:r.bottom-y};
+      }
+      const colors = {normal:"edge",conditional:"violet",back:"amber",selected:"green"};
+      const markers = Object.entries(colors).map(([id,color]) =>
+        '<marker id="arrow-'+id+'" orient="auto" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10"><path d="M2 1L8 5L2 9" stroke="var(--'+color+')" stroke-width="1.7" fill="none"/></marker>'
+      ).join("");
+      const paths = [], active = new Set(routes()[route][2].split(" "));
+      const edge = (from,to,points,kind="normal") => {
+        const lit = route === "all" ? "" : active.has(from) && active.has(to) ? "emphasis" : "dim";
+        const head = lit === "emphasis" && kind === "normal" ? "selected" : kind;
+        // Round only the orthogonal bends. Endpoints and heads stay outside each node.
+        const [first,...rest] = points;
+        const approach = (p,q) => [0,1].map(i=>p[i]+Math.sign(q[i]-p[i])*Math.min(6,Math.abs(q[i]-p[i])/2));
+        let d="M"+first.join(" ");
+        rest.forEach((p,i)=>{
+          if (i===rest.length-1) d+=" L"+p.join(" ");
+          else d+=" L"+approach(p,points[i]).join(" ")+" Q"+p.join(" ")+" "+approach(p,rest[i+1]).join(" ");
+        });
+        paths.push({lit,html:'<path data-edge="'+from+'-'+to+'" class="edge '+kind+' '+lit+'" d="'+d+'" marker-end="url(#arrow-'+head+')"/>'});
+      };
+      const down = (from,to,kind="normal") => {
+        const a=sites[from], b=sites[to], mid=(a.b+b.t)/2;
+        edge(from,to,[[a.x,a.b+4],...(Math.abs(a.x-b.x)>1?[[a.x,mid],[b.x,mid]]:[]),[b.x,b.t-5]],kind);
+      };
+      const left = (from,to,kind) => {
+        const a=sites[from], b=sites[to];
+        if (a.l-b.r>12) edge(from,to,[[a.l+1,a.y],[b.r+2,b.y]],kind);
+        else edge(from,to,[[a.l,a.y],[b.r+1,b.y]],kind);
+      };
+      left("example","live","normal");
+      for (const goal of ["auto","known","search"]) down("live",goal);
+      for (const source of ["auto","known","search"]) for (const goal of ["direct","bridge"]) down(source,goal);
+      for (const source of ["direct","bridge"]) down(source,"rules");
+      down("rules","run");
+      down("rules","distance","conditional");
+      left("distance","run","conditional");
+      left("run","blocked","back");
+      down("run","layout");
+      left("layout","again","back");
+      const {example,live,again,blocked} = sites;
+      const lane = Math.min(16,(width-example.r)*.48);
+      for (const [id,node] of Object.entries({blocked,again})) {
+        edge(id,"live",[[node.l-3,node.y],[lane,node.y],[lane,live.y],[live.l-5,live.y]],"back");
+      }
+      down("layout","basic"); down("layout","boris","conditional");
+      down("basic","lookup"); down("basic","memory");
+      down("boris","memory","conditional"); down("boris","ft","conditional");
+      for (const source of ["lookup","memory","ft"]) down(source,"save");
+      svg.innerHTML = "<defs>"+markers+"</defs>"+paths.sort((a,b)=>Number(b.lit==="dim")-Number(a.lit==="dim")).map(p=>p.html).join("");
+    }
+
+    function remember() {
+      const view = new URL(location.href);
+      if(en) view.searchParams.set("lang","en"); else view.searchParams.delete("lang");
+      view.hash = route==="all" && current==="live" ? "" : new URLSearchParams({path:route,step:current}).toString();
+      try { history.replaceState(null,"",view); } catch (_) { /* Some offline viewers block history changes. */ }
+    }
+    function show(id, open=false) {
+      current=id;
+      const [label, , title, ...steps] = data[id];
+      const row=geometry[id][0];
+      $("#stage").textContent = row === 1 ? "01  /  "+tr("從硬體開始","Get started") :
+        row <= 3 ? "02  /  "+tr("任務與路徑","Task & routing") :
+        row <= 5 ? "03  /  "+tr("放置","Placement") :
+        row === 6 ? "04  /  "+tr("檢視與再跑","Inspect & retry") :
+        row === 7 ? "05  /  "+tr("量測方法","Protocol") :
+        row === 8 ? "06  /  "+tr("解碼與實驗","Decoding & memory") : "07  /  "+tr("輸出","Export");
+      $("#title").textContent = title;
+      $("#note").textContent = steps.pop();
+      $("#instructions").replaceChildren(...steps.map(t=>elt("li",t)));
+      $("#commands").hidden = id !== "example";
+      $("#commands").open = false;
+      $("#commands summary").textContent = tr("查看 CLI 指令","Show CLI commands");
+      $("#requires").textContent = tr("需要支援 Bridge 的 EasyQECC CLI 與 easyqecc-circuit。先下載圖檔，再從同一個資料夾執行。",
+        "Use a bridge-enabled EasyQECC CLI and easyqecc-circuit. Download the graph and run these commands from its folder.");
+      $("#chain").href = "data:text/plain;charset=utf-8," + encodeURIComponent("# name: bridge-chain\n# Two end hubs and a middle hub with their own leaves.\n# xy 0 0 0\n# xy 1 0 2\n# xy 2 2 0\n# xy 3 4 0\n# xy 4 4 2\n# xy 5 1 1\n# xy 6 2 1\n# xy 7 3 1\n0 5\n1 5\n2 6\n3 7\n4 7\n5 6\n6 7\n");
+      $("#chain").textContent = tr("下載 bridge-chain.el","Download bridge-chain.el");
+      const art = ({example:"bridge",bridge:"bridge",lookup:"bridge",rules:"shared",basic:"circuit",boris:"circuit",
+        ft:"circuit",memory:"memory",save:"memory",blocked:"again",again:"again",run:"again"})[id] || "graph";
+      $("#diagram").innerHTML = '<svg viewBox="0 0 300 104">'+diagrams[art]+'</svg>';
+      const example = targets[id];
+      const launch = $("#launch");
+      launch.href=link(example === "pcm" ? "pcm/" : example ? "?example="+example : "");
+      launch.textContent=examples()[example]+" ↗";
+      $(".next").replaceChildren(elt("span",tr("接著可以","Explore next")));
+      for(const goal of next[id]) {
+        const button=elt("button",data[goal][0]+" →",$(".next"));
+        button.type="button";
+        button.dataset.goal=goal;
+        button.onclick=()=>{
+          if (route!=="all" && !routes()[route][2].split(" ").includes(goal)) pick("all",goal);
+          else show(goal,true);
+          if (!dialog.open) {
+            buttons.get(goal).focus({preventScroll:true});
+            buttons.get(goal).scrollIntoView({block:"nearest"});
+          }
+        };
+      }
+      for(const [key,button] of buttons) button.setAttribute("aria-pressed",String(key===current));
+      $("#quick").textContent=tr("查看步驟 · ","Instructions · ")+label+" ↗";
+      if (open && phone.matches) {
+        if (!dialog.open) {
+          dialog.append(detail);
+          dialog.showModal();
+        }
+        dialog.scrollTop=0;
+        $("#close").focus({preventScroll:true});
+      }
+      if (!phone.matches && open) {
+        const bounds = $(".inspector").getBoundingClientRect();
+        if (bounds.top < 0 || bounds.top > innerHeight-120) $(".inspector").scrollIntoView({block:"nearest"});
+      }
+      $("#announce").textContent=title;
+      remember();
+    }
+    function pick(key, focus = routes()[key][1]) {
+      route=key;
+      for(const b of all("[data-path]")) b.setAttribute("aria-pressed",String(b.dataset.path===route));
+      const active = new Set(routes()[key][2].split(" "));
+      for(const [id,button] of buttons) {
+        button.classList.toggle("lit",key!=="all" && active.has(id));
+        button.classList.toggle("dim",key!=="all" && !active.has(id));
+      }
+      draw();
+      show(focus);
+    }
+    function printGuide() {
+      const container=$("#printDetails");
+      container.replaceChildren();
+      const headings=[tr("選擇來源與任務","Choose a source and task"),tr("設定硬體與切換方案","Placement and retry"),tr("電路、解碼與輸出","Circuits, decoding and export")];
+      let page;
+      Object.entries(data).forEach(([id,[label, , title, ...steps]],n)=>{
+        if(n===0 || n===6 || n===12) {
+          page=elt("section","",container);
+          elt("h2","EasyQECC · "+headings[n/6],page);
+        }
+        const part=elt("article","",page);
+        elt("h3",label===title ? title : label+" · "+title,part);
+        const note=steps.pop(), list=elt("ol","",part);
+        for(const step of steps) elt("li",step,list);
+        elt("p",note,part);
+      });
+    }
+    function render() {
+      data=guide();
+      document.documentElement.lang=en?"en":"zh-Hant";
+      document.title=tr("操作流程圖","Workflow")+" · EasyQECC";
+      $("h1").textContent=tr("操作流程圖","Workflow");
+      $("#language").textContent=tr("English","繁體中文");
+      $(".download span").textContent=tr("下載 HTML","Save HTML");
+      $(".download").setAttribute("aria-label",$(".download span").textContent);
+      $(".download").hidden=location.protocol==="file:";
+      $("#print span").textContent=tr("列印 / PDF","Print / PDF");
+      $(".open span").textContent=tr("開啟工作區","Open app");
+      const legend=tr(["操作方向","符合條件","調整再跑"],["Next step","If eligible","Retry"]);
+      all(".legend span").forEach((l,i)=>l.lastChild.textContent=legend[i]);
+      $(".modes").setAttribute("aria-label",tr("選擇操作路徑","Highlight a path"));
+      $(".inspector").setAttribute("aria-label",tr("操作說明","Instructions"));
+      $("#close").setAttribute("aria-label",tr("關閉","Close"));
+      $("#help").textContent=tr("點選節點看操作步驟，上方選項可以標出整條路徑。範例會在新分頁開啟。","Select any step for instructions. Use the choices above to trace a path. Examples open in a new tab.");
+      $("#hint").textContent=tr("點選節點看操作說明。範例會在新分頁開啟。","Select a step for instructions. Examples open in a new tab.");
+      chart.setAttribute("aria-label",tr("功能流程圖","Interactive workflow"));
+      $(".modes").replaceChildren();
+      for(const [id,[text]] of Object.entries(routes())) {
+        const b=elt("button",text,$(".modes"));
+        b.type="button";
+        b.dataset.path=id;
+        b.onclick=()=>pick(id);
+      }
+      for(const [id,[row,a,b,kind,symbol]] of Object.entries(geometry)) {
+        let btn=buttons.get(id);
+        if(!btn) {
+          btn=elt("button","",chart);
+          btn.type="button";
+          btn.dataset.id=id;
+          btn.style.gridArea=row+" / "+a+" / auto / "+b;
+          btn.setAttribute("aria-controls","detail");
+          btn.onclick=()=>{
+            if (btn.classList.contains("dim")) pick("all",id);
+            show(id,true);
+          };
+          buttons.set(id,btn);
+        }
+        btn.className="step "+kind;
+        btn.innerHTML=icon(symbol);
+        const text=elt("span","",btn);
+        elt("b",data[id][0],text);
+        elt("small",data[id][1],text);
+      }
+      printGuide();
+      pick(route,current);
+    }
+    for(const a of all("[data-open]")) a.href=link(a.dataset.open);
+    $("#language").onclick=()=>{ en=!en; render(); };
+    $("#print").onclick=()=>window.print();
+    $("#quick").onclick=()=>show(current,true);
+    $("#close").onclick=()=>dialog.close();
+    dialog.addEventListener("click",e=>{if(e.target===dialog)dialog.close();});
+    function restorePanel() {
+      if(dialog.open) dialog.close();
+      $(".inspector").prepend(detail);
+    }
+    dialog.addEventListener("close",()=>{if(!dialog.open) restorePanel();});
+    phone.addEventListener("change",()=>{ if(!phone.matches)restorePanel(); draw(); });
+    addEventListener("beforeprint",()=>{ restorePanel(); draw(); });
+    addEventListener("afterprint",draw);
+    render();
+    new ResizeObserver(draw).observe(chart);
+    if (document.fonts) document.fonts.ready.then(draw);
+  </script>
+</body>
+</html>

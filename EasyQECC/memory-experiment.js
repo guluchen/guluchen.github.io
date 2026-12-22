@@ -1,12 +1,12 @@
-import { extractionCircuit } from "./syndrome-circuit.js?v=20261222-bridge1";
-import { borisGraph, request, supportsBoris } from "./boris-protocol.js?v=20261222-ler2";
+import { extractionCircuit } from "./syndrome-circuit.js?v=20261222-flow2";
+import { borisGraph, borisUnavailable, directLayout, request } from "./boris-protocol.js?v=20261222-flow2";
 
 export const basicId = "basic-syndrome-extraction";
 export const borisId = "boris-ft";
 
 // Both protocols use the same *physical location* error probability. Build
 // from the original placement. The Boris overlay can reserve additional wires.
-export async function compareMemory(context, settings, signal, run = request) {
+export async function compareMemory(context, settings, signal, run = request, onPartial) {
   const { layout, graph, graphEl, orders, boris } = context;
   const { p, shots } = settings;
   if (!(p >= 0 && p <= 1) || !Number.isFinite(p)) throw new Error("Use a probability from 0 to 1.");
@@ -24,8 +24,9 @@ export async function compareMemory(context, settings, signal, run = request) {
       if (id === basicId) {
         input = { protocol: basicId, circuit };
       } else {
-        if (!supportsBoris({ layout })) throw new Error("Requires a direct CSS placement with X and Z checks.");
-        const setup = { layout, graph: borisGraph(graph, graphEl()), orders };
+        const reason = borisUnavailable(layout);
+        if (reason) throw new Error(reason);
+        const setup = { layout: directLayout(layout), graph: borisGraph(graph, graphEl()), orders };
         const checked = boris ?? await run(setup, signal);
         if (!checked.mapping.ok) throw new Error(checked.mapping.reason || "No physical flag placement.");
         if (!checked.verified && !checked.fallback) throw new Error("Fault verification failed.");
@@ -61,10 +62,24 @@ export async function compareMemory(context, settings, signal, run = request) {
     return runs;
   }
 
-  // At most two workers at a time. A failed Boris placement still leaves
-  // the Basic measurements available on this graph.
-  const runs = (await Promise.all([experiment(basicId), experiment(borisId)])).flat();
-  return { schema: "EasyQECC-memory-comparison-v1", runs, unavailable };
+  // Publish complete X/Z pairs independently. Preserve a deterministic
+  // Basic-then-Boris export order no matter which finishes first.
+  const ids = [basicId, borisId];
+  const completed = new Map();
+  const snapshot = () => ({
+    schema: "EasyQECC-memory-comparison-v1",
+    runs: ids.flatMap(id => completed.get(id) || []),
+    unavailable: { ...unavailable },
+  });
+  await Promise.all(ids.map(async id => {
+    const pair = await experiment(id);
+    signal.throwIfAborted();
+    completed.set(id, pair);
+    if (pair.length && completed.size === 1) {
+      onPartial?.(snapshot(), ids.find(other => other !== id));
+    }
+  }));
+  return snapshot();
 }
 
 export function resources(report, request) {
@@ -73,11 +88,12 @@ export function resources(report, request) {
     return { qubits: report.wires.length, flags: flags.size, layers: report.layers_per_round };
   }
   const { X, Z } = report.circuit;
-  const reserved = request.layout.flags_of_stab;
-  const used = report.mapping.flags_of_stab;
-  const extra = used.flatMap((flags, i) => flags.filter(v => !reserved[i].includes(v)));
-  return { qubits: new Set(report.mapping.wires).size, flags: used.flat().length,
-    extra: extra.length, layers: 4 + X.layers.length + Z.layers.length };
+  const reserved = new Set(request.layout.flags_of_stab.flat());
+  const used = new Set(report.mapping.flags_of_stab.flat());
+  const extra = [...used].filter(v => !reserved.has(v));
+  const depth = block => 2 * (block.batches?.length ?? 1) + block.layers.length;
+  return { qubits: new Set(report.mapping.wires).size, flags: used.size,
+    extra: extra.length, layers: depth(X) + depth(Z) };
 }
 
 export function wilson(logical, shots) {

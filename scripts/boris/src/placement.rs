@@ -5,8 +5,22 @@ use super::flags::Flag;
 use super::hardware::{Hardware, Placement};
 use super::{Request, Sectors};
 use anyhow::{bail, ensure, Context, Result};
-use serde_json::{json, Value};
+use serde::Serialize;
+use serde_json::Value;
 use std::collections::HashSet;
+
+#[derive(Serialize)]
+pub(super) struct Mapping {
+    ok: bool,
+    wires: Vec<usize>,
+    physical_ids: Vec<u32>,
+    flags_of_stab: Vec<Vec<usize>>,
+    active_couplers: Vec<(usize, usize)>,
+    /// Index by a virtual circuit wire to get its compact Stim qubit.
+    pub stim_wires: Vec<usize>,
+    /// Index by a Stim qubit to get the original graph vertex.
+    stim_vertices: Vec<usize>,
+}
 
 pub(super) struct Code {
     pub n: usize,
@@ -73,17 +87,49 @@ impl Code {
         }
         let value = document.get("layout").unwrap_or(document);
         ensure!(
-            value.get("bridge_of_stab").is_none_or(Value::is_null)
-                && value.get("bridge_profile").is_none_or(Value::is_null),
+            value.get("bridge_profile").is_none_or(Value::is_null),
             "Boris FT protocol requires direct single-ancilla checks"
         );
-        let layout: Placement = serde::Deserialize::deserialize(value)?;
+        let mut layout: Placement = serde::Deserialize::deserialize(value)?;
+        if let Some(policy) = document.pointer("/params/distinct_ancilla") {
+            let distinct = policy
+                .as_bool()
+                .context("Invalid distinct_ancilla policy")?;
+            ensure!(
+                layout.distinct_ancilla.is_none_or(|d| d == distinct),
+                "Conflicting placement policies"
+            );
+            layout.distinct_ancilla = Some(distinct);
+        }
         let graph = Hardware::build(
             req.graph
                 .as_ref()
                 .context("A placement requires its hardware graph")?,
         )?;
         layout.validate(&graph)?;
+        // Bridge-enabled solvers can return an entirely direct witness. Check
+        // each physical control before treating that case as a direct layout.
+        if let Some(routes) = value.get("bridge_of_stab").filter(|v| !v.is_null()) {
+            let routes = routes.as_array().context("Expected bridge routes")?;
+            ensure!(
+                routes.len() == layout.m,
+                "Incorrect number of bridge routes"
+            );
+            for (i, route) in routes.iter().enumerate() {
+                let root = layout.ancilla_of_stab[i];
+                let terms = layout
+                    .data_of_qubit
+                    .iter()
+                    .filter(|&&v| layout.h_x[i][v] != 0 || layout.h_z[i][v] != 0)
+                    .count();
+                ensure!(
+                    route["members"] == serde_json::json!([root])
+                        && route["edges"] == serde_json::json!([])
+                        && route["controls"] == serde_json::json!(vec![root; terms]),
+                    "Boris FT protocol requires direct single-ancilla checks"
+                );
+            }
+        }
         let mut rows = Sectors::<Vec<Bits>>::default();
         let mut indices = Sectors::<Vec<usize>>::default();
         let n = layout.n;
@@ -128,10 +174,11 @@ impl Code {
         })
     }
 
-    pub fn mapping(&self, flags: &Sectors<Vec<Flag>>) -> Result<Value> {
+    pub fn mapping(&self, flags: &Sectors<Vec<Flag>>) -> Result<Option<Mapping>> {
         let Some((graph, layout)) = &self.device else {
-            return Ok(Value::Null);
+            return Ok(None);
         };
+        let shared = layout.distinct_ancilla == Some(false);
         let mut placed = layout.clone();
         let mut taken = layout.data.iter().map(|&b| b != 0).collect::<Vec<_>>();
         let mut wires = layout.data_of_qubit.clone();
@@ -139,17 +186,19 @@ impl Code {
             let mut batch = HashSet::new();
             for &i in rows {
                 let a = layout.ancilla_of_stab[i];
-                ensure!(batch.insert(a),
+                ensure!(shared || batch.insert(a),
                     "Two checks in the same sector share v{}. Run with Distinct ancillas for this schedule",
                     graph.id_at(a));
                 wires.push(a);
                 taken[a] = true;
             }
         }
-        // Keep reserved sites with their owners. Unneeded reservations
-        // remain idle. Additional flags must use exclusive free neighbors.
-        for &f in layout.flags_of_stab.iter().flatten() {
-            taken[f] = true;
+        // In serial mode all reservations remain available to other checks.
+        // Data and syndrome sites stay unavailable throughout the round.
+        if !shared {
+            for &f in layout.flags_of_stab.iter().flatten() {
+                taken[f] = true;
+            }
         }
         let flag_rows: Vec<_> = flags
             .x
@@ -165,10 +214,14 @@ impl Code {
         for (i, fs) in placed.flags_of_stab.iter_mut().enumerate() {
             fs.truncate(need[i]);
             let a = layout.ancilla_of_stab[i];
-            let available = graph.neighbors(a).iter().filter(|&&v| !taken[v]).count();
+            let available = graph
+                .neighbors(a)
+                .iter()
+                .filter(|&&v| !taken[v] && !fs.contains(&v))
+                .count();
             ensure!(
                 available + fs.len() >= need[i],
-                "S{} needs {} exclusive flag sites next to v{}. Only {} available",
+                "S{} needs {} flag sites next to v{}. Only {} available",
                 i + 1,
                 need[i],
                 graph.id_at(a),
@@ -179,25 +232,32 @@ impl Code {
             }
         }
         missing.sort_by_key(|&i| graph.neighbors(placed.ancilla_of_stab[i]).len());
-        let mut owner = vec![None; taken.len()];
-        for &i in &missing {
+        if shared {
             ensure!(
-                augment(i, &placed, graph, &mut owner, &mut taken.clone()),
-                "There are not enough distinct neighbors for all requested flags"
+                assign_shared(&mut placed, graph, &taken, &missing, 0),
+                "No serial flag assignment satisfies the coupling constraints"
             );
-        }
-        // Matching solves the ordinary graph case. If simultaneous optional
-        // edges conflict, search the remaining admissible assignments.
-        let reserved = placed.flags_of_stab.clone();
-        for (v, i) in owner.into_iter().enumerate() {
-            if let Some(i) = i {
-                placed.flags_of_stab[i].push(v);
+        } else {
+            let mut owner = vec![None; taken.len()];
+            for &i in &missing {
+                ensure!(
+                    augment(i, &placed, graph, &mut owner, &mut taken.clone()),
+                    "There are not enough distinct neighbors for all requested flags"
+                );
             }
-        }
-        if placed.activated_edges(graph).is_err() {
-            placed.flags_of_stab = reserved;
-            ensure!(assign(&mut placed, graph, &mut taken, &missing),
+            // Matching solves the ordinary graph case. If simultaneous optional
+            // edges conflict, search the remaining admissible assignments.
+            let reserved = placed.flags_of_stab.clone();
+            for (v, i) in owner.into_iter().enumerate() {
+                if let Some(i) = i {
+                    placed.flags_of_stab[i].push(v);
+                }
+            }
+            if placed.activated_edges(graph).is_err() {
+                placed.flags_of_stab = reserved;
+                ensure!(assign(&mut placed, graph, &mut taken, &missing),
                     "No joint assignment of exclusive flag neighbors satisfies the coupling constraints");
+            }
         }
         placed.validate(graph)?;
         let mut next = vec![0; layout.m];
@@ -207,9 +267,54 @@ impl Code {
         }
         let ids = wires.iter().map(|&v| graph.id_at(v)).collect::<Vec<_>>();
         let active = placed.activated_edges(graph)?;
-        Ok(json!({"ok":true, "wires":wires,"physical_ids":ids,
-            "flags_of_stab":placed.flags_of_stab, "active_couplers":active}))
+        let mut index = vec![None; taken.len()];
+        let mut stim_vertices = vec![];
+        let mut stim_wires = vec![];
+        for &vertex in &wires {
+            let q = index[vertex].get_or_insert_with(|| {
+                stim_vertices.push(vertex);
+                stim_vertices.len() - 1
+            });
+            stim_wires.push(*q);
+        }
+        Ok(Some(Mapping {
+            ok: true,
+            wires,
+            physical_ids: ids,
+            flags_of_stab: placed.flags_of_stab,
+            active_couplers: active,
+            stim_wires,
+            stim_vertices,
+        }))
     }
+}
+
+// The missing slots for each row are contiguous. Visit combinations in
+// increasing order to avoid permuting interchangeable slots. AMO groups
+// constrain the entire hardware configuration, including across batches.
+fn assign_shared(
+    layout: &mut Placement,
+    g: &Hardware,
+    busy: &[bool],
+    todo: &[usize],
+    start: usize,
+) -> bool {
+    let Some((&i, more)) = todo.split_first() else {
+        return true;
+    };
+    let neighbors = g.neighbors(layout.ancilla_of_stab[i]);
+    for (j, &v) in neighbors.iter().enumerate().skip(start) {
+        if busy[v] || layout.flags_of_stab[i].contains(&v) {
+            continue;
+        }
+        layout.flags_of_stab[i].push(v);
+        let next = if more.first() == Some(&i) { j + 1 } else { 0 };
+        if layout.activated_edges(g).is_ok() && assign_shared(layout, g, busy, more, next) {
+            return true;
+        }
+        layout.flags_of_stab[i].pop();
+    }
+    false
 }
 
 fn augment(

@@ -1,5 +1,5 @@
-//! One parallel round is an X block followed by a Z block. All qubit
-//! indices here are circuit wires. The hardware map is kept separately.
+//! X then Z extraction. Each sector is split only when physical qubits
+//! alias. The report retains virtual wires, Stim uses compact physical wires.
 use super::binary::{indices, Bits};
 use super::decoder::Decoder;
 use super::events::{sequence, Target};
@@ -10,12 +10,29 @@ use crate::Basis;
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::fmt::Write;
+
+/// Indices into one sector's check and interval lists. Layers are a
+/// half-open range in the sector's flattened CNOT schedule.
+#[derive(Serialize, Default)]
+struct Batch {
+    checks: Vec<usize>,
+    flags: Vec<usize>,
+    start: usize,
+    end: usize,
+}
+
+fn single_batch(batches: &[Batch]) -> bool {
+    batches.len() == 1
+}
 
 #[derive(Serialize)]
 pub(super) struct Block {
     ancillas: Vec<usize>,
     flags: Vec<usize>,
+    #[serde(skip_serializing_if = "single_batch")]
+    batches: Vec<Batch>,
     // (control, target, sector-local check)
     layers: Vec<Vec<(usize, usize, usize)>>,
 }
@@ -27,37 +44,71 @@ impl Block {
         flags: &[Flag],
         start: usize,
         flag_start: usize,
+        wires: &[usize],
     ) -> Self {
         let ancillas: Vec<_> = (start..start + order.len()).collect();
         let fq: Vec<_> = (flag_start..flag_start + flags.len()).collect();
         let mut layers: Vec<Vec<(usize, usize, usize)>> = vec![];
-        for (i, row) in order.iter().enumerate() {
-            let a = ancillas[i];
-            let mut l = 0;
-            for target in sequence(i, row, flags) {
-                let q = match target {
-                    Target::Data(q) => q,
-                    Target::Open(k) | Target::Close(k) => fq[k],
-                };
-                while l < layers.len()
-                    && layers[l]
-                        .iter()
-                        .any(|&(u, v, _)| u == q || v == q || u == a || v == a)
-                {
+        // Keep a check together from reset through measurement. First-fit
+        // packs disjoint checks into the same batch, independent of data
+        // collisions which are handled one CNOT layer at a time below.
+        let mut occupied: Vec<HashSet<usize>> = vec![];
+        let mut batches: Vec<Batch> = vec![];
+        for (i, &a) in ancillas.iter().enumerate() {
+            let ids: Vec<_> = flags
+                .iter()
+                .enumerate()
+                .filter_map(|(k, f)| (f.0 == i).then_some(k))
+                .collect();
+            let mut sites = vec![wires[a]];
+            sites.extend(ids.iter().map(|&k| wires[fq[k]]));
+            let index = occupied
+                .iter()
+                .position(|used| sites.iter().all(|q| !used.contains(q)))
+                .unwrap_or_else(|| {
+                    occupied.push(HashSet::new());
+                    batches.push(Batch::default());
+                    batches.len() - 1
+                });
+            occupied[index].extend(sites);
+            batches[index].checks.push(i);
+            batches[index].flags.extend(ids);
+        }
+        for batch in &mut batches {
+            batch.start = layers.len();
+            // Preserve the user-supplied order of interval bits.
+            batch.flags.sort_unstable();
+            for &i in &batch.checks {
+                let row = &order[i];
+                let a = ancillas[i];
+                let mut l = batch.start;
+                for target in sequence(i, row, flags) {
+                    let q = match target {
+                        Target::Data(q) => q,
+                        Target::Open(k) | Target::Close(k) => fq[k],
+                    };
+                    while l < layers.len()
+                        && layers[l]
+                            .iter()
+                            .any(|&(u, v, _)| u == q || v == q || u == a || v == a)
+                    {
+                        l += 1;
+                    }
+                    if l == layers.len() {
+                        layers.push(vec![]);
+                    }
+                    layers[l].push(if kind == Basis::X {
+                        (a, q, i)
+                    } else {
+                        (q, a, i)
+                    });
                     l += 1;
                 }
-                if l == layers.len() {
-                    layers.push(vec![]);
-                }
-                layers[l].push(if kind == Basis::X {
-                    (a, q, i)
-                } else {
-                    (q, a, i)
-                });
-                l += 1;
             }
+            batch.end = layers.len();
         }
         Self {
+            batches,
             ancillas,
             flags: fq,
             layers,
@@ -69,16 +120,18 @@ pub(super) fn schedule(
     n: usize,
     order: &Sectors<Vec<Vec<usize>>>,
     flags: &Sectors<Vec<Flag>>,
+    wires: &[usize],
 ) -> Sectors<Block> {
     let first_flag = n + order.x.len() + order.z.len();
     Sectors {
-        x: Block::new(Basis::X, &order.x, &flags.x, n, first_flag),
+        x: Block::new(Basis::X, &order.x, &flags.x, n, first_flag, wires),
         z: Block::new(
             Basis::Z,
             &order.z,
             &flags.z,
             n + order.x.len(),
             first_flag + flags.x.len(),
+            wires,
         ),
     }
 }
@@ -176,6 +229,7 @@ impl Memory {
         &self,
         n: usize,
         blocks: &Sectors<Block>,
+        wires: &[usize],
         rows: &Sectors<Vec<Bits>>,
         logicals: &Sectors<Vec<Bits>>,
         decoder: &mut Decoder<'_>,
@@ -196,74 +250,88 @@ impl Memory {
             Basis::Z
         };
         let data = (0..n).collect::<Vec<_>>();
-        let nwire = n
-            + blocks.x.ancillas.len()
-            + blocks.z.ancillas.len()
-            + blocks.x.flags.len()
-            + blocks.z.flags.len();
+        let nwire = wires.iter().max().unwrap() + 1;
         let mut stim = Stim::new(self.p, self.sample.as_ref().map(|_| Program::new(sector)));
         stim.reset(basis == Basis::X, &data);
         stim.tick();
         let mut syn_det = vec![];
         let mut flag_det = vec![];
-        let mut last = None;
+        let mut last: Option<Vec<usize>> = None;
         for _ in 0..self.rounds {
-            let mut records = (0, 0);
+            let mut records = (vec![], vec![]);
             for kind in [Basis::X, Basis::Z] {
                 let b = blocks.get(kind);
                 let is_x = kind == Basis::X;
-                stim.reset(is_x, &b.ancillas);
-                stim.reset(!is_x, &b.flags);
-                if idle {
-                    stim.gate("DEPOLARIZE1", &data, true);
-                }
-                stim.tick();
-                for layer in &b.layers {
-                    let active = layer
+                let mut anc = vec![0; b.ancillas.len()];
+                let mut flags = vec![0; b.flags.len()];
+                for batch in &b.batches {
+                    let aq = batch
+                        .checks
                         .iter()
-                        .flat_map(|&(a, b, _)| [a, b])
+                        .map(|&i| wires[b.ancillas[i]])
                         .collect::<Vec<_>>();
-                    stim.gate("CX", &active, false);
-                    stim.gate("DEPOLARIZE2", &active, true);
+                    let fq = batch
+                        .flags
+                        .iter()
+                        .map(|&k| wires[b.flags[k]])
+                        .collect::<Vec<_>>();
+                    stim.reset(is_x, &aq);
+                    stim.reset(!is_x, &fq);
                     if idle {
-                        let others = data
+                        stim.gate("DEPOLARIZE1", &data, true);
+                    }
+                    stim.tick();
+                    for layer in &b.layers[batch.start..batch.end] {
+                        let active = layer
                             .iter()
-                            .chain(&b.ancillas)
-                            .chain(&b.flags)
-                            .filter(|v| !active.contains(v))
-                            .copied()
+                            .flat_map(|&(a, b, _)| [wires[a], wires[b]])
                             .collect::<Vec<_>>();
-                        stim.gate("DEPOLARIZE1", &others, true);
+                        stim.gate("CX", &active, false);
+                        stim.gate("DEPOLARIZE2", &active, true);
+                        if idle {
+                            let others = data
+                                .iter()
+                                .chain(&aq)
+                                .chain(&fq)
+                                .filter(|v| !active.contains(v))
+                                .copied()
+                                .collect::<Vec<_>>();
+                            stim.gate("DEPOLARIZE1", &others, true);
+                        }
+                        stim.tick();
+                    }
+                    let a0 = stim.measure(is_x, &aq);
+                    let f0 = stim.measure(!is_x, &fq);
+                    for (j, &i) in batch.checks.iter().enumerate() {
+                        anc[i] = a0 + j;
+                    }
+                    for (j, &k) in batch.flags.iter().enumerate() {
+                        flags[k] = f0 + j;
+                    }
+                    if idle {
+                        stim.gate("DEPOLARIZE1", &data, true);
                     }
                     stim.tick();
                 }
-                let anc = stim.measure(is_x, &b.ancillas);
-                let flags = stim.measure(!is_x, &b.flags);
-                if kind == basis {
-                    records.0 = anc;
-                }
-                if kind == sector {
-                    records.1 = flags;
-                }
-                if idle {
-                    stim.gate("DEPOLARIZE1", &data, true);
-                }
-                stim.tick();
-                let ds = (0..b.flags.len())
-                    .map(|i| stim.detector(&[flags + i]))
+                let ds = flags
+                    .iter()
+                    .map(|&r| stim.detector(&[r]))
                     .collect::<Vec<_>>();
                 if kind == sector {
                     flag_det.push(ds);
+                    records.1 = flags;
                 }
                 if kind == basis {
                     syn_det.push(
-                        (0..b.ancillas.len())
-                            .map(|i| match last {
-                                Some(prev) => stim.detector(&[anc + i, prev + i]),
-                                None => stim.detector(&[anc + i]),
+                        anc.iter()
+                            .enumerate()
+                            .map(|(i, &r)| match &last {
+                                Some(prev) => stim.detector(&[r, prev[i]]),
+                                None => stim.detector(&[r]),
                             })
                             .collect::<Vec<_>>(),
                     );
+                    records.0 = anc.clone();
                     last = Some(anc);
                 }
             }
@@ -277,7 +345,7 @@ impl Memory {
         let mut final_det = vec![];
         for (j, &v) in rows.get(basis).iter().enumerate() {
             let mut refs = readout(v);
-            refs.push(last + j);
+            refs.push(last[j]);
             final_det.push(stim.detector(&refs));
         }
         for (i, &v) in logicals.get(basis).iter().enumerate() {

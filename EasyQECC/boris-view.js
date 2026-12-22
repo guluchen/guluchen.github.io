@@ -58,9 +58,10 @@ export function showBoris({ report, replay, run }, { graph, signal, rebuild }) {
   const on = (id, event, fn) => el(id).addEventListener(event, fn, { signal });
   const click = (id, fn) => on(id, "click", fn);
   const mapping = report.mapping;
-  let revision = 0;
+  let decoding;
   panel.hidden = decoder.hidden = false;
   signal.addEventListener("abort", () => {
+    decoding?.abort();
     panel.hidden = decoder.hidden = true;
     decoder.open = false;
     el("borisTable").replaceChildren();
@@ -77,8 +78,12 @@ export function showBoris({ report, replay, run }, { graph, signal, rebuild }) {
   }));
   const message = el("borisMapping");
   const flags = report.flags.X.length + report.flags.Z.length;
+  const sites = new Set(mapping.flags_of_stab?.flat()).size;
+  const batches = ["X", "Z"].map(k => report.circuit[k].batches?.length ?? 1);
+  const sharing = flags > sites ? ` on ${sites} physical site${sites === 1 ? "" : "s"}` : "";
+  const timing = batches.some(n => n > 1) ? ` · X/Z batches ${batches.join("/")}` : "";
   const mapped = mapping.ok
-    ? `Mapped to ${new Set(mapping.wires).size} qubits · ${flags} interval flag${flags === 1 ? "" : "s"}`
+    ? `Mapped to ${new Set(mapping.wires).size} qubits · ${flags} interval flag${flags === 1 ? "" : "s"}${sharing}${timing}`
     : `Parallel schedule unavailable · ${mapping.reason}`;
   const verified = report.verified ? "" : "FT target missed · ";
   const best = report.fallback?.max_d_ext;
@@ -115,7 +120,8 @@ export function showBoris({ report, replay, run }, { graph, signal, rebuild }) {
   click("borisReset", () => rebuild());
 
   function changed() {
-    revision++;
+    decoding?.abort();
+    decoding = null;
     output.textContent = "";
     output.classList.remove("warning");
     el("borisDecode").disabled = !report.verified;
@@ -156,7 +162,8 @@ export function showBoris({ report, replay, run }, { graph, signal, rebuild }) {
   click("borisSample", sample);
   for (const id of ["borisRounds", "borisAgree", "borisFinal"]) on(id, "input", changed);
   click("borisDecode", async () => {
-    const id = ++revision;
+    decoding?.abort();
+    const task = decoding = new AbortController();
     el("borisDecode").disabled = true;
     output.textContent = "Decoding…";
     output.classList.remove("warning");
@@ -169,17 +176,20 @@ export function showBoris({ report, replay, run }, { graph, signal, rebuild }) {
       const query = { sector: axis.value, agree: Number(el("borisAgree").value), rounds,
         final_syndrome: el("borisFinal").value.trim() || null };
       if (!Number.isSafeInteger(query.agree) || query.agree < 1) throw new Error("Enter a positive agreement count.");
-      const { readouts: [answer] } = await run({ readouts: [query] });
-      if (signal.aborted || revision !== id) return;
+      const { readouts: [answer] } = await run({ readouts: [query] }, task.signal);
+      if (task.signal.aborted) return;
       const prefix = answer.rejected ? "Rejected" : answer.declined ? "Detected · hold frame" : "Frame update";
       output.textContent = `${prefix} · ${paulis(answer.sector, answer.correction)} · ${answer.final}`;
       output.classList.toggle("warning", answer.declined);
     } catch (error) {
-      if (signal.aborted || revision !== id) return;
+      if (task.signal.aborted) return;
       output.classList.add("warning");
       output.textContent = error.message;
     } finally {
-      if (!signal.aborted && revision === id) el("borisDecode").disabled = !report.verified;
+      if (decoding === task) {
+        decoding = null;
+        el("borisDecode").disabled = !report.verified;
+      }
     }
   });
   const status = el("borisStimStatus");

@@ -7,17 +7,16 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=20261222-ler2" />
+  <link rel="stylesheet" href="style.css?v=20261222-flow2" />
   <meta http-equiv="Cache-Control" content="no-cache" />
 </head>
 <body>
   <header class="topbar">
     <h1 class="brand">EasyQECC</h1>
-    <a class="mode-hint" href="pcm/">PCM library</a>
-    <div class="mode-switch" role="group" aria-label="Demo mode">
-      <button type="button" id="modeLive" class="active">Live</button>
-      <button type="button" id="modeStatic">Static</button>
-    </div>
+    <nav class="tool-links" aria-label="Resources">
+      <a class="mode-hint" href="pcm/">PCM library</a>
+      <a class="mode-hint" href="workflow.html" target="_blank" rel="noopener">Workflow ↗</a>
+    </nav>
     <span class="mode-hint" id="modeHint" aria-live="polite">Detecting backend…</span>
     <span id="runBadge" class="run-badge hidden">
       Running
@@ -29,18 +28,22 @@
     <aside class="panel" id="controls">
       <h2>Hardware</h2>
       <div class="actions actions-top" id="liveActions">
-        <button type="button" class="run" id="runBtn">Run</button>
-        <button type="button" class="cancel" id="cancelBtn">Cancel</button>
+        <button type="button" class="run" id="runBtn" disabled>Run</button>
+        <button type="button" class="cancel" id="cancelBtn" disabled>Cancel</button>
+      </div>
+      <div id="runStatusLine" hidden>
+        <span id="runStatus" role="status" aria-live="polite"></span>
+        <span id="runElapsed" aria-hidden="true"></span>
+        <button type="button" class="cancel" id="viewCircuit" hidden>View circuit</button>
       </div>
       <div id="bridgeRunInfo" hidden>
         <div id="bridgeRunStatus" role="status"></div>
         <button class="cancel" type="button" id="bridgeJump" hidden>View placement</button>
       </div>
+      <button class="cancel" type="button" id="retryCatalog" hidden>Retry loading graphs</button>
       <div id="controlsBody">
         <label for="presetSelect" id="selectLabel">Chip / graph</label>
         <select id="presetSelect"></select>
-        <select id="caseSelect" class="hidden" aria-label="Saved case"></select>
-        <p class="mode-hint hidden" id="staticCaseHint">Only saved runs are selectable; other settings are read-only.</p>
 
         <div id="customGraphWrap" class="hidden">
           <label for="customEl">Connectivity (edge list)</label>
@@ -130,15 +133,15 @@
 
         <div id="searchParams" class="hidden">
           <label for="kMin">Minimum logical qubits k</label>
-          <input id="kMin" type="number" min="1" value="1" />
+          <input id="kMin" type="number" required min="1" value="1" />
           <p class="mode-hint">Tried from large k down to this value.</p>
         </div>
         <p class="mode-hint hidden" id="searchMinNHint">Tries [[n,1,d≥3]] with n = 2, 3, … until a layout fits.</p>
         <div id="fixedParams" class="hidden">
           <label for="nFixed">Data qubits n</label>
-          <input id="nFixed" type="number" min="2" value="7" />
+          <input id="nFixed" type="number" required min="2" value="7" />
           <label for="kFixed">Logical qubits k</label>
-          <input id="kFixed" type="number" min="1" value="1" />
+          <input id="kFixed" type="number" required min="1" value="1" />
         </div>
         <div id="placeParams">
           <label for="placeCode">Code to place</label>
@@ -154,18 +157,6 @@
             <option value="examples/matrices/css-15-7-3.pcm">CSS [[15,7,3]]</option>
             <option value="examples/matrices/css-18-1-3.pcm">CSS [[18,1,3]]</option>
           </select>
-          <div class="checks bridge-toggle">
-            <label><input type="checkbox" id="useBridge" /> Use bridge qubits</label>
-          </div>
-          <div id="bridgeParams" class="hidden">
-            <label for="bridgeLimit">Extra bridge qubits per check</label>
-            <select id="bridgeLimit">
-              <option value="1">Up to 1 · 2 ancillas total</option>
-              <option value="2" selected>Up to 2 · 3 ancillas total</option>
-            </select>
-            <p class="mode-hint">Each check can use a connected group or a direct link. Clear Distinct ancillas to reuse qubits after reset.</p>
-            <button type="button" class="cancel" id="bridgeExample">Load [[9,3,3]] on Trihex 36</button>
-          </div>
           <div id="autoPcmParams" class="hidden">
             <div class="auto-limits">
             <div>
@@ -195,38 +186,53 @@
           </div>
         </div>
 
+        <div class="checks bridge-toggle">
+          <label><input type="checkbox" id="useBridge" /> Use bridge qubits</label>
+        </div>
+        <div id="bridgeParams" class="hidden">
+          <label for="bridgeLimit">Extra bridge qubits per check</label>
+          <select id="bridgeLimit">
+            <option value="1">Up to 1 · 2 sites per check</option>
+            <option value="2" selected>Up to 2 · 3 sites per check</option>
+          </select>
+          <p class="mode-hint">Each check can use direct links or a connected group. The limit excludes the readout and any reserved flags.</p>
+          <button type="button" class="cancel" id="bridgeSearchExample">Load 8-site synthesis example</button>
+        </div>
+
         <div class="checks">
           <label><input type="checkbox" id="css" checked /> CSS stabilizers</label>
-          <label><input type="checkbox" id="distinct" checked /> Distinct ancillas</label>
-          <label id="saveCaseLabel"><input type="checkbox" id="saveCase" /> Save result into Static cases</label>
+          <label><input type="checkbox" id="distinct" aria-describedby="sharingHint" checked /> Distinct ancillas</label>
         </div>
 
         <div id="distanceParams">
           <label for="distanceMode">Distance check</label>
           <select id="distanceMode">
             <option value="cegar-distqldpc" selected>d ≥ 3 (DistQLDPC, CSS)</option>
+            <option value="cegar-classic">d ≥ 3 (classic CEGAR)</option>
             <option value="cegar">d ≥ 3 (local CEGAR)</option>
             <option value="exact">d ≥ 3 (eager)</option>
             <option value="strict">Strict (forbid wt≤2 stabilizers)</option>
           </select>
-          <p class="mode-hint">Default uses DistQLDPC MaxSAT on CSS codes (native serve). WASM Live falls back to local CEGAR. Place ignores this.</p>
+          <p class="mode-hint">DistQLDPC uses CSS and the native server. In this browser it falls back to local CEGAR.</p>
         </div>
 
         <label for="fpa">Flags per ancilla (φ)</label>
-        <input id="fpa" type="number" min="0" step="1" value="0" />
-        <p class="mode-hint" id="directFlagHint">Basic reserves φ exclusive neighbors per check (degree ≥ weight + φ). Default 0. Boris may use additional free neighbors if its verified circuit needs them.</p>
-        <p class="mode-hint hidden" id="bridgeFlagHint">φ reserves additional exclusive neighbors of the readout ancilla. Each bridge also returns its own flag bit.</p>
-        <p class="mode-hint">Select Boris after direct CSS placement when both sector distances are 3 or 4. <a href="?example=boris" id="borisExample">Try Boris FT</a> · <a href="?example=ler" id="lerExample">Compare memory LER</a></p>
+        <input id="fpa" type="number" required min="0" step="1" value="0" />
+        <p class="mode-hint" id="directFlagHint">Each check needs φ idle neighbors (degree ≥ weight + φ). Boris may add flags if the placement allows it.</p>
+        <p class="mode-hint hidden" id="bridgeFlagHint">Each readout ancilla needs φ idle neighbors. Bridge measurements produce separate flag bits.</p>
+        <p class="mode-hint" id="sharingHint"></p>
+        <p class="mode-hint">Try a Surface code example. <button type="button" class="example-link" id="borisExample">Try Boris FT</button> · <button type="button" class="example-link" id="lerExample">Compare memory LER</button></p>
 
         <label for="timeout" id="timeoutLabel">Time limit (seconds per size)</label>
-        <input id="timeout" type="number" min="5" value="90" />
-        <p class="mode-hint">Live stops when this budget is hit (no need to Cancel).</p>
+        <input id="timeout" type="number" required min="5" value="90" />
+        <p class="mode-hint">The search stops when it reaches this limit.</p>
       </div>
     </aside>
 
     <section class="stage">
       <div class="stage-head-row">
         <div class="stage-head" id="stageHead">Select a chip to begin</div>
+        <button type="button" class="cancel stage-edit" id="nextRun" hidden>Try another</button>
         <button type="button" class="cancel stage-edit" id="editGraphBtn" hidden>Edit</button>
       </div>
       <section id="syndromeCircuit" class="syndrome-circuit" aria-labelledby="syndromeTitle" hidden>
@@ -242,6 +248,7 @@
             <button id="circuitNext" class="cancel" type="button" aria-label="Next gate">→</button>
           </div>
         </div>
+        <p id="protocolPath" class="mode-hint" hidden></p>
         <p id="ftBuildStatus" class="mode-hint" role="status" hidden></p>
         <details id="memoryPanel" hidden>
           <summary>Memory LER <span>3 rounds + data readout</span></summary>
@@ -297,6 +304,7 @@
           <span id="bridgeRoute"></span>
           <div class="bridge-tools">
             <button class="cancel" type="button" id="bridgeFocus">Fit placement</button>
+            <button class="cancel" type="button" id="bridgeRetry" hidden>Retry decoder</button>
             <button class="cancel" type="button" id="bridgeOpenDecoder" hidden>Open decoder</button>
             <button class="cancel" type="button" id="bridgeDownload">Export circuit JSON</button>
           </div>
@@ -430,6 +438,7 @@
             <option value="data">Single data error</option>
             <option value="circuit">Single circuit fault</option>
           </select>
+          <button id="decoderRetry" class="cancel" type="button" hidden>Retry</button>
           <button id="decoderDownload" class="cancel" type="button">Download CSV</button>
         </div>
         <p id="decoderDescription" class="mode-hint"></p>
@@ -454,10 +463,15 @@
         <h2>Parity checks</h2>
         <p class="mode-hint" id="pcmHint">Qubits & stabilizers indexed 1…n / 1…m</p>
         <pre class="pcm" id="pcm"></pre>
+        <div class="placement-files" role="group" aria-label="Download original solver inputs and result">
+          <button class="cancel" type="button" data-placement-file="el">Graph .el</button>
+          <button class="cancel" type="button" data-placement-file="pcm">Code .pcm</button>
+          <button class="cancel" type="button" data-placement-file="json">Placement JSON</button>
+        </div>
       </div>
     </aside>
   </main>
 
-  <script type="module" src="app.js?v=20261222-ler2"></script>
+  <script type="module" src="app.js?v=20261222-flow2"></script>
 </body>
 </html>

@@ -1,13 +1,13 @@
 /* EasyQECC Live Web Worker: Rust encode WASM + JS CaDiCaL (cadical-wasm). */
 
 import { Cadical, createModule } from "./vendor/cadical-wasm/index.js";
-import { AUTO_PCM, findBestPcm } from "./auto-pcm.js?v=20261222-bridge1";
+import { AUTO_PCM, findBestPcm } from "./auto-pcm.js?v=20261222-flow2";
 import init, {
   setSatBridge,
   runSolve,
   cancelSolve,
   parseGraphEl,
-} from "./pkg/easyqecc_wasm.js";
+} from "./pkg/easyqecc_wasm.js?v=20261222-flow2";
 
 /** From `worker.js?v=…` so the wasm binary URL can be cache-busted with the page. */
 const ASSET_V = new URL(import.meta.url).searchParams.get("v") || "0";

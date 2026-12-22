@@ -1,5 +1,5 @@
-import { basicId, borisId, compareMemory, resources, wilson } from "./memory-experiment.js?v=20261222-ler2";
-import { supportsBoris } from "./boris-protocol.js?v=20261222-ler2";
+import { basicId, borisId, compareMemory, resources, wilson } from "./memory-experiment.js?v=20261222-flow2";
+import { supportsBoris } from "./boris-protocol.js?v=20261222-flow2";
 
 const el = id => document.getElementById(id);
 const names = { [basicId]: "Basic", [borisId]: "Boris FT" };
@@ -91,7 +91,7 @@ function render(experiment) {
   }
   if (boris?.extra) note.push(`Boris uses ${boris.extra} extra flag site${boris.extra === 1 ? "" : "s"} beyond the placement reservations.`);
   else if (boris?.flags) note.push("All Boris flags fit the reserved sites.");
-  if (groups.length > 1) note.push("Basic runs checks in series. Boris runs parallel layers. Idle exposure differs.");
+  if (groups.length > 1) note.push("Basic runs checks in series. Boris groups compatible checks and resets shared sites between batches. Idle exposure differs.");
   if (basic && !basic.css) note.push("Mixed checks use the measured history and final readout. X and Z may probe different logical observables.");
   else note.push("CSS decoding uses two matching syndromes and a final data correction.");
   if (runs.some(r => r.report.memory.sample.rejected)) note.push("Rejected shots are included in the denominator and listed separately below.");
@@ -106,6 +106,7 @@ export function showMemory(context) {
   const form = el("memoryForm");
   let task;
   let result;
+  let pending;
   const paired = supportsBoris(context);
   const title = paired ? "Compare Basic and Boris FT on this placement" : "Run Basic syndrome extraction";
   const note = layout.bridge_profile ? " Only the primary circuit repeats. Adaptive probes are excluded." :
@@ -117,6 +118,7 @@ export function showMemory(context) {
     task?.abort();
     task = null;
     result = null;
+    pending = null;
     el("memoryRun").disabled = false;
     el("memoryStop").hidden = el("memoryResults").hidden = true;
     el("memoryDetails").open = false;
@@ -133,8 +135,20 @@ export function showMemory(context) {
   }, { once: true });
   form.addEventListener("input", clear, { signal });
   el("memoryStop").addEventListener("click", () => {
-    clear();
-    status.textContent = "Stopped.";
+    if (!result?.runs.length || !pending) {
+      clear();
+      status.textContent = "Stopped.";
+      return;
+    }
+    task?.abort();
+    task = null;
+    result.unavailable[pending] = "Stopped before both bases finished.";
+    pending = null;
+    el("memoryRun").disabled = false;
+    el("memoryStop").hidden = true;
+    render(result);
+    status.textContent = "Stopped. Kept the completed X and Z results.";
+    status.classList.remove("warning");
   }, { signal });
   el("memoryExport").addEventListener("click", () => {
     if (result) download("easyqecc-memory.json", JSON.stringify(result, null, 2) + "\n", "application/json");
@@ -150,8 +164,15 @@ export function showMemory(context) {
     el("memoryStop").hidden = false;
     status.textContent = "Sampling X and Z memory…";
     try {
-      const output = await compareMemory(context, { p, shots }, active);
+      const output = await compareMemory(context, { p, shots }, active, undefined, (partial, id) => {
+        if (active.aborted) return;
+        pending = id;
+        result = partial;
+        render(result);
+        status.textContent = `${names[partial.runs[0].report.protocol.id]} finished. Waiting for ${names[id]}… Stop to keep these results.`;
+      });
       if (active.aborted) return;
+      pending = null;
       result = output;
       render(output);
     } catch (error) {

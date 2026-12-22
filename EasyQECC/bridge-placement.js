@@ -39,7 +39,7 @@ export function readMatrix(text, code) {
       (code.type != null && (code.type === "CSS") !== css))) {
     throw new Error("PCM and placement index disagree for " + code.id + ".");
   }
-  return { n, k, m, weight, css, rows, support };
+  return { n, k, m, weight, css, rows, support, ...(code?.d ? { catalog_distance: code.d } : {}) };
 }
 
 // parseGraphEl has already validated the input. Graph JSON contains hard
@@ -164,7 +164,7 @@ function pairFits(bounds, request, a, b, overlap, budget) {
         y++;
         if (A.has(v)) both++;
       }
-      if (y >= b + phi && both >= overlap && x + y - both >= a + b - overlap + 2 * phi) {
+      if (y >= b + phi && both >= overlap && x + y - both >= a + b - overlap + (distinct ? 2 : 1) * phi) {
         return finish(true);
       }
     }
@@ -175,7 +175,7 @@ function pairFits(bounds, request, a, b, overlap, budget) {
 export function fitsBridgeBudget(code, hw, bounds, request) {
   if (code.weight > bounds.max) return false;
   const phi = request.flags_per_ancilla || 0;
-  const free = hw.N - code.n - phi * code.m;
+  const free = hw.N - code.n - phi * (request.distinct_ancilla ? code.m : 1);
   if (free < bounds.minGroup(code.weight)) return false;
   let minimum = 0;
   if (request.distinct_ancilla) {
@@ -192,7 +192,7 @@ export function fitsBridgeBudget(code, hw, bounds, request) {
     // A zero column would imply distance one. For manual matrices count
     // the participating columns directly. Every one needs a physical edge.
     const active = code.support ? new Set(code.support.flat()).size : code.d >= 2 ? code.n : 0;
-    if (active + phi * code.m > bounds.sockets[free]) return false;
+    if (active + phi > bounds.sockets[free]) return false;
   }
   return (code.checkOverlaps ?? []).every(([a, b, both]) =>
     pairFits(bounds, request, a, b, both, request.distinct_ancilla ?
@@ -208,6 +208,7 @@ function makeLayout(hw, pcm, data, routes, flags, extra = {}) {
     return placed;
   });
   return {
+    ...(pcm.catalog_distance ? { catalog_distance: pcm.catalog_distance } : {}),
     n, m, k, rank: n - k, css, data: hw.vertices.map(v => Number(occupied.has(v))),
     data_of_qubit: data, ancilla_of_stab: routes.map(r => r.members[0]),
     flags_of_stab: flags, bridge_of_stab: routes,
@@ -221,7 +222,7 @@ function makeLayout(hw, pcm, data, routes, flags, extra = {}) {
 // attaches a fresh member. Decode by visiting the edges in reverse.
 function route(members, root, targets, connected, keepRoot = false) {
   // Discard unnecessary branches, preserving the readout site when it
-  // owns dedicated flags. The solver is allowed to select spare members.
+  // couples to every flag in this check. The solver is allowed to select spare members.
   const roots = keepRoot ? [root] : [root, ...members.filter(v => v !== root)];
   for (const u of roots) {
     if (targets.every(v => connected(u, v))) return { members: [u], edges: [], controls: targets.map(() => u) };
@@ -253,7 +254,7 @@ function route(members, root, targets, connected, keepRoot = false) {
 }
 
 // Independently verify an extracted witness, including all couplers used by
-// different checks over the entire run. Disallow flags shared with any role.
+// different checks over the entire run. No flag may also serve as data or a bridge member.
 export function checkLayout(hw, pcm, request, layout) {
   const data = layout.data_of_qubit, assigned = new Set(data);
   const used = new Set(), flags = new Set(), required = new Set();
@@ -287,8 +288,11 @@ export function checkLayout(hw, pcm, request, layout) {
       link(controls[j], data[q]);
     });
     check(layout.flags_of_stab[i].length === (request.flags_per_ancilla || 0));
+    const row = new Set();
     for (const v of layout.flags_of_stab[i]) {
-      check(!assigned.has(v) && !used.has(v) && !flags.has(v));
+      check(!assigned.has(v) && !used.has(v) && !row.has(v));
+      check(!request.distinct_ancilla || !flags.has(v));
+      row.add(v);
       flags.add(v);
       link(root, v);
     }
@@ -306,6 +310,7 @@ export function checkLayout(hw, pcm, request, layout) {
     for (const [u, v] of required) link(u, v);
   }
   for (const group of hw.groups) check(group.filter(key => required.has(key)).length <= 1);
+  layout.distinct_ancilla = Boolean(request.distinct_ancilla);
   layout.active_couplers = [...required].filter(key => !hw.hard.has(key)).map(key => key.split(":").map(Number));
   return layout;
 }
@@ -358,7 +363,7 @@ export function searchGroups(hw, pcm, request, bounds, deadline) {
       if (members.some(u => reserved[u] || (distinct && loads[u]))) continue;
       for (const u of members) loads[u]++;
       for (const root of phi ? members : [members[0]]) {
-        const sites = phi ? adj[root].filter(v => !(occupied[v] || loads[v] || reserved[v])) : [];
+        const sites = phi ? adj[root].filter(v => !(occupied[v] || loads[v] || (distinct && reserved[v]))) : [];
         const selected = [];
         function reserve(start) {
           if (selected.length === phi) {
@@ -370,9 +375,9 @@ export function searchGroups(hw, pcm, request, bounds, deadline) {
           for (let j = start; j <= sites.length - (phi - selected.length); j++) {
             const v = sites[j];
             selected.push(v);
-            reserved[v] = 1;
+            reserved[v]++;
             if (reserve(j + 1)) return true;
-            reserved[v] = 0;
+            reserved[v]--;
             selected.pop();
           }
           return false;
@@ -506,8 +511,8 @@ function encode(sat, hw, pcm, request, bounds, deadline) {
   }
   const data = range(pcm.n).map(vector);
   const members = range(pcm.m).map(vector);
-  const dedicated = range(pcm.m).map(() => range(phi).map(vector));
-  const slots = dedicated.flat();
+  const flagSlots = range(pcm.m).map(() => range(phi).map(vector));
+  const slots = flagSlots.flat();
   const incidence = range(pcm.n).map(() => []);
   pcm.support.forEach((s, i) => s.forEach(q => incidence[q].push(i)));
   const columns = new Map();
@@ -531,13 +536,21 @@ function encode(sat, hw, pcm, request, bounds, deadline) {
     columns.set(key, row);
   }
   for (const v of vertices) {
-    const occupied = data.map(row => row[v]).concat(slots.map(row => row[v]));
+    const occupied = data.map(row => row[v]);
     const links = members.map(row => row[v]);
     if (request.distinct_ancilla) {
-      atMost(occupied.concat(links), 1);
+      atMost(occupied.concat(links, slots.map(row => row[v])), 1);
     } else {
       const busy = fresh();
       for (const x of links) add([-x, busy]);
+      // A site can host flags for several checks, never two flags for
+      // the same check, and never both a flag and a group member.
+      if (phi) {
+        const flagged = fresh();
+        for (const slot of slots) add([-slot[v], flagged]);
+        for (const row of flagSlots) atMost(row.map(slot => slot[v]), 1);
+        occupied.push(flagged);
+      }
       atMost([...occupied, busy], 1);
     }
   }
@@ -559,7 +572,7 @@ function encode(sat, hw, pcm, request, bounds, deadline) {
     if (phi) exactlyOne(root);
     roots.push(root);
     atMost(extra, request.bridge_qubits);
-    for (const slot of dedicated[i]) exactlyOne(slot);
+    for (const slot of flagSlots[i]) exactlyOne(slot);
     for (const v of vertices) {
       const possible = bounds.centerCapacity[v] >= support.length;
       if (!possible) add([-center[v]]);
@@ -578,7 +591,7 @@ function encode(sat, hw, pcm, request, bounds, deadline) {
       if (phi) {
         add([-root[v], member[v]]);
         const parents = nearby(root, v);
-        for (const slot of dedicated[i]) add([-slot[v], ...parents]);
+        for (const slot of flagSlots[i]) add([-slot[v], ...parents]);
       }
     }
   }
@@ -596,7 +609,7 @@ function encode(sat, hw, pcm, request, bounds, deadline) {
   };
   const routes = pcm.support.map((s, i) => route(vertices.filter(v => sat.value(members[i][v])),
     pick(roots[i]), s.map(q => placement[q]), connected, phi > 0));
-  const flags = dedicated.map(row => row.map(pick));
+  const flags = flagSlots.map(row => row.map(pick));
   return { status: "found", layout: layoutForRoutes(hw, pcm, request, placement, routes, flags) };
 }
 

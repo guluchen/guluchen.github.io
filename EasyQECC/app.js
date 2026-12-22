@@ -1,5 +1,6 @@
-/* EasyQECC demo UI — Live (local server) + Static (saved cases). */
-import { createSyndromeView } from "./syndrome-view.js?v=20261222-ler2";
+/* EasyQECC · in-browser or local server synthesis. */
+import { workerTask } from "./worker-task.js?v=20261222-flow2";
+import { createSyndromeView } from "./syndrome-view.js?v=20261222-flow2";
 
 const COLORS = {
   bg: "#162028",
@@ -20,11 +21,10 @@ const COLORS = {
 
 const SESSION_KEY = "easyqecc-demo-live-v5";
 /** Bump when static catalog/assets change so Pages CDN cannot serve stale JSON. */
-const ASSET_V = "20261222-bridge1";
+const ASSET_V = "20261222-flow2";
 const DEFAULT_PRESET_ID = "iqm-aphrodite-54";
 const DEFAULT_PLACE_CODE = "examples/matrices/surface-9-1-3.pcm";
 const AUTO_PCM = "qecchallenge:auto";
-const BORIS_CASE = "grid-5x5-diag-place-surface-9-1-3";
 /** Default custom edge list (same as examples/graphs/grid-5x5.el). */
 const DEFAULT_CUSTOM_EL = `# name: grid-5x5
 # 5x5 grid 4-neighbor (row-major 0..24)
@@ -99,25 +99,17 @@ const DEFAULT_CUSTOM_EL = `# name: grid-5x5
 `;
 
 const state = {
-  mode: "live", // live | static
   /** "http" = local `easyqecc serve`; "wasm" = in-browser CaDiCaL. */
   backend: null,
-  worker: null,
-  workerReady: null,
-  graphParseId: 0,
-  /** Bumped to ignore stale worker message listeners (Cancel / re-Run). */
-  wasmRunId: 0,
-  cancelWasmRun: null,
+  run: null,
+  graphLoad: null,
+  stoppingNative: null,
   bridgeRunning: false,
   bridgeMessage: "",
   fitBridge: true,
   /** Cached .el text for WASM Live (keyed by preset id). */
   graphEl: {},
   presets: [],
-  cases: [],
-  /** Currently displayed graph/layout (Live or Static). */
-  graph: null,
-  layout: null,
   jobId: null,
   jobCursor: 0,
   /** Hit targets from the last draw() for canvas edit (nodes/edges). */
@@ -129,13 +121,12 @@ const state = {
    * recomputing from canvas minHeight feeds back and blows up node spacing.
    */
   drawGeom: null,
-  /**
-   * Live session buffer — only Live runs / poll events write here.
-   * Static browsing must never mutate this, so switching back restores correctly.
-   */
+  // One editable workspace. Keep the existing session format across upgrades.
   live: {
     graph: null,
     layout: null,
+    params: null,
+    edited: false,
     stageHead: "Select a chip to begin",
     logHtml: "",
     pcmText: "",
@@ -143,10 +134,6 @@ const state = {
     pcmHidden: true,
     presetId: null,
   },
-  /** Form values while browsing Static (restored when returning to Live). */
-  liveFormSnapshot: null,
-  staticCaseId: null,
-  staticRequest: null,
 };
 
 const el = (id) => document.getElementById(id);
@@ -167,12 +154,14 @@ function updateRunBadge() {
 function saveLiveSession() {
   try {
     const payload = {
-      jobId: state.jobId,
+      jobId: typeof state.jobId === "number" ? state.jobId : null,
+      browserPending: !!state.run?.browser,
       jobCursor: state.jobCursor,
-      mode: state.mode,
       live: {
         graph: state.live.graph,
         layout: state.live.layout,
+        params: state.live.params,
+        edited: state.live.edited,
         stageHead: state.live.stageHead,
         logHtml: state.live.logHtml,
         pcmText: state.live.pcmText,
@@ -194,9 +183,7 @@ function saveLiveSession() {
         distinct: el("distinct")?.checked,
         fpa: el("fpa")?.value,
         timeout: el("timeout")?.value,
-        saveCase: el("saveCase")?.checked,
         customEl: el("customEl")?.value,
-        ...(state.mode === "static" && state.liveFormSnapshot ? state.liveFormSnapshot : {}),
       },
     };
     sessionStorage.setItem(SESSION_KEY, JSON.stringify(payload));
@@ -239,7 +226,6 @@ function applyRestoredForm(form) {
   if (form.distinct != null) el("distinct").checked = !!form.distinct;
   if (form.fpa != null) el("fpa").value = form.fpa;
   if (form.timeout != null) el("timeout").value = form.timeout;
-  if (form.saveCase != null) el("saveCase").checked = !!form.saveCase;
   el("customEl").value = preferCustomEl(form.customEl);
   syncTaskParams();
   syncCustomGraphUi();
@@ -371,54 +357,60 @@ function pcmFieldsFromLayout(layout) {
   };
 }
 
-/** Push a progress line into the Live buffer; mirror to DOM only in Live mode. */
+let progressFrame = 0;
 function liveLog(msg, cls = "info") {
   const line = document.createElement("div");
   line.className = cls;
   line.textContent = msg;
-  const wrap = document.createElement("div");
-  wrap.innerHTML = state.live.logHtml;
-  wrap.appendChild(line);
-  state.live.logHtml = wrap.innerHTML;
-  if (state.mode === "live") {
-    el("log").appendChild(line.cloneNode(true));
+  state.live.logHtml += line.outerHTML;
+  el("log").appendChild(line);
+  if (!progressFrame) progressFrame = requestAnimationFrame(() => {
+    progressFrame = 0;
     el("log").scrollTop = el("log").scrollHeight;
-  }
-  saveLiveSession();
+  });
+  // Persist at lifecycle boundaries, not on every SAT attempt or PCM row.
+  if (!state.run) saveLiveSession();
 }
 
 function clearLiveLog() {
   state.live.logHtml = "";
-  if (state.mode === "live") el("log").textContent = "";
+  el("log").textContent = "";
   saveLiveSession();
 }
 
-function setLiveGraph(graph, stageHead) {
+function setLiveGraph(graph, stageHead, presetId) {
+  // A custom graph may change edges or coordinates without changing size.
+  state.drawGeom = null;
+  state.hoverHit = null;
   state.live.graph = graph;
   state.live.layout = null;
+  state.live.params = null;
+  state.live.edited = false;
   if (!state.bridgeRunning) state.bridgeMessage = "";
   syncBridgeProgress();
   state.live.stageHead = stageHead;
-  state.live.presetId = el("presetSelect")?.value || state.live.presetId;
+  state.live.presetId = presetId || el("presetSelect")?.value || state.live.presetId;
   Object.assign(state.live, pcmFieldsFromLayout(null));
-  if (state.mode === "live") applyLiveToDom();
+  applyLiveToDom();
   saveLiveSession();
 }
 
-function setLiveLayout(layout) {
+function setLiveLayout(layout, params) {
   state.live.layout = layout;
-  Object.assign(state.live, pcmFieldsFromLayout(layout));
-  if (state.mode === "live") {
-    state.layout = layout;
-    renderPcmDom(layout);
-    draw();
+  state.live.edited = false;
+  state.live.params = layout ? { ...state.run?.body, ...params, n:layout.n, m:layout.m } : null;
+  if (state.live.params) {
+    // The graph and PCM have their own files. Keep only the solver options.
+    for (const key of ["el", "matrix_text", "graph"]) delete state.live.params[key];
   }
+  syncBridgeProgress();
+  Object.assign(state.live, pcmFieldsFromLayout(layout));
+  renderPcmDom(layout);
+  draw();
   saveLiveSession();
 }
 
 function applyLiveToDom() {
-  state.graph = state.live.graph;
-  state.layout = state.live.layout;
   el("stageHead").textContent = state.live.stageHead;
   el("log").innerHTML = state.live.logHtml;
   el("pcm").textContent = state.live.pcmText;
@@ -426,15 +418,17 @@ function applyLiveToDom() {
   el("pcmWrap").classList.toggle("hidden", state.live.pcmHidden);
   el("log").scrollTop = el("log").scrollHeight;
   syncEditGraphBtn();
+  syncBridgeProgress();
   draw();
 }
 
 function syncEditGraphBtn() {
   const btn = el("editGraphBtn");
   if (!btn) return;
-  const show = state.mode === "live" && !!state.live.graph;
+  const show = !!state.live.graph;
   btn.hidden = !show;
-  btn.disabled = !show || state.bridgeRunning;
+  btn.disabled = !show || !!state.run;
+  el("nextRun").hidden = !show || !state.live.layout || !!state.run;
 }
 
 /** Serialize a loaded graph JSON (+ optional cached .el) into editable edge-list text. */
@@ -459,13 +453,13 @@ function graphToElText(g, preferredEl) {
     .map(([a, b]) => [Math.min(a, b), Math.max(a, b)])
     .sort((u, v) => u[0] - v[0] || u[1] - v[1]);
   for (const [a, b] of edges) lines.push(`${a} ${b}`);
+  for (const group of g.amo_groups ?? []) lines.push("amo " + group.map(e => e.join(" ")).join(" | "));
   return lines.join("\n") + "\n";
 }
 
 async function editCurrentGraphAsCustom(opts = {}) {
   const { silent = false, focusEditor = true } = opts;
-  if (state.mode !== "live") return;
-  const g = state.live.graph || state.graph;
+  const g = state.live.graph;
   if (!g) {
     liveLog("Load a chip first.", "bad");
     return;
@@ -488,6 +482,7 @@ async function editCurrentGraphAsCustom(opts = {}) {
       }
     }
   }
+  if (state.run || state.live.graph !== g) return;
   const text = graphToElText(g, sourceEl);
   el("presetSelect").value = "custom";
   el("customEl").value = text;
@@ -504,8 +499,8 @@ async function editCurrentGraphAsCustom(opts = {}) {
 }
 
 function isCanvasGraphEditable() {
-  return state.mode === "live" && !!state.live.graph && !state.jobId && !state.bridgeRunning &&
-    !(state.fitBridge && state.layout?.bridge_of_stab);
+  return !!state.live.graph && !state.jobId && !state.bridgeRunning &&
+    !(state.fitBridge && state.live.layout?.bridge_of_stab);
 }
 
 function distToSegment(px, py, x0, y0, x1, y1) {
@@ -603,25 +598,6 @@ function canvasPointerPos(ev) {
   };
 }
 
-/** DOM-only log (Static case view). Never touches state.live. */
-function viewLog(msg, cls = "info") {
-  const box = el("log");
-  const line = document.createElement("div");
-  line.className = cls;
-  line.textContent = msg;
-  box.appendChild(line);
-  box.scrollTop = box.scrollHeight;
-}
-
-function log(msg, cls = "info") {
-  // Default: Live-session log (used by Live controls / poll).
-  liveLog(msg, cls);
-}
-
-function clearLog() {
-  clearLiveLog();
-}
-
 /** Compact PCM rows: X1X2, Z1Z3… (1-based code qubit indices). */
 function stabilizerPauliStrings(layout) {
   if (!layout) return [];
@@ -646,6 +622,36 @@ function stabilizerPauliStrings(layout) {
   return out;
 }
 
+// Export the solved placement, independently of unsent form edits or a
+// later Boris overlay. The edge list and dense PCM are native CLI inputs.
+function downloadPlacement(kind) {
+  const { graph, layout, params } = state.live;
+  if (!graph || !layout) return;
+  const graphId = graph.id || "custom";
+  let type = "text/plain";
+  let text;
+  if (kind === "el") {
+    text = graphToElText(graph, graph.el || state.graphEl[graphId]);
+  } else if (kind === "pcm") {
+    text = layout.h_x.map((row, i) => layout.data_of_qubit.map(v =>
+      "IXZY"[Number(row[v]) + 2 * Number(layout.h_z[i][v])]).join("")).join("\n") + "\n";
+  } else {
+    type = "application/json";
+    text = JSON.stringify({
+      id: "easyqecc", status: "found", graph: graphId, vertex_ids: graph.vertices,
+      params: params ?? {}, layout,
+    }, null, 2) + "\n";
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], {type}));
+  a.download = "easyqecc." + kind;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+for (const button of document.querySelectorAll("[data-placement-file]")) {
+  button.addEventListener("click", () => downloadPlacement(button.dataset.placementFile));
+}
+
 function renderPcmDom(layout) {
   const f = pcmFieldsFromLayout(layout);
   el("pcmHint").textContent = f.pcmHint;
@@ -653,37 +659,35 @@ function renderPcmDom(layout) {
   el("pcmWrap").classList.toggle("hidden", f.pcmHidden);
 }
 
-function renderPcm(layout) {
-  // Live helper: update Live buffer + DOM when in Live mode.
-  Object.assign(state.live, pcmFieldsFromLayout(layout));
-  state.live.layout = layout;
-  if (state.mode === "live") renderPcmDom(layout);
+async function fetchResource(url, options = {}, format = "json") {
+  const ctrl = new AbortController();
+  const cancel = () => ctrl.abort();
+  options.signal?.throwIfAborted();
+  options.signal?.addEventListener("abort", cancel, { once: true });
+  const timer = setTimeout(cancel, 30000);
+  try {
+    const r = await fetch(url, { ...options, signal: ctrl.signal });
+    if (!r.ok) {
+      const body = await r.json().catch(() => null);
+      const error = new Error(body?.error || body?.message || r.statusText || `HTTP ${r.status}`);
+      throw Object.assign(error, { status: r.status, body });
+    }
+    return await r[format]();
+  } catch (error) {
+    if (options.signal?.aborted) throw options.signal.reason;
+    if (ctrl.signal.aborted) throw new Error("Request timed out. Check your connection and try again.");
+    if (/failed to fetch|networkerror|load failed/i.test(String(error.message))) {
+      throw new Error("Lost connection. Check your network and try again.");
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    options.signal?.removeEventListener("abort", cancel);
+  }
 }
 
-async function fetchJson(url, opts) {
-  let r;
-  try {
-    r = await fetch(url, opts);
-  } catch (e) {
-    const msg = String(e && e.message ? e.message : e);
-    if (/failed to fetch|networkerror|load failed/i.test(msg)) {
-      throw new Error("Lost connection to the demo server. Is `easyqecc serve` still running?");
-    }
-    throw e;
-  }
-    if (!r.ok) {
-    let detail = r.statusText || `HTTP ${r.status}`;
-    let body = null;
-    try {
-      body = await r.json();
-      detail = body.error || body.message || detail;
-    } catch (_) {}
-    const err = new Error(detail);
-    err.status = r.status;
-    err.body = body;
-    throw err;
-  }
-  return r.json();
+function fetchJson(url, opts) {
+  return fetchResource(url, opts);
 }
 
 function sleep(ms) {
@@ -704,285 +708,30 @@ function applyBridgeForm(form) {
   el("autoWeightMax").value = form.autoWeightMax || "6";
 }
 
-function snapshotLiveForm() {
-  return {
-    ...bridgeForm(),
-    presetId: el("presetSelect").value,
-    runMode: el("runMode").value,
-    kMin: el("kMin").value,
-    nFixed: el("nFixed").value,
-    kFixed: el("kFixed").value,
-    placeCode: el("placeCode").value,
-    autoKMin: el("autoKMin").value,
-    autoDMin: el("autoDMin").value,
-    distanceMode: el("distanceMode").value,
-    css: el("css").checked,
-    distinct: el("distinct").checked,
-    saveCase: el("saveCase").checked,
-    fpa: el("fpa").value,
-    timeout: el("timeout").value,
-    customEl: el("customEl").value,
-  };
-}
-
-function applyFormSnapshot(s) {
-  if (!s) return;
-  applyBridgeForm(s);
-  if (s.presetId && [...el("presetSelect").options].some((o) => o.value === s.presetId)) {
-    el("presetSelect").value = s.presetId;
-  }
-  el("runMode").value = s.runMode || "place";
-  el("kMin").value = s.kMin ?? "1";
-  el("nFixed").value = s.nFixed ?? "7";
-  el("kFixed").value = s.kFixed ?? "1";
-  {
-    const placeCode = s.placeCode || DEFAULT_PLACE_CODE;
-    if (placeCode && [...el("placeCode").options].some((o) => o.value === placeCode)) {
-      el("placeCode").value = placeCode;
-    }
-  }
-  el("autoKMin").value = s.autoKMin ?? "1";
-  el("autoDMin").value = s.autoDMin ?? "1";
-  if (s.distanceMode && [...el("distanceMode").options].some((o) => o.value === s.distanceMode)) {
-    el("distanceMode").value = s.distanceMode;
-  }
-  el("css").checked = !!s.css;
-  el("distinct").checked = s.distinct !== false;
-  el("saveCase").checked = !!s.saveCase;
-  el("fpa").value = s.fpa ?? "0";
-  el("timeout").value = s.timeout ?? "90";
-  el("customEl").value = preferCustomEl(s.customEl);
-  syncTaskParams();
-  syncCustomGraphUi();
-}
-
-/** Static: same Live form, but only the saved-case select is interactive. */
-function setStaticChrome(on) {
-  const body = el("controlsBody");
-  body.classList.toggle("is-static", on);
-  el("selectLabel").textContent = on ? "Saved case" : "Chip / graph";
-  el("presetSelect").classList.toggle("hidden", on);
-  el("caseSelect").classList.toggle("hidden", !on);
-  el("staticCaseHint").classList.toggle("hidden", !on);
-  el("liveActions").classList.toggle("hidden", on);
-  el("customGraphWrap").classList.add("hidden");
-  if (on) el("saveCaseLabel").classList.add("hidden");
-  else syncSaveCaseUi();
-  syncEditGraphBtn();
-
-  const lockIds = [
-    "runMode",
-    "kMin",
-    "nFixed",
-    "kFixed",
-    "placeCode",
-    "useBridge", "bridgeLimit", "autoNMax", "autoWeightMax", "bridgeExample",
-    "autoKMin",
-    "autoDMin",
-    "distanceMode",
-    "css",
-    "distinct",
-    "saveCase",
-    "fpa",
-    "timeout",
-    "runBtn",
-    "cancelBtn",
-    "previewCustomBtn",
-    "customEl",
-  ];
-  for (const id of lockIds) {
-    const node = el(id);
-    if (!node) continue;
-    // Leaving Static must not re-enable Run while a Live job is still running
-    // (or stuck); that was making Run clickable again after Static ↔ Live.
-    if (!on && id === "runBtn" && state.jobId) {
-      node.disabled = true;
-      continue;
-    }
-    node.disabled = on;
-  }
-  el("caseSelect").disabled = false;
-  if (!on) syncCustomGraphUi();
-  syncBridgeRunning();
-}
-
-function caseOptionLabel(c) {
-  const st = c.status || "found";
-  if (st === "found") return c.id;
-  if (st === "timeout") return `${c.id}  ·  not found within limit`;
-  // Proven absence (unsat / impossible params) — same demo wording.
-  return `${c.id}  ·  no compatible layout`;
-}
-
-/** Prefer current Live chip + a successful run when opening Static. */
-function pickDefaultStaticCaseId() {
-  if (state.staticCaseId && state.cases.some((c) => c.id === state.staticCaseId)) {
-    return state.staticCaseId;
-  }
-  const chip =
-    state.liveFormSnapshot?.presetId ||
-    state.live?.presetId ||
-    el("presetSelect")?.value ||
-    "";
-  const forChip = chip ? state.cases.filter((c) => c.graph === chip) : [];
-  const pool = forChip.length ? forChip : state.cases;
-  const found = pool.find((c) => (c.status || "found") === "found");
-  if (found) return found.id;
-  return pool[0]?.id || "";
-}
-
-function fillCaseSelect() {
-  const sel = el("caseSelect");
-  const prev = pickDefaultStaticCaseId() || sel.value;
-  sel.innerHTML = "";
-  if (!state.cases.length) {
-    const o = document.createElement("option");
-    o.value = "";
-    o.textContent = "No saved cases yet";
-    sel.appendChild(o);
-    return;
-  }
-  for (const c of state.cases) {
-    const o = document.createElement("option");
-    o.value = c.id;
-    o.textContent = caseOptionLabel(c);
-    o.dataset.status = c.status || "found";
-    sel.appendChild(o);
-  }
-  if (prev && [...sel.options].some((o) => o.value === prev)) sel.value = prev;
-  else sel.selectedIndex = 0;
-}
-
-function applyCaseParamsToForm(doc) {
-  applyBridgeForm({});
-  const p = doc.params || {};
-  const id = doc.id || "";
-  if (id.includes("place") || p.matrix || p.mode === "place") {
-    el("runMode").value = "place";
-    const matrix =
-      p.matrix ||
-      (id.includes("five-qubit")
-        ? "examples/matrices/five-qubit.pcm"
-        : id.includes("css-18-1-3")
-          ? "examples/matrices/css-18-1-3.pcm"
-          : id.includes("css-15-7-3")
-            ? "examples/matrices/css-15-7-3.pcm"
-            : id.includes("css-13-1-3")
-              ? "examples/matrices/css-13-1-3.pcm"
-              : id.includes("color")
-                ? "examples/matrices/color-triangular-7-1-3.pcm"
-                : id.includes("steane")
-                  ? "examples/matrices/steane-7-1-3.pcm"
-                  : id.includes("shor")
-                    ? "examples/matrices/shor-9-1-3.pcm"
-                    : id.includes("surface")
-                      ? "examples/matrices/surface-9-1-3.pcm"
-                      : null);
-    if (matrix && [...el("placeCode").options].some((o) => o.value === matrix)) {
-      el("placeCode").value = matrix;
-    }
-  } else if (p.mode === "search-min-n" || p.search_order === "min-n") {
-    const k = Number(p.k_min) || 1;
-    el("runMode").value = k === 2 ? "search-min-n-k2" : "search-min-n";
-  } else if (p.k_min != null && p.n == null) {
-    el("runMode").value = "search";
-    el("kMin").value = String(p.k_min);
-  } else if (p.n != null) {
-    el("runMode").value = "fixed";
-    el("nFixed").value = String(p.n);
-    const k = p.k != null ? p.k : p.m != null ? p.n - p.m : 1;
-    el("kFixed").value = String(k);
-  } else if (p.k_min != null) {
-    el("runMode").value = "search";
-    el("kMin").value = String(p.k_min);
-  }
-  el("css").checked = !!p.css;
-  if ("distinct_ancilla" in p) el("distinct").checked = !!p.distinct_ancilla;
-  el("fpa").value = String(p.flags_per_ancilla ?? 0);
-  if (p.timeout != null) el("timeout").value = String(p.timeout);
-  const dm = normalizeDistanceMode(p.distance_mode || p.distanceMode);
-  if (dm) el("distanceMode").value = dm;
-  syncTaskParams();
-}
-
-function normalizeDistanceMode(raw) {
-  if (!raw) return null;
-  const s = String(raw).toLowerCase();
-  if (s === "cegar-distqldpc" || s === "distqldpc" || s === "default") return "cegar-distqldpc";
-  if (s === "cegar" || s === "lazy") return "cegar";
-  if (s === "exact" || s === "eager") return "exact";
-  if (s === "strict" || s === "detect-all" || s === "detect_all" || s === "detectall") return "strict";
-  return null;
-}
-
-function setMode(mode, example = null) {
-  if (mode === state.mode) return;
-
-  state.mode = mode;
-  el("modeLive").classList.toggle("active", mode === "live");
-  el("modeStatic").classList.toggle("active", mode === "static");
-
-  if (mode === "static") {
-    state.liveFormSnapshot = snapshotLiveForm();
-    setStaticChrome(true);
-    clearStaticView("Loading saved cases…");
-    setModeHint(
-      state.jobId
-        ? "Browsing saved cases — Live search keeps running in the background."
-        : "Browse saved runs; settings mirror the case and stay read-only."
-    );
-    refreshCatalog().then(async () => {
-      if (state.mode !== "static") return;
-      fillCaseSelect();
-      const select = el("caseSelect");
-      const requested = example && new URLSearchParams(location.search).get("case");
-      const id = requested && [...select.options].some(o => o.value === requested)
-        ? requested : example ? BORIS_CASE : select.value;
-      if (id) await loadCase(id, example);
-      else {
-        el("log").textContent = "";
-        viewLog("No saved cases yet. Run Live with “Save result” checked.", "info");
-        state.graph = null;
-        state.layout = null;
-        renderPcmDom(null);
-        draw();
-      }
-    });
-  } else {
-    state.staticRequest?.abort();
-    state.staticRequest = null;
-    setStaticChrome(false);
-    applyFormSnapshot(state.liveFormSnapshot);
-    state.liveFormSnapshot = null;
-    applyLiveToDom();
-    setModeHint(
-      state.jobId
-        ? "Live search still running — progress continues below."
-        : liveHintForBackend()
-    );
-    syncSaveCaseUi();
-  }
-  updateRunBadge();
-  saveLiveSession();
-}
-
 function syncBridgeProgress() {
   const result = state.live.layout?.bridge_of_stab;
   const message = state.bridgeMessage || (result ? "Bridge placement available." : "");
-  el("bridgeRunInfo").hidden = !message || state.mode !== "live" ||
-    el("runMode").value !== "place" || !el("useBridge").checked;
+  el("bridgeRunInfo").hidden = !message ||
+    !el("useBridge").checked;
   el("bridgeRunStatus").textContent = message;
+  el("bridgeRunStatus").hidden = message === el("runStatus").textContent;
+  el("bridgeRunInfo").classList.toggle("quiet", !result && el("bridgeRunStatus").hidden);
   el("bridgeJump").hidden = !result;
+  el("viewCircuit").hidden = !state.live.layout || !el("bridgeRunInfo").hidden;
+  el("nextRun").hidden = !state.live.layout || !!state.run;
 }
 
-function syncBridgeRunning() {
+function syncRunControls() {
   // The submitted chip and form must stay paired with the returned layout.
-  // Allow cancelling and browsing Static while the worker is running.
-  const locked = state.mode === "static" || state.bridgeRunning;
-  for (const id of ["presetSelect", "runMode", "placeCode", "useBridge", "bridgeLimit", "autoNMax",
-    "autoWeightMax", "bridgeExample", "css", "distinct", "fpa", "timeout", "autoKMin",
-    "autoDMin", "previewCustomBtn", "customEl"]) el(id).disabled = locked;
-  if (state.bridgeRunning) el("runBtn").disabled = true;
+  const locked = !!state.run || !!state.jobId || !state.backend;
+  for (const id of ["presetSelect", "runMode", "kMin", "nFixed", "kFixed", "placeCode", "useBridge",
+    "bridgeLimit", "autoNMax", "autoWeightMax", "bridgeSearchExample", "css", "distinct", "fpa", "timeout",
+    "autoKMin", "autoDMin", "previewCustomBtn", "customEl", "distanceMode", "borisExample", "lerExample"]) {
+    el(id).disabled = locked;
+  }
+  el("runBtn").disabled = locked;
+  el("cancelBtn").disabled = !state.run;
+  el("runStatusLine").hidden = false;
   syncEditGraphBtn();
   syncBridgeProgress();
 }
@@ -1001,14 +750,20 @@ function syncTaskParams() {
   el("placeParams").classList.toggle("hidden", mode !== "place");
   const autoPcm = mode === "place" && el("placeCode").value === AUTO_PCM;
   el("autoPcmParams").classList.toggle("hidden", !autoPcm);
-  const bridge = mode === "place" && el("useBridge").checked;
+  const bridge = el("useBridge").checked;
   el("bridgeParams").classList.toggle("hidden", !bridge);
+  el("bridgeSearchExample").hidden = mode === "place";
+  if (mode !== "place" && !el("css").checked && el("distanceMode").value === "cegar-distqldpc") {
+    el("distanceMode").value = "cegar";
+  }
   el("autoBridgeLimits").classList.toggle("hidden", !bridge || !autoPcm);
+  el("sharingHint").textContent = el("distinct").checked
+    ? "Each check has its own ancilla and flag sites. Clear Distinct ancillas to allow reuse."
+    : "Different ancillas can share flags between checks. Shared sites are measured and reset before reuse.";
   el("directFlagHint").classList.toggle("hidden", bridge);
   el("bridgeFlagHint").classList.toggle("hidden", !bridge);
-  el("timeoutLabel").textContent = bridge ? "Time limit (seconds per search)" : "Time limit (seconds per size)";
+  el("timeoutLabel").textContent = mode === "place" ? "Time limit (seconds per search)" : "Time limit (seconds per size)";
   syncBridgeProgress();
-  syncSaveCaseUi();
   el("distanceParams").classList.toggle("hidden", mode === "place");
 }
 
@@ -1037,76 +792,48 @@ function fillPresetSelect() {
 }
 
 function liveHintForBackend() {
-  if (state.backend === "http") {
-    return "Runs synthesis on this machine via the local demo server (native CaDiCaL).";
-  }
-  return "Runs synthesis in the browser (CaDiCaL WASM). Large chips may be slow — use Static for saved runs.";
+  return state.backend === "http"
+    ? "Using the local demo server (native CaDiCaL)."
+    : "Runs in this browser with CaDiCaL WASM.";
 }
 
-function syncSaveCaseUi() {
-  const label = el("saveCaseLabel");
-  if (!label) return;
-  // Pages / WASM has no write API.
-  const browserPlace = el("runMode").value === "place" &&
-    (el("useBridge").checked || [AUTO_PCM, "9-3-3"].includes(el("placeCode").value));
-  const hide = state.backend === "wasm" || state.mode === "static" || browserPlace;
-  label.classList.toggle("hidden", hide);
-  if (state.backend === "wasm") el("saveCase").checked = false;
-}
-
-/** Probe local `serve` quickly; fall back to static/WASM on Pages. */
-async function probeHttpPresets() {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 900);
-  try {
-    const r = await fetch("/api/presets", { signal: ctrl.signal });
-    if (!r.ok) throw new Error(String(r.status));
-    return await r.json();
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/** Fetch presets + cases; never auto-loads a graph (avoids clobbering Live). */
+// The hardware catalog is the only startup request. A failed fetch still
+// leaves custom graphs available, and the user can reload the presets.
 async function refreshCatalog() {
-  const pages = location.hostname.endsWith(".github.io");
-  const data = pages ? null : await probeHttpPresets().catch(() => null);
-  if (data) {
-    state.presets = data.presets || [];
-    state.cases = data.cases || [];
-    state.backend = "http";
-  } else {
-    state.backend = "wasm";
+  let data;
+  if (!state.backend && !location.hostname.endsWith(".github.io")) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 1200);
     try {
-      // Cache-bust so Pages CDN does not keep a stale preset catalog.
-      const data = await fetchJson(`presets.json?v=${ASSET_V}`);
-      state.presets = data.presets || [];
-    } catch (e) {
-      liveLog("Could not load presets.", "bad");
-      return;
-    }
-    try {
-      const idx = await fetchJson(`cases/index.json?v=${ASSET_V}`).catch(() => ({ cases: [] }));
-      state.cases = idx.cases || [];
+      const r = await fetch("/api/presets?graphs_only=1", { signal: ctrl.signal });
+      if (r.ok) data = await r.json();
     } catch (_) {
-      state.cases = [];
+      // Pages and other file servers run the solver in the browser.
+    } finally {
+      clearTimeout(timer);
     }
+  }
+  state.backend = data?.presets ? "http" : "wasm";
+  try {
+    data ??= await fetchJson(`presets.json?v=${ASSET_V}`);
+    if (!Array.isArray(data.presets) || !data.presets.length) throw new Error("Missing graph list");
+    state.presets = data.presets;
+    el("retryCatalog").hidden = true;
+  } catch (_) {
+    el("retryCatalog").hidden = false;
+    liveLog("Could not load presets. Retry or use a custom graph.", "bad");
   }
   fillPresetSelect();
-  if (state.mode === "static") fillCaseSelect();
-  syncSaveCaseUi();
-  if (state.mode === "live") setModeHint(liveHintForBackend());
+  setModeHint(liveHintForBackend());
 }
 
 async function loadPresets(skipDefault = false) {
   await refreshCatalog();
-  const hasSession =
-    state.live.graph || state.live.logHtml || state.jobId || state.live.layout;
-  if (!skipDefault && state.mode === "live" && state.presets.length && !hasSession) {
-    const preferred =
-      state.presets.find((p) => p.id === DEFAULT_PRESET_ID) || state.presets[0];
+  const hasSession = state.live.graph || state.jobId || state.live.layout || state.live.presetId;
+  if (!skipDefault && state.presets.length && !hasSession) {
+    const preferred = state.presets.find(p => p.id === DEFAULT_PRESET_ID) || state.presets[0];
     el("presetSelect").value = preferred.id;
-    await loadGraph(preferred.id);
+    void loadGraph(preferred.id);
   }
 }
 
@@ -1116,226 +843,86 @@ function syncCustomGraphUi() {
   if (custom) ensureCustomElDefault();
 }
 
-function ensureWorker() {
-  if (state.worker) return state.worker;
-  state.worker = new Worker(
-    new URL(`worker.js?v=${ASSET_V}`, window.location.href),
-    { type: "module" }
-  );
-  return state.worker;
-}
+const solverWorker = () => new URL(`worker.js?v=${ASSET_V}`, window.location.href);
 
-function workerReady() {
-  if (state.workerReady) return state.workerReady;
-  const w = ensureWorker();
-  state.workerReady = new Promise((resolve, reject) => {
-    const onMsg = (ev) => {
-      if (ev.data && ev.data.type === "ready") {
-        w.removeEventListener("message", onMsg);
-        resolve();
-      } else if (ev.data && ev.data.type === "error") {
-        w.removeEventListener("message", onMsg);
-        reject(new Error(ev.data.message || "worker init failed"));
-      }
-    };
-    w.addEventListener("message", onMsg);
-    w.postMessage({ type: "init" });
-  });
-  return state.workerReady;
-}
-
-function workerParseGraph(id, elText) {
-  const w = ensureWorker();
-  const requestId = ++state.graphParseId;
-  return workerReady().then(
-    () =>
-      new Promise((resolve, reject) => {
-        const onMsg = (ev) => {
-          const msg = ev.data || {};
-          if (msg.requestId !== requestId) return;
-          if (msg.type === "graph") {
-            w.removeEventListener("message", onMsg);
-            resolve(msg.graph);
-          } else if (msg.type === "error") {
-            w.removeEventListener("message", onMsg);
-            reject(new Error(msg.message || "parse failed"));
-          }
-        };
-        w.addEventListener("message", onMsg);
-        w.postMessage({ type: "parseGraph", requestId, id, el: elText });
-      })
-  );
-}
-
-async function previewCustomGraph() {
-  const text = el("customEl").value;
-  if (!text.trim()) {
-    liveLog("Paste an edge list first.", "bad");
-    return;
+// A slow reply from a previously selected graph must never clear the next
+// layout. The active search owns its exact graph and form snapshot.
+async function loadGraph(id, run = null) {
+  const custom = id === "custom";
+  const text = run?.body.el ?? (custom ? el("customEl").value : "");
+  if (!run && state.run) return;
+  state.graphLoad?.abort();
+  const controller = new AbortController();
+  state.graphLoad = controller;
+  const { signal } = controller;
+  const cancel = () => controller.abort();
+  run?.signal.addEventListener("abort", cancel, { once: true });
+  const fresh = () => !signal.aborted && (!run || state.run === run);
+  syncCustomGraphUi();
+  if (!run) {
+    updateRunStatus("");
+    setLiveGraph(null, "Loading graph…", id);
   }
   try {
     let g;
-    if (state.backend === "http") {
-      g = await fetchJson("/api/graphs/parse", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ el: text }),
-      });
+    if (custom) {
+      if (!text.trim()) {
+        setLiveGraph(null, "Paste a custom edge list and Preview", id);
+        return;
+      }
+      g = state.backend === "http"
+        ? await fetchJson("/api/graphs/parse", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ el: text }), signal,
+        })
+        : await workerTask(solverWorker(), { type: "parseGraph", id, el: text },
+          { label: "graph reader", signal, budget: 20000 });
+      if (!fresh() || (!run && el("customEl").value !== text)) return;
+      g.el = text;
+      g.coords = resolveGraphCoords(g, text);
     } else {
-      g = await workerParseGraph("custom", text);
-    }
-    if (el("presetSelect").value !== "custom" || el("customEl").value !== text) return;
-    state.graphEl.custom = text;
-    g.el = text;
-    const hadCoords = !!(g.coords && g.coords.length === g.n_vertices);
-    g.coords = resolveGraphCoords(g, text);
-    const inferred = !hadCoords && !!inferRectGridCoords({ ...g, coords: null });
-    const head =
-      `${g.name || "custom"}  ·  ${g.n_vertices} qubits  ·  ${g.edges.length} couplers`;
-    setLiveGraph(g, head);
-    liveLog(`Loaded custom graph: ${g.n_vertices} qubits, ${g.edges.length} couplers.`, "ok");
-    if (!hadCoords && inferred) {
-      liveLog("No # xy layout in the edge list — drew as a rectangular grid.", "info");
-    } else if (!hadCoords && !coordsFromElText(text, g.vertices)) {
-      liveLog("No # xy layout in the edge list — drew on a circle. Add `# xy id x y` lines for a fixed layout.", "info");
-    }
-  } catch (e) {
-    liveLog(String(e.message || e), "bad");
-  }
-}
-
-async function loadGraph(id) {
-  if (id === "custom") {
-    syncCustomGraphUi();
-    if (el("customEl").value.trim()) {
-      await previewCustomGraph();
-    } else {
-      setLiveGraph(null, "Paste a custom edge list and Preview");
-    }
-    return;
-  }
-  syncCustomGraphUi();
-  let g;
-  try {
-    if (state.backend === "http") {
-      g = await fetchJson(`/api/graphs/${id}`);
-    } else {
-      throw new Error("use static");
-    }
-  } catch (_) {
-    g = await fetchJson(`graphs/${id}.json?v=${ASSET_V}`);
-  }
-  if (g.el) state.graphEl[id] = g.el;
-  else if (!state.graphEl[id]) {
-    try {
-      state.graphEl[id] = await fetch(`graphs/${id}.el?v=${ASSET_V}`).then((r) => {
-        if (!r.ok) throw new Error(r.statusText);
-        return r.text();
-      });
-    } catch (_) {
-      /* place/search may still work if UI injects el another way */
-    }
-  }
-  setLiveGraph(
-    g,
-    `${g.name || id}  ·  ${g.n_vertices} qubits  ·  ${g.edges.length} couplers`
-  );
-}
-
-// Invalidate the old circuit immediately, including any running memory
-// workers, before awaiting the case or hardware graph over the network.
-function clearStaticView(message) {
-  state.layout = state.graph = null;
-  el("stageHead").textContent = message;
-  renderPcmDom(null);
-  draw();
-}
-
-async function loadCase(id, example = null) {
-  if (!id || state.mode !== "static") return;
-  state.staticRequest?.abort();
-  state.staticRequest = new AbortController();
-  const { signal } = state.staticRequest;
-  state.staticCaseId = id;
-  const isCurrent = () => !signal.aborted && state.mode === "static" && state.staticCaseId === id;
-  async function readPart(folder, name) {
-    if (state.backend === "http") {
-      try {
-        return await fetchJson(`/api/${folder}/${name}`, { signal });
-      } catch (error) {
-        if (!isCurrent()) throw error;
+      if (state.backend === "http") {
+        try { g = await fetchJson(`/api/graphs/${id}`, { signal }); }
+        catch (error) { if (!fresh()) return; }
+      }
+      g ??= await fetchJson(`graphs/${id}.json?v=${ASSET_V}`, { signal });
+      if (!fresh()) return;
+      if (!g.el && !state.graphEl[id]) {
+        try {
+          g.el = await fetchResource(`graphs/${id}.el?v=${ASSET_V}`, { signal }, "text");
+        } catch (error) {
+          if (!fresh()) return;
+          if (run?.browser) throw error;
+        }
       }
     }
-    return fetchJson(`${folder}/${name}.json?v=${ASSET_V}`, { signal });
-  }
-  if (el("caseSelect").value !== id) el("caseSelect").value = id;
-  clearStaticView("Loading saved case…");
-  // Static view only — never write into state.live.
-  el("log").textContent = "";
-  let doc;
-  try {
-    doc = await readPart("cases", id);
+    if (!fresh()) return;
+    if (g.el) state.graphEl[id] = g.el;
+    else if (state.graphEl[id]) g.el = state.graphEl[id];
+    setLiveGraph(g, `${g.name || id}  ·  ${g.n_vertices} qubits  ·  ${g.edges.length} couplers`, id);
+    if (custom) {
+      liveLog(`Loaded custom graph: ${g.n_vertices} qubits, ${g.edges.length} couplers.`, "ok");
+      if (!coordsFromElText(text, g.vertices)) {
+        liveLog(inferRectGridCoords({ ...g, coords: null })
+          ? "No # xy layout in the edge list — drew as a rectangular grid."
+          : "No # xy layout in the edge list — drew on a circle. Add # xy lines for a fixed layout.", "info");
+      }
+    }
+    return g;
   } catch (error) {
-    if (isCurrent()) {
-      el("stageHead").textContent = "Saved case unavailable";
-      viewLog(`Could not load saved case ${id} (${error.message}).`, "bad");
-    }
-    return;
+    if (!fresh()) return;
+    setLiveGraph(null, "Graph unavailable", id);
+    if (run) throw error;
+    updateRunStatus(error.message || String(error), true);
+    liveLog(error.message || String(error), "bad");
+  } finally {
+    run?.signal.removeEventListener("abort", cancel);
+    if (state.graphLoad === controller) state.graphLoad = null;
   }
-  if (!isCurrent()) return;
-  applyCaseParamsToForm(doc);
-  const st = doc.status || (doc.layout ? "found" : "none");
-  const fallback =
-    st === "found"
-      ? "Layout found"
-      : st === "timeout"
-        ? "Not found within the resource limit"
-        : "No compatible layout exists for these parameters";
-  viewLog(doc.message || fallback, st === "found" ? "ok" : "bad");
-  if (doc.params) {
-    const bits = [];
-    if (doc.params.n != null) bits.push(`n=${doc.params.n}`);
-    if (doc.params.m != null) bits.push(`m=${doc.params.m}`);
-    if (doc.params.k_min != null) bits.push(`k_min=${doc.params.k_min}`);
-    if (doc.params.css) bits.push("css");
-    if (doc.params.distinct_ancilla) bits.push("distinct-ancilla");
-    if (doc.params.flags_per_ancilla) bits.push(`flags/ancilla=${doc.params.flags_per_ancilla}`);
-    if (doc.params.timeout) bits.push(`timeout=${doc.params.timeout}s`);
-    if (bits.length) viewLog(bits.join("  "), "info");
-  }
-  // Do not dump raw solver logs (they leak SAT jargon). Message above is enough.
-  if (doc.graph) {
-    try {
-      const g = await readPart("graphs", doc.graph);
-      if (!isCurrent()) return;
-      state.graph = g;
-      const tag = st === "found" ? "case" : st;
-      el("stageHead").textContent =
-        `${g.name || doc.graph}  ·  ${g.n_vertices} qubits  ·  ${g.edges.length} couplers  ·  ${tag} ${id}`;
-    } catch (e) {
-      if (!isCurrent()) return;
-      state.graph = null;
-      const tag = st === "found" ? "case" : st;
-      el("stageHead").textContent =
-        `${doc.graph}  ·  chip graph unavailable  ·  ${tag} ${id}`;
-      const why = e && e.message ? e.message : String(e);
-      viewLog(`Could not load chip graph “${doc.graph}” (${why}).`, "bad");
-    }
-  }
-  state.layout = doc.layout || null;
-  renderPcmDom(state.layout);
-  draw();
-  if (example === "ler" && state.graph && state.layout) {
-    syndromeView.selectProtocol("basic-syndrome-extraction");
-    el("memoryPanel").open = true;
-    el("memoryP").value = "0.001";
-    el("memoryShots").value = "10000";
-    el("memoryRun").click();
-    el("syndromeCircuit").scrollIntoView({ block: "start" });
-  } else if (example === "boris") {
-    syndromeView.selectProtocol("boris-ft");
-    el("syndromeCircuit").scrollIntoView({ block: "start" });
-  }
+}
+
+function previewCustomGraph() {
+  return loadGraph("custom");
 }
 
 function roleOfVertex(layout, v) {
@@ -1453,7 +1040,7 @@ function drawGeomKey(g) {
     g.id || g.name || "",
     g.n_vertices,
     (g.edges && g.edges.length) || 0,
-    state.layout ? "L" + (state.layout.active_couplers ?? []).join("/") : "0",
+    state.live.layout ? "L" + (state.live.layout.active_couplers ?? []).join("/") : "0",
     state.fitBridge,
     syndromeView.activeProfile()?.wires.join(",") ?? "",
     window.devicePixelRatio || 1,
@@ -1466,11 +1053,11 @@ const syndromeView = createSyndromeView(() => draw(),
   g => graphToElText(g, g.el || state.graphEl[g.id]));
 
 function draw() {
-  syndromeView.update(state.layout, state.graph);
+  syndromeView.update(state.live.layout, state.live.graph);
   const layout = syndromeView.activeLayout();
   const canvas = el("graphCanvas");
   const ctx = canvas.getContext("2d");
-  const g = state.graph;
+  const g = state.live.graph;
 
   if (!g) {
     state.drawHit = null;
@@ -1583,7 +1170,7 @@ function draw() {
       viewW,
       classified,
       r,
-      showLabels: !large && (!state.layout || g.n_vertices <= 40),
+      showLabels: !large && (!state.live.layout || g.n_vertices <= 40),
     };
     state.drawGeom = geom;
   } else {
@@ -1611,7 +1198,7 @@ function draw() {
   ];
 
   const used = usedEdges(layout);
-  const current = layout?.bridge_of_stab || layout !== state.layout ? syndromeView.activeLinks() : null;
+  const current = layout?.bridge_of_stab || layout !== state.live.layout ? syndromeView.activeLinks() : null;
   const focused = syndromeView.activeGate()?.qubits ?? [];
   const hover = state.hoverHit;
   const hitNodes = [];
@@ -1691,7 +1278,7 @@ function draw() {
     ctx.strokeStyle = isFocused ? COLORS.gateFocus : isHover ? "#ffd2cc" : COLORS.edgeUsed;
     ctx.lineWidth = isFocused ? 3 : large ? 0.6 : 1;
     ctx.stroke();
-    if (showLabels || (state.layout && role.kind !== "unused") || isHover) {
+    if (showLabels || (state.live.layout && role.kind !== "unused") || isHover) {
       const label = large && role.kind === "unused" && !isHover ? "" : role.label;
       if (!label) continue;
       ctx.fillStyle = role.kind === "unused" && !isHover ? "#0e1419" : COLORS.text;
@@ -1722,72 +1309,76 @@ function draw() {
   }
 }
 
-async function runLiveWasm(body) {
-  const w = ensureWorker();
-  await workerReady();
-  // Invalidate any prior listeners left behind by Cancel / a stuck solve.
-  state.wasmRunId += 1;
-  const runId = state.wasmRunId;
-  state.jobId = "wasm";
+function startRun(body, browser, id = null) {
+  const controller = new AbortController();
+  const run = { body, browser, controller, signal: controller.signal, started: performance.now() };
+  state.run = run;
+  state.jobId = id ?? (browser ? "wasm" : "starting");
+  if (id == null) state.jobCursor = 0;
+  state.bridgeRunning = !!body.bridge_qubits;
+  state.bridgeMessage = state.bridgeRunning ? "Preparing bridge placement…" : "";
+  if (state.bridgeRunning) state.fitBridge = true;
+  updateRunBadge();
+  syncRunControls();
+  updateRunStatus(id ? "Resuming search…" : "Preparing graph…");
+  run.clock = setInterval(() => {
+    if (state.run !== run) return;
+    const seconds = Math.floor((performance.now() - run.started) / 1000);
+    el("runElapsed").textContent = `${seconds}s`;
+  }, 1000);
+  saveLiveSession();
+  return run;
+}
+
+function updateRunStatus(text, warning = false) {
+  const status = el("runStatus");
+  status.textContent = text;
+  status.classList.toggle("warning", warning);
+  el("bridgeRunStatus").hidden = el("bridgeRunStatus").textContent === text;
+}
+
+function finishRun(run) {
+  clearInterval(run.clock);
+  if (state.run !== run) return;
+  state.run = null;
+  state.jobId = null;
   state.jobCursor = 0;
+  state.bridgeRunning = false;
+  el("runElapsed").textContent = "";
+  syncRunControls();
   updateRunBadge();
   saveLiveSession();
-  await new Promise((resolve, reject) => {
-    const finish = (error, discardWorker = false) => {
-      w.removeEventListener("message", onMsg);
-      w.removeEventListener("error", onError);
-      state.cancelWasmRun = null;
-      if (discardWorker) {
-        w.terminate();
-        state.worker = null;
-        state.workerReady = null;
-      }
-      if (error) reject(error);
-      else resolve();
-    };
-    const onMsg = (ev) => {
-      const msg = ev.data || {};
-      if (runId !== state.wasmRunId || msg.requestId != null) return;
-      if (msg.type === "event" && msg.event) {
-        handleEvent(msg.event);
-        if (msg.event.code === "browser-solver-failure") finish(null, true);
-        return;
-      }
-      if (msg.type === "solveDone") {
-        finish();
-        return;
-      }
-      if (msg.type === "error") {
-        finish(new Error(msg.message || "wasm solve failed"));
-      }
-    };
-    const onError = (event) => {
-      finish(new Error(event.message || "The browser solver worker stopped."), true);
-    };
-    state.cancelWasmRun = () => {
-      state.wasmRunId += 1;
-      finish(null, true);
-    };
-    w.addEventListener("message", onMsg);
-    w.addEventListener("error", onError);
-    w.postMessage({ type: "solve", request: body });
+  setModeHint(liveHintForBackend());
+}
+
+async function runLiveWasm(run) {
+  const { body, signal } = run;
+  updateRunStatus("Loading solver…");
+  return workerTask(solverWorker(), { type: "solve", request: body }, {
+    signal, label: "solver", budget: body.timeout_secs * 1000,
+    perSize: body.mode === "search" || body.mode === "search-min-n",
+    onEvent: event => { if (state.run === run) handleEvent(event); },
   });
 }
 
 async function runLive() {
-  if (state.mode !== "live") setMode("live");
+  if (state.run || !state.backend || el("runBtn").disabled) return;
   const mode = el("runMode").value;
   const matrix = mode === "place" ? el("placeCode").value || DEFAULT_PLACE_CODE : null;
   const autoPcm = matrix === AUTO_PCM;
-  const bridge = mode === "place" && el("useBridge").checked;
+  const bridge = el("useBridge").checked;
   if (autoPcm && (!el("autoKMin").reportValidity() || !el("autoDMin").reportValidity())) return;
-  if (bridge && (!el("fpa").reportValidity() || (autoPcm && !el("autoNMax").reportValidity()))) return;
-  clearLiveLog();
-  state.live.layout = null;
-  Object.assign(state.live, pcmFieldsFromLayout(null));
-  state.layout = null;
-  renderPcmDom(null);
-  draw();
+  if (bridge && autoPcm && !el("autoNMax").reportValidity()) return;
+  const required = ["timeout", "fpa", ...(mode === "fixed" ? ["nFixed","kFixed"] : mode === "search" ? ["kMin"] : [])];
+  if (required.some(id => !el(id).reportValidity())) return;
+  if (required.some(id => !Number.isSafeInteger(el(id).valueAsNumber))) {
+    updateRunStatus("Enter a smaller whole number.", true);
+    return;
+  }
+  if (mode === "fixed" && el("kFixed").valueAsNumber >= el("nFixed").valueAsNumber) {
+    updateRunStatus("Use k smaller than n.", true);
+    return;
+  }
   const graphId = el("presetSelect").value;
   const body = {
     graph: graphId,
@@ -1797,12 +1388,12 @@ async function runLive() {
     distinct_ancilla: el("distinct").checked,
     flags_per_ancilla: Math.max(0, Math.floor(Number(el("fpa").value) || 0)),
     timeout_secs: Number(el("timeout").value) || 90,
-    save_case: state.backend === "http" && !autoPcm && !bridge && matrix !== "9-3-3" && el("saveCase").checked,
   };
   if (graphId === "custom") {
     const text = el("customEl").value;
     if (!text.trim()) {
-      log("Paste a custom edge list first.", "bad");
+      updateRunStatus("Paste a custom edge list first.", true);
+      liveLog("Paste a custom edge list first.", "bad");
       return;
     }
     body.el = text;
@@ -1829,148 +1420,120 @@ async function runLive() {
     }
   }
 
-  el("runBtn").disabled = true;
-  state.bridgeRunning = bridge;
-  state.bridgeMessage = bridge ? "Preparing bridge placement…" : "";
-  if (bridge) {
-    state.fitBridge = true;
-    syncBridgeRunning();
-  }
-  log("Starting…", "info");
+  const browser = state.backend !== "http" || autoPcm || (bridge && mode === "place") || matrix === "9-3-3";
+  clearLiveLog();
+  setLiveLayout(null);
+  const run = startRun(body, browser);
+  const { signal } = run;
+  liveLog("Starting…", "info");
   try {
-    if (graphId === "custom") {
-      await previewCustomGraph();
-    } else {
-      await loadGraph(graphId);
-    }
-    if (state.backend !== "http" || autoPcm || bridge || matrix === "9-3-3") {
-      if (!body.el) {
-        body.el = state.graphEl[graphId];
-        if (!body.el) {
-          throw new Error(
-            `Missing edge list for ${graphId}. Rebuild demo graphs (scripts/export_demo_graphs.sh).`
-          );
-        }
+    const graph = await loadGraph(graphId, run);
+    signal.throwIfAborted();
+    if (!graph) throw new Error("Graph unavailable. Select a graph and retry.");
+    if (browser) {
+      body.el ??= state.graphEl[graphId];
+      if (!body.el) throw new Error(`Missing edge list for ${graphId}. Reload the graph and retry.`);
+      if (graph.n_vertices >= 50 && ["search", "search-min-n"].includes(body.mode)) {
+        liveLog(`Searching a ${graph.n_vertices}-qubit graph in the browser may take several attempts.`, "info");
       }
-      const nq = state.graph && state.graph.n_vertices;
-      if (
-        nq &&
-        nq >= 50 &&
-        (body.mode === "search" || body.mode === "search-min-n")
-      ) {
-        liveLog(
-          `Warning: ${nq}-qubit search in-browser can be slow; Static cases may be faster.`,
-          "info"
-        );
-      }
-      await runLiveWasm(body);
+      await runLiveWasm(run);
     } else {
-      const { job_id } = await fetchJson("/api/solve", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
+      // Cancellation may still be waiting for a server-assigned id. Queue
+      // our next submit behind it without blocking the form.
+      if (state.stoppingNative) {
+        updateRunStatus("Finishing previous search…");
+        await state.stoppingNative;
+        signal.throwIfAborted();
+      }
+      updateRunStatus("Submitting search…");
+      run.submission = fetchJson("/api/solve", {
+        method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
+      const { job_id } = await run.submission;
+      signal.throwIfAborted();
+      if (!Number.isSafeInteger(job_id) || job_id < 1) throw new Error("Invalid job ID. Retry the search.");
       state.jobId = job_id;
-      state.jobCursor = 0;
       updateRunBadge();
       saveLiveSession();
-      await pollJob(job_id, 0);
+      await pollJob(run, job_id);
     }
-  } catch (e) {
-    liveLog(String(e.message || e), "bad");
-    if (state.bridgeRunning) state.bridgeMessage = String(e.message || e);
+  } catch (error) {
+    if (signal.aborted) return;
+    const message = String(error.message || error);
+    liveLog(message, "bad");
+    updateRunStatus(message, true);
+    if (bridge) state.bridgeMessage = message;
   } finally {
-    el("runBtn").disabled = false;
-    if (state.bridgeRunning) {
-      state.bridgeRunning = false;
-      syncBridgeRunning();
-    }
-    state.jobId = null;
-    state.jobCursor = 0;
-    updateRunBadge();
-    saveLiveSession();
-    if (state.mode === "live") {
-      setModeHint(liveHintForBackend());
-    } else {
-      setModeHint("Browse saved runs; settings mirror the case and stay read-only.");
-      refreshCatalog().then(() => fillCaseSelect());
-    }
+    finishRun(run);
   }
+  if (!signal.aborted) return state.live.layout;
 }
 
-async function pollJob(jobId, startCursor = 0) {
+async function pollJob(run, jobId, startCursor = 0) {
   let cursor = startCursor;
   let gaps = 0;
-  state.jobCursor = cursor;
-  saveLiveSession();
-  for (;;) {
+  const {signal} = run;
+  while (state.run === run && !signal.aborted) {
     let data;
     try {
-      data = await fetchJson(`/api/jobs/${jobId}/events?cursor=${cursor}`);
+      data = await fetchJson(`/api/jobs/${jobId}/events?cursor=${cursor}`, {signal});
+      if (gaps) updateRunStatus("Reconnected. Waiting for the solver…");
       gaps = 0;
-    } catch (e) {
-      // Transient disconnects during long search: retry a few times instead of dumping
-      // the raw browser "Failed to fetch" into Progress.
-      if (e.status === 404 && e.body && e.body.done) {
-        for (const ev of e.body.events || []) handleEvent(ev);
-        if (!(e.body.events || []).length) {
-          liveLog(e.message || "Search interrupted.", "bad");
-        }
-        state.jobId = null;
-        state.jobCursor = 0;
-        updateRunBadge();
-        saveLiveSession();
-        return;
+    } catch (error) {
+      if (signal.aborted || state.run !== run) return;
+      if (error.status === 404 && error.body?.done) {
+        data = error.body;
+        if (!data.events?.length) throw new Error("Search interrupted. You can run again.");
+      } else {
+        if ((error.status && error.status < 500) || ++gaps > 3) throw error;
+        updateRunStatus(`Reconnecting to solver (${gaps}/3)…`);
+        await sleep(Math.min(1000 * gaps, 4000));
+        continue;
       }
-      gaps += 1;
-      if (gaps > 8) {
-        liveLog(e.message || "Lost connection to the demo server.", "bad");
-        saveLiveSession();
-        return;
-      }
-      await sleep(Math.min(1000 * gaps, 4000));
-      continue;
     }
-    // Replay: skip events already shown (cursor advanced), but on fresh resume
-    // startCursor may be mid-stream — only append new ones from this response.
-    for (const ev of data.events || []) {
-      handleEvent(ev);
+    if (signal.aborted || state.run !== run) return;
+    for (const ev of data.events || []) handleEvent(ev);
+    if (data.done) return;
+    if (!Number.isSafeInteger(data.cursor) || data.cursor < cursor) {
+      throw new Error("Invalid server response. Run the search again.");
     }
+    if (data.cursor === cursor) await sleep(150);
     cursor = data.cursor;
     state.jobCursor = cursor;
     saveLiveSession();
-    if (data.done || state._cancelSeen) {
-      state._cancelSeen = false;
-      break;
-    }
-    // Another cancel cleared jobId — stop polling this job.
-    if (state.jobId !== jobId) break;
   }
-  state.jobId = null;
-  state.jobCursor = 0;
-  updateRunBadge();
-  saveLiveSession();
 }
 
 function handleEvent(ev) {
-  // Always update the Live buffer; DOM mirrors only when mode === "live".
+  if (ev.type === "error" && ev.message?.endsWith("solver interrupted")) {
+    ev = { ...ev, message: ev.message + ". Feasibility is still unknown. Run again or try a smaller graph." };
+  }
+  if (ev.message) updateRunStatus(ev.message, ev.type === "error" ||
+    (ev.type === "done" && ev.status !== "found"));
+  if (ev.layout && state.run) {
+    ev.layout.distinct_ancilla = ev.params?.distinct_ancilla ?? state.run.body.distinct_ancilla;
+  }
   if (state.bridgeRunning) {
     if (ev.type === "done" || ev.type === "error" || ev.type === "incumbent" || !state.live.layout) {
       state.bridgeMessage = ev.message || "";
     }
     syncBridgeProgress();
   }
-  if (ev.type === "status" || ev.type === "attempt") {
+  if (ev.type === "status" || ev.type === "attempt" || ev.type === "log") {
     liveLog(ev.message || JSON.stringify(ev), ev.status === "found" ? "ok" : "info");
   } else if (ev.type === "incumbent") {
     liveLog(ev.message, "info");
-    setLiveLayout(ev.layout);
+    setLiveLayout(ev.layout, ev.params);
     syncBridgeProgress();
   } else if (ev.type === "done") {
     const cls = ev.status === "found" ? "ok" : "bad";
     liveLog(ev.message || "Done", cls);
     if (ev.layout) {
-      setLiveLayout(ev.layout);
+      setLiveLayout(ev.layout, ev.params);
+      const sites = ev.layout.flags_of_stab?.flat() ?? [];
+      const unique = new Set(sites).size;
+      if (sites.length !== unique) liveLog(`Reused flags · ${unique} site${unique === 1 ? "" : "s"} for ${sites.length} flag measurements per round.`, "ok");
       if (ev.layout.bridge_of_stab) {
         const blocks = ev.layout.bridge_of_stab;
         const total = new Set(blocks.flatMap(r => r.members)).size;
@@ -1978,6 +1541,7 @@ function handleEvent(ev) {
         const extras = blocks.filter(r => r.members.length > 1).length;
         liveLog(`Bridge placement · ${total} physical ancillas · ${extras}/${blocks.length} PCM checks use bridges.`, "ok");
         if (profiled) liveLog("Verified [[9,3,3]] schedule · 7 checks · 51 layers. Open Adaptive bridge decoder for live readouts.", "ok");
+        else if (!extras) liveLog("All checks are direct. Eligible CSS placements can also use Boris FT.", "info");
         else liveLog("Serial bridge extraction · inspect Single circuit fault for ambiguous corrections. Placement alone does not certify fault tolerance.", "info");
       }
       const rows = stabilizerPauliStrings(ev.layout);
@@ -1989,75 +1553,83 @@ function handleEvent(ev) {
       setLiveLayout(null);
     }
     if (ev.status !== "found") {
-      const fpa = Math.max(0, Math.floor(Number(el("fpa").value) || 0));
+      const fpa = state.run?.body.flags_per_ancilla ?? 0;
       if (fpa > 0) {
         liveLog(
-          `Hint: φ=${fpa} requires an exclusive idle neighbor per stabilizer. Try Flags per ancilla = 0, or a denser graph (e.g. grid with diagonals).`,
+          `Each check needs ${fpa} separate idle flag site${fpa === 1 ? '' : 's'}. ` +
+            (state.run.body.distinct_ancilla ? "Clear Distinct ancillas to allow sharing between checks." : "Try fewer flags or a denser graph."),
           "info"
         );
       }
     }
-    if (ev.status === "found" && el("saveCase").checked && !ev.params?.auto_pcm && !ev.layout?.bridge_of_stab && state.jobId !== "wasm") {
-      liveLog("Saved into Static cases (if server write succeeded).", "ok");
-      refreshCatalog().then(() => {
-        if (state.mode === "static") fillCaseSelect();
-      });
-    }
-    if (state.mode !== "live") {
-      setModeHint("Live search finished — switch back to Live to see the result.");
-    }
   } else if (ev.type === "cancelled") {
     liveLog(ev.message || "Cancelled", "bad");
-    state._cancelSeen = true;
   } else if (ev.type === "error") {
     liveLog(ev.message || "Error", "bad");
   }
 }
 
 async function cancelJob() {
+  const run = state.run;
+  if (!run) return;
   const id = state.jobId;
-  liveLog("Cancelling…", "info");
-  if (id === "wasm" && state.cancelWasmRun) {
-    if (state.bridgeRunning) state.bridgeMessage = state.live.layout ?
-      "Search cancelled. Showing a feasible placement. Optimality is unknown." : "Bridge search cancelled.";
-    state.cancelWasmRun();
-  } else if (state.backend === "wasm" || id === "wasm") {
-    try {
-      // Drop stale worker listeners so Progress lines are not duplicated.
-      state.wasmRunId += 1;
-      ensureWorker().postMessage({ type: "cancel" });
-    } catch (e) {
-      liveLog(String(e.message || e), "bad");
-    }
-  } else {
-    try {
-      // id may be null after reload; job 0 still clears a stuck server busy latch.
-      await fetchJson(`/api/jobs/${id || 0}/cancel`, { method: "POST" });
-    } catch (e) {
-      liveLog(String(e.message || e), "bad");
-    }
+  run.controller.abort();
+  const message = state.bridgeRunning && state.live.layout
+    ? "Search cancelled. Showing a feasible placement. Optimality is unknown."
+    : state.bridgeRunning ? "Bridge search cancelled." : "Search cancelled.";
+  if (state.bridgeRunning) state.bridgeMessage = message;
+  updateRunStatus(message);
+  liveLog(message, "info");
+  finishRun(run);
+  const submitted = run.submission ?? (typeof id === "number" ? Promise.resolve({ job_id: id }) : null);
+  if (submitted) {
+    const stop = submitted.then(({ job_id }) =>
+      fetchJson(`/api/jobs/${job_id}/cancel`, { method: "POST" })
+    ).catch(error => {
+      if (!state.run) liveLog(error.message || String(error), "bad");
+    }).finally(() => {
+      if (state.stoppingNative === stop) state.stoppingNative = null;
+    });
+    state.stoppingNative = stop;
   }
-  // Unblock Run immediately; poll loop exits when the server marks the job done.
-  state.jobId = null;
-  state.jobCursor = 0;
-  state._cancelSeen = true;
-  updateRunBadge();
-  saveLiveSession();
-  el("runBtn").disabled = false;
 }
 
-el("modeLive").addEventListener("click", () => setMode("live"));
-el("modeStatic").addEventListener("click", () => setMode("static"));
-for (const example of ["boris", "ler"]) {
-  el(example + "Example").addEventListener("click", event => {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    event.preventDefault();
-    if (state.mode === "static") loadCase(BORIS_CASE, example);
-    else setMode("static", example);
-  });
+el("retryCatalog").addEventListener("click", async () => {
+  const retry = el("retryCatalog");
+  retry.disabled = true;
+  try {
+    await refreshCatalog();
+  } finally {
+    retry.disabled = false;
+  }
+});
+for (const name of ["boris", "ler"]) {
+  el(name + "Example").addEventListener("click", () => prepareExample(name).catch(reportError));
 }
 el("runMode").addEventListener("change", syncTaskParams);
-el("bridgeJump").addEventListener("click", () => el("syndromeCircuit").scrollIntoView({ block: "start" }));
+for (const id of ["bridgeJump", "viewCircuit"]) {
+  el(id).addEventListener("click", () => {
+    const head = el("stageHead").parentElement;
+    head.scrollIntoView({ block: matchMedia("(max-width: 980px)").matches ? "start" : "nearest" });
+  });
+}
+el("nextRun").addEventListener("click", () => {
+  if (state.run) return;
+  const controls = el("controls");
+  controls.scrollTop = 0;
+  controls.scrollIntoView({ block: "start" });
+  el("presetSelect").focus({ preventScroll: true });
+});
+el("controlsBody").addEventListener("change", event => {
+  if (state.run || event.target.id === "presetSelect") return;
+  state.live.edited = !!state.live.layout;
+  if (state.live.layout) {
+    state.bridgeMessage = "";
+    updateRunStatus("Settings changed. Run to update the placement.");
+    syncBridgeProgress();
+  }
+  saveLiveSession();
+});
 el("bridgeFocus").addEventListener("click", () => {
   state.fitBridge = !state.fitBridge;
   state.hoverHit = null;
@@ -2066,8 +1638,8 @@ el("bridgeFocus").addEventListener("click", () => {
 for (const id of ["useBridge", "bridgeLimit", "autoNMax", "autoWeightMax", "css", "distinct", "fpa"]) {
   el(id).addEventListener("change", () => { syncTaskParams(); saveLiveSession(); });
 }
-async function bridgeExample() {
-  if (state.jobId || state.mode !== "live") return;
+async function prepareTrihexExample() {
+  if (state.jobId) return;
   el("presetSelect").value = "trihex-36";
   el("runMode").value = "place";
   el("placeCode").value = AUTO_PCM;
@@ -2079,11 +1651,11 @@ async function bridgeExample() {
   syncTaskParams();
   syncCustomGraphUi();
   clearLiveLog();
-  await loadGraph("trihex-36");
+  if (!await loadGraph("trihex-36")) return;
   liveLog("[[9,3,3]] example ready · Auto PCM · k ≥ 3, d ≥ 3, n ≤ 9, weight ≤ 5. Press Run.");
   saveLiveSession();
 }
-el("bridgeExample").addEventListener("click", () => bridgeExample().catch(e => liveLog(e.message, "bad")));
+el("bridgeSearchExample").addEventListener("click", () => prepareExample("bridge-search").catch(reportError));
 el("placeCode").addEventListener("change", () => {
   syncTaskParams();
   saveLiveSession();
@@ -2095,7 +1667,6 @@ el("distanceMode").addEventListener("change", () => {
   if (el("distanceMode").value === "cegar-distqldpc") el("css").checked = true;
 });
 el("presetSelect").addEventListener("change", () => {
-  if (state.mode !== "live") return;
   syncCustomGraphUi();
   loadGraph(el("presetSelect").value);
 });
@@ -2140,46 +1711,108 @@ el("graphCanvas").addEventListener("click", (ev) => {
   if (!hit) return;
   deleteHitFromGraph(hit).catch((e) => liveLog(String(e.message || e), "bad"));
 });
-el("caseSelect").addEventListener("change", () => {
-  if (state.mode !== "static") return;
-  loadCase(el("caseSelect").value);
-});
 el("previewCustomBtn").addEventListener("click", previewCustomGraph);
 el("runBtn").addEventListener("click", runLive);
 el("cancelBtn").addEventListener("click", cancelJob);
 el("cancelBadgeBtn").addEventListener("click", cancelJob);
 window.addEventListener("resize", draw);
 
+function reportError(error) {
+  const message = error.message || String(error);
+  liveLog(message, "bad");
+  updateRunStatus(message, true);
+}
+
+// All examples use the same graph reader, solver and protocol builders as Run.
+async function prepareExample(name, plainGrid = false) {
+  if (name === "bridge-933") return prepareTrihexExample();
+  if (state.jobId) return;
+  const shared = name === "shared";
+  const chain = name === "bridge-search";
+  const compare = name === "ler" || name === "boris";
+  const id = shared || chain ? "custom" : compare && plainGrid ? "grid-5x5" : "grid-5x5-diag";
+  if (![...el("presetSelect").options].some(o => o.value === id)) {
+    throw new Error("Example graph unavailable. Reload presets and try again.");
+  }
+  el("presetSelect").value = id;
+  if (shared) {
+    const points = [[3,2.4],[1.5,1.8],[4.5,1.8],[3,0],[3,4.6],
+      [0,4.6],[6,4.6],[3,1.2],[1.5,3.5],[4.5,3.5],[3,3.5]];
+    const rows = [[0,1,2,3], [0,1,4,5], [0,2,4,6]];
+    el("customEl").value = [
+      "# name: shared-flag-steane",
+      ...points.map(([x,y],i) => `# xy ${i} ${x} ${y}`),
+      ...rows.flatMap((row,i) => [...row,10].map(v => `${7+i} ${v}`)),
+    ].join("\n");
+  }
+  if (chain) {
+    el("customEl").value = "# name: bridge-chain\n# Two end hubs and a middle hub with their own leaves.\n# xy 0 0 0\n# xy 1 0 2\n# xy 2 2 0\n# xy 3 4 0\n# xy 4 4 2\n# xy 5 1 1\n# xy 6 2 1\n# xy 7 3 1\n0 5\n1 5\n2 6\n3 7\n4 7\n5 6\n6 7";
+    el("nFixed").value = "5";
+    el("kFixed").value = "1";
+  }
+  el("runMode").value = chain ? "fixed" : name === "search" ? "search-min-n" : "place";
+  el("placeCode").value = shared ? "examples/matrices/steane-7-1-3.pcm" :
+    name === "auto" ? AUTO_PCM : DEFAULT_PLACE_CODE;
+  el("css").checked = !chain;
+  el("distinct").checked = !shared && !chain;
+  el("distanceMode").value = chain ? "cegar-classic" : "cegar-distqldpc";
+  el("timeout").value = "90";
+  el("fpa").value = shared ? "1" : "0";
+  el("autoKMin").value = "1";
+  el("autoDMin").value = "3";
+  applyBridgeForm({useBridge: chain, bridgeLimit: "2"});
+  syncCustomGraphUi();
+  syncTaskParams();
+  if (compare) {
+    const layout = await runLive();
+    if (!layout || state.live.layout !== layout || state.run) return;
+    if (name === "ler") {
+      syndromeView.selectProtocol("basic-syndrome-extraction");
+      el("memoryPanel").open = true;
+      el("memoryP").value = "0.001";
+      el("memoryShots").value = "10000";
+      el("memoryRun").click();
+    } else {
+      syndromeView.selectProtocol("boris-ft");
+    }
+    el("syndromeCircuit").scrollIntoView({block: "start"});
+    return;
+  }
+  clearLiveLog();
+  if (!await loadGraph(id)) return;
+  const message = chain ? "8 sites · n = 5, k = 1. Press Run, then try a limit of 1." :
+    shared ? "Steane · 11 sites · shared flags. Press Run." : "Example ready. Press Run.";
+  updateRunStatus(message);
+  liveLog(message);
+}
+
 async function boot() {
   ensureCustomElDefault();
-  const example = new URLSearchParams(location.search).get("example") === "bridge-933";
+  const demo = new URLSearchParams(location.search).get("example");
+  const example = ["bridge-933", "bridge-search", "shared", "auto", "search", "boris", "ler"].includes(demo);
   const saved = example ? null : restoreLiveSession();
   if (saved?.form) applyRestoredForm(saved.form);
   ensureCustomElDefault();
-  if (saved?.live) {
-    Object.assign(state.live, saved.live);
-    if (saved.live.graph || saved.live.logHtml) {
-      // Avoid treating restored session as empty on catalog load.
-      state.live.graph = saved.live.graph;
-      state.live.layout = saved.live.layout;
-    }
-  }
-  if (saved?.jobId) {
+  if (saved?.live) Object.assign(state.live, saved.live);
+  if (typeof saved?.jobId === "number" && saved.jobId) {
     state.jobId = saved.jobId;
     state.jobCursor = saved.jobCursor || 0;
   }
 
-  state.mode = "live";
-  el("modeLive").classList.add("active");
-  el("modeStatic").classList.remove("active");
-  setStaticChrome(false);
+  syncRunControls();
   syncTaskParams();
   await loadPresets(example);
   if (example) {
-    await bridgeExample();
     const url = new URL(location.href);
-    url.searchParams.delete("example");
+    // Old links to the plain grid select that graph for a fresh placement.
+    const plain = url.searchParams.get("graph") === "grid-5x5" ||
+      url.searchParams.get("case") === "grid-5x5-place-surface-9-1-3";
+    for (const key of ["example", "case", "graph"]) url.searchParams.delete(key);
     history.replaceState(null, "", url);
+    syncRunControls();
+    updateRunBadge();
+    await prepareExample(demo, plain);
+    return;
   }
 
   if (saved?.live?.presetId) {
@@ -2192,34 +1825,37 @@ async function boot() {
 
   if (saved?.live && (saved.live.logHtml || saved.live.graph)) {
     applyLiveToDom();
-    if (saved.live.logHtml) {
-      // Already restored via applyLiveToDom; mark resume quietly.
-    }
   }
 
   updateRunBadge();
 
-  if (state.jobId && state.jobId !== "wasm" && state.backend === "http") {
-    el("runBtn").disabled = true;
+  if (state.jobId && state.backend === "http") {
+    const run = startRun({
+      distinct_ancilla: el("distinct").checked,
+      bridge_qubits: el("useBridge").checked ? Number(el("bridgeLimit").value) : 0,
+    }, false, state.jobId);
     setModeHint("Resuming Live search after reload…");
-    liveLog("(reloaded — resuming progress)", "info");
     try {
-      await pollJob(state.jobId, state.jobCursor);
+      await pollJob(run, state.jobId, state.jobCursor);
+    } catch (error) {
+      if (!run.signal.aborted) updateRunStatus(error.message || String(error), true);
     } finally {
-      el("runBtn").disabled = false;
-      if (state.mode === "live") {
-        setModeHint(liveHintForBackend());
-      }
+      finishRun(run);
     }
-  } else if (state.jobId === "wasm") {
-    // In-browser jobs cannot resume across reload.
+  } else {
     state.jobId = null;
     state.jobCursor = 0;
+    syncRunControls();
     updateRunBadge();
+    if (saved?.browserPending || saved?.jobId === "wasm") {
+      const message = "Reload ended the previous browser search. Press Run to start again.";
+      updateRunStatus(message);
+      liveLog(message);
+    } else if (state.live.layout && state.live.edited) {
+      updateRunStatus("Settings changed. Run to update the placement.");
+    }
   }
-  if (state.mode === "live") setModeHint(liveHintForBackend());
-  const demo = new URLSearchParams(location.search).get("example");
-  if (demo === "boris" || demo === "ler") setMode("static", demo);
+  setModeHint(liveHintForBackend());
 }
 
-boot();
+boot().catch(reportError);

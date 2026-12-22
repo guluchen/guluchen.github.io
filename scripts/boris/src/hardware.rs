@@ -89,6 +89,8 @@ pub(super) struct Placement {
     pub data_of_qubit: Vec<usize>,
     pub ancilla_of_stab: Vec<usize>,
     pub flags_of_stab: Vec<Vec<usize>>,
+    /// Absent on legacy inputs which used exclusive flags.
+    pub distinct_ancilla: Option<bool>,
     pub data: Vec<u8>,
     pub h_x: Vec<Vec<u8>>,
     pub h_z: Vec<Vec<u8>>,
@@ -120,13 +122,24 @@ impl Placement {
         let mut busy: HashSet<_> = self.data_of_qubit.iter().copied().collect();
         for &a in &self.ancilla_of_stab {
             ensure!(a < size && data[a] == 0, "Invalid syndrome ancilla");
-            busy.insert(a);
-        }
-        for &f in self.flags_of_stab.iter().flatten() {
             ensure!(
-                f < size && busy.insert(f),
-                "Each flag needs an exclusive idle neighbor"
+                busy.insert(a) || self.distinct_ancilla != Some(true),
+                "Distinct syndrome ancillas requested"
             );
+        }
+        let mut claimed = HashSet::new();
+        for row in &self.flags_of_stab {
+            let mut local = HashSet::new();
+            for &f in row {
+                ensure!(
+                    f < size && !busy.contains(&f) && local.insert(f),
+                    "Each check needs distinct idle flag neighbors"
+                );
+                ensure!(
+                    self.distinct_ancilla == Some(false) || claimed.insert(f),
+                    "Each flag needs an exclusive idle neighbor"
+                );
+            }
         }
         for row in self.h_x.iter().chain(&self.h_z) {
             ensure!(

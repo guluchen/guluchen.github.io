@@ -1,6 +1,7 @@
-import { extractionCircuit, decoderRows } from "./syndrome-circuit.js?v=20261222-bridge1";
-import { supportsBoris, buildBoris } from "./boris-protocol.js?v=20261222-ler2";
-import { showBoris } from "./boris-view.js?v=20261222-ler2";
+import { workerTask } from "./worker-task.js?v=20261222-flow2";
+import { extractionCircuit, decoderRows } from "./syndrome-circuit.js?v=20261222-flow2";
+import { supportsBoris, buildBoris } from "./boris-protocol.js?v=20261222-flow2";
+import { showBoris } from "./boris-view.js?v=20261222-flow2";
 
 // Builders receive a placement and its hardware graph. Each opts into its
 // own lookup table and any compatible adaptive controller explicitly.
@@ -9,6 +10,9 @@ export const basicSyndromeExtraction = Object.freeze({
   name: "Basic syndrome extraction",
   build: ({ layout }) => ({ circuit: extractionCircuit(layout) }),
   lookup: decoderRows,
+  buildLookup: (circuit, mode, signal) =>
+    workerTask(new URL("./decoder-worker.js?v=20261222-flow2", import.meta.url),
+      { circuit, mode }, { label: "lookup table", signal }),
   bridgeProfile: ({ layout }) => layout.bridge_profile ?? null,
 });
 

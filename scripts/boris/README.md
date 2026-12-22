@@ -8,7 +8,13 @@ to see automatic CNOT reordering when there are no free flag sites.
 [Open the interactive example](https://guluchen.github.io/EasyQECC/?example=boris) to inspect the
 [[9,1,3]] surface code on a 5 × 5 grid with diagonal edges. **Basic syndrome extraction**
 is the default for a new placement. For a direct CSS placement, choose **Boris FT protocol**
-under **Extraction protocol**. Bridge checks use Basic.
+under **Extraction protocol**. A placement with a multi-site measurement group
+uses Basic. Enabling bridges can still yield direct checks eligible for Boris.
+
+[Try shared flags](https://guluchen.github.io/EasyQECC/?example=shared) to
+place Steane checks using seven data sites, three readouts and one flag.
+[Try bridge synthesis](https://guluchen.github.io/EasyQECC/?example=bridge-search)
+to generate a code on an eight-site chain of hubs.
 
 The example starts with two Z flags. Select **Open decoder** to try a readout, inspect the
 lookup table, sample a memory experiment or download a Stim circuit. To see how the order
@@ -57,6 +63,10 @@ Use one of these representations.
   `ancilla_of_stab` and `flags_of_stab`. Its `data` mask and `m` rows of `h_x` and `h_z`
   span the hardware vertices. Each row acts in exactly one basis. See the
   [noncontiguous ID test](tests/protocol.rs) for a complete example.
+  Set `layout.distinct_ancilla` or the case's `params.distinct_ancilla` to
+  `false` to allow serial reuse across checks. With `true` the check ancillas
+  and flags are globally distinct. Older requests that omit this policy keep
+  exclusive flags and require distinct ancillas within each sector.
 
 The implementation stores at most 128 data qubits, 128 checks per basis and 128 flags
 per basis. Exact searches and enumeration of fault pairs are intended for small codes.
@@ -90,22 +100,29 @@ Check numbers are local to the sector. The report also lists the original PCM ro
    distance 3 are diagnostics. The event model covers data, hook locations, flag readout,
    backpropagation, flag closure and gate slots. These checks apply to that sector model.
 3. `mapping` is null for a matrix. A placement returns `mapping.ok` and either a reason or
-   a physical wire map. Each check needs a direct syndrome ancilla. Checks in one block
-   need distinct ancillas. X and Z blocks may reuse one after reset. Each interval needs
-   an exclusive adjacent idle qubit. The mapper first respects reservations, then matches
-   free sites while checking mutually exclusive edges. It holds the original placement
-   fixed. See the automatic recovery rules below.
+   a physical wire map. The mapper starts with the reserved flags and then
+   assigns adjacent idle sites under the hardware coupler exclusions. Data
+   and direct readout locations stay fixed.
 4. `circuit` schedules X then Z. Each layer contains `[control, target, sector_check]`.
    Circuit wires are data, X ancillas, Z ancillas, X flags and Z flags, in that order.
-   `mapping.physical_ids` translates wires to hardware IDs. The Stim export uses circuit
-   wires and remains an abstract experiment when mapping fails.
+   If checks reuse the same physical ancilla or flag within a sector, `batches`
+   lists original check and flag indices and the layer range `[start,end)`.
+   Each batch measures its own results before the next reset. The decoder
+   restores the original check and interval order.
+5. `mapping.wires` maps circuit wires to placement indices. `physical_ids` gives
+   the corresponding hardware labels. `stim_wires` maps virtual wires onto
+   compact Stim indices, and `stim_vertices` maps Stim indices back to the
+   placement. A reused vertex occupies one Stim qubit even across X and Z
+   blocks. A circuit without a physical mapping is an abstract experiment.
 
 ## When flags do not fit
 
-The placement setting φ reserves an exclusive neighbor for each requested flag of a
-check. Basic uses those reservations. Boris uses the reservations it needs and may
-assign more free neighbors. Unused reservations stay idle. Each assigned site belongs
-to one interval. Hardware limits include competing checks and mutually exclusive edges.
+The placement setting φ reserves adjacent flags for each check. Basic uses all
+reservations. Boris uses the ones it needs and can assign additional neighbors.
+Intervals of the same check require different sites. Under `distinct_ancilla:
+false`, different checks can use the same site even when their readout ancillas
+differ. No flag can also be a data or readout site. Coupler exclusions hold
+across all batches.
 
 If the requested order fits, the builder keeps it. If automatic interval synthesis or
 flag placement fails but the unflagged schedule fits, the builder maximizes **bare**
@@ -122,8 +139,7 @@ An equally good bare order may have a different flagged distance or layer count.
 The search does not optimize LER. The report records `fallback.requested_orders`,
 `original_d_ext`, `max_d_ext` and the original failure reason. `orders` and `flags`
 always describe the circuit actually returned. An explicit `flags` list pins the
-intervals for diagnosis. A shared syndrome ancilla within a parallel block is a
-separate scheduling conflict that reordering cannot fix.
+intervals for diagnosis. Shared sites are handled by the physical schedule.
 
 A recovered schedule can have `mapping.ok = true` and `verified = false`. The
 comparison marks that circuit with † and gives its measured LER without claiming
@@ -137,7 +153,8 @@ in X or Z. Every shot includes data preparation, three complete extraction round
 and noisy data measurement in the preparation basis. The decoder makes the final
 correction from the parity of these data outcomes. The LER counts shots with any
 logical failure divided by all shots. Counts and 95% Wilson intervals are available
-per basis. A detected rejection is reported separately. The LER is per three-round
+per basis. Stopping a comparison keeps completed rows available for export.
+A detected rejection is reported separately. The LER is per three-round
 experiment. It should not be interpreted as a per-round or per-logical-qubit rate.
 
 The common noise model applies a basis flip with probability `p` on reset and before
@@ -145,7 +162,7 @@ measurement, `DEPOLARIZE2(p)` after a two-qubit gate, and `DEPOLARIZE1(p)` to ea
 idle qubit per layer. A Basic bridge Hadamard also receives `DEPOLARIZE1(p)`.
 Basic uses the actual gate stream in PCM order, retaining flags, wire reuse and
 explicit ticks. For an adaptive bridge profile it repeats the primary circuit only.
-Boris uses its parallel X and Z blocks and the currently applied orders. The two
+Boris uses its X and Z blocks, physical batches and currently applied orders. The two
 schedules can have different idle exposure, flag overhead and decoding rules.
 
 For CSS checks the two protocols wait for two equal syndrome readings and then

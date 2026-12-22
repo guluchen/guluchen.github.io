@@ -315,7 +315,7 @@ pub(super) fn fit(
             for f in &flags.z {
                 counts[order.x.len() + f.0] += 1;
             }
-            // Adding more exclusive wires cannot rescue a failed matching.
+            // Adding more required flag slots cannot rescue a failed binding.
             *cache
                 .entry(counts)
                 .or_insert_with(|| code.mapping(&flags).is_ok())

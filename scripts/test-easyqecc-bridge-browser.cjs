@@ -92,8 +92,14 @@ async function test() {
     assert.ok(await el("autoKMin").isVisible());
     await el("useBridge").check();
     assert.ok(await el("autoNMax").isVisible());
-    await el("bridgeExample").click();
-    await page.waitForFunction(() => document.querySelector("#log").textContent.includes("example ready"));
+    assert.equal(await el("bridgeExample").count(),0);
+    await choose("presetSelect","trihex-36");
+    await change("autoKMin",3);
+    await change("autoDMin",3);
+    await change("autoNMax",9);
+    await choose("autoWeightMax","5");
+    await el("css").uncheck();
+    await el("distinct").uncheck();
     const graph = await page.evaluate(async () => (await fetch("graphs/trihex-36.json")).json());
     assert.equal(await el("presetSelect").inputValue(), "trihex-36");
     assert.equal(await el("distinct").isChecked(), false);
@@ -153,6 +159,7 @@ async function test() {
     await page.locator("#decoderPanel summary").click();
     await choose("decoderMode", "circuit");
     assert.match(await el("decoderDescription").innerText(), /Primary checks only/);
+    await el("decoderRows").locator("tr").first().waitFor();
     assert.ok((await el("decoderRows").locator("tr").count()) > 0);
     await page.locator("#decoderPanel summary").click();
     await choose("bridgeLimit", "1");
@@ -163,26 +170,25 @@ async function test() {
     assert.ok(!one.adaptive.probes["S2·S5"]);
     assert.match(await el("adaptiveModel").textContent(), /up to 6 follow-ups/);
     verifyFile(one, graph.edges);
-    // Leave Static before its graph arrives. An obsolete request must
-    // never trigger a new fetch during reload or overwrite the live result.
-    let releaseGraph;
-    const graphPattern = "**/graphs/*.json?v=*";
-    const held = new Promise(resolve => { releaseGraph = resolve; });
-    if (offline) await page.route(graphPattern, async route => {
-      await held;
-      await route.continue().catch(() => {});
-    });
-    const started = page.waitForRequest(graphPattern);
-    await el("modeStatic").click();
-    await started;
-    await page.waitForFunction(() => document.querySelector("#caseSelect").options.length > 0 &&
-      !document.querySelector("#useBridge").checked);
-    assert.ok(await el("useBridge").isDisabled());
-    await el("modeLive").click();
-    releaseGraph();
-    if (offline) await page.unroute(graphPattern);
-    await el("bridgeOpenDecoder").waitFor();
-    assert.equal(await el("bridgeLimit").inputValue(), "1");
+    // A late preset must not replace a new live solve or restore an older profile.
+    if (offline) {
+      const pattern = "**/graphs/grid-5x5.json?*";
+      let release;
+      const wait = new Promise(r => { release = r; });
+      await page.route(pattern, async route => {
+        await wait;
+        await route.continue().catch(() => {});
+      });
+      const started = page.waitForRequest(pattern);
+      await choose("presetSelect","grid-5x5");
+      await started;
+      await choose("presetSelect","trihex-36");
+      await run(/Best placeable PCM · 9-3-3/);
+      release();
+      await page.unroute(pattern);
+      await el("bridgeOpenDecoder").waitFor();
+      assert.equal(await el("bridgeLimit").inputValue(), "1");
+    }
     await page.reload();
     await ready();
     await el("bridgeOpenDecoder").waitFor();
@@ -198,7 +204,7 @@ async function test() {
     await choose("placeCode", "9-3-3");
     assert.equal(await el("autoBridgeLimits").isVisible(), false);
     await run(/Placed PCM · 9-3-3/);
-    console.log("Trihex-36, both profiles, physical exports, adaptive readouts, filters, Static and reload passed.");
+    console.log("Trihex-36, both profiles, physical exports, adaptive readouts, filters, preset switching and reload passed.");
 
     await choose("presetSelect", "custom");
     const custom = pairs => change("customEl", lines(pairs));

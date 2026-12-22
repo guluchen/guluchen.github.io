@@ -31,7 +31,7 @@ function budget(pcm, hw, bounds, req) {
 }
 
 // Independent brute-force oracle. Try every injection of data, then every
-// connected subset and every root, reserving separate flags across checks.
+// connected subset and every root, allowing cross-check flag reuse only in serial mode.
 function brute(g, pcm, req) {
   const { n, support } = pcm;
   if (req.css && !pcm.css) return false;
@@ -56,7 +56,7 @@ function brute(g, pcm, req) {
       if (B.some(u => data.includes(u) || flags.includes(u) || (req.distinct_ancilla && taken.includes(u)))) continue;
       if (!support[i].every(q => B.some(u => adj[u].has(data[q])))) continue;
       for (const F of flagSets) {
-        if (F.some(v => data.includes(v) || flags.includes(v) || B.includes(v) || taken.includes(v))) continue;
+        if (F.some(v => data.includes(v) || (req.distinct_ancilla && flags.includes(v)) || B.includes(v) || taken.includes(v))) continue;
         if (B.some(u => F.every(v => adj[u].has(v))) && place(i + 1, [...taken, ...B], [...flags, ...F])) return true;
       }
     }

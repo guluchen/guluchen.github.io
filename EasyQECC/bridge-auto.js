@@ -1,7 +1,7 @@
 import {
   hardware, readMatrix, bridgeBounds, fitsBridgeBudget, solveBridge, compactLayout, searchGroups, bridgeTimeout,
-} from "./bridge-placement.js?v=20261222-bridge1";
-import { bridgeProgram, profileLayout } from "./bridge-profile.js?v=20261222-bridge1";
+} from "./bridge-placement.js?v=20261222-flow2";
+import { bridgeProgram, profileLayout } from "./bridge-profile.js?v=20261222-flow2";
 
 const score = code => (code.k * code.d ** 2 / code.n).toFixed(3);
 const rank = (a, b) => b.k * b.d ** 2 * a.n - a.k * a.d ** 2 * b.n || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
@@ -65,7 +65,7 @@ export async function findBridgePcm(graph, req, { assetVersion, createSolver, re
     const bounds = bridgeBounds(hw, req, deadline);
     status("Bridge placement · up to " + extra + " extra per check · " +
       (req.distinct_ancilla ? "disjoint groups" : "reuse after reset") +
-      " · " + phi + " dedicated flags per check · maximum support " + bounds.max);
+      " · " + phi + (req.distinct_ancilla ? " dedicated" : " reusable") + " flags per check · maximum support " + bounds.max);
     let candidates;
     if (auto) {
       const cap = Math.min(bounds.max, req.auto_weight_max ?? 6);

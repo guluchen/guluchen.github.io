@@ -57,6 +57,28 @@ body {
   margin-right: 0.25rem;
 }
 
+.tool-links { display: flex; align-items: center; gap: 0.85rem; }
+.tool-links a { color: #adbfca; white-space: nowrap; text-underline-offset: 0.2em; }
+.tool-links a:hover { color: var(--accent); }
+button.example-link {
+  appearance: none;
+  padding: 0;
+  border: none;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.16em;
+  background: none;
+  cursor: pointer;
+}
+button.example-link:disabled { color: var(--muted); cursor: wait; }
+@media (max-width: 760px) {
+  .topbar { flex-wrap: wrap; }
+  .tool-links { margin-left: auto; }
+  .topbar .mode-hint:not(a) { display: none; }
+
+}
+
 .run-badge {
   display: inline-flex;
   align-items: center;
@@ -79,31 +101,6 @@ body {
   padding: 0.2rem 0.5rem;
   cursor: pointer;
 }
-
-.mode-switch {
-  display: inline-flex;
-  border: 1px solid #30404c;
-  background: var(--bg1);
-  padding: 3px;
-}
-
-.mode-switch button {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  font: inherit;
-  font-size: 0.82rem;
-  padding: 0.28rem 0.75rem;
-  cursor: pointer;
-}
-
-.mode-switch button.active {
-  background: var(--accent);
-  color: #06201c;
-  font-weight: 600;
-}
-
 .mode-hint {
   color: var(--muted);
   font-size: 0.85rem;
@@ -326,6 +323,21 @@ button.cancel {
   border-top: 1px solid #24323c;
 }
 
+.placement-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.65rem;
+}
+
+.placement-files button.cancel {
+  padding: 0.4rem 0.55rem;
+  color: var(--accent);
+  font-size: 0.8rem;
+  flex: 1 0 auto;
+  min-height: 40px;
+}
+
 .pcm-wrap h2 {
   margin: 0 0 0.35rem;
 }
@@ -349,23 +361,6 @@ button.cancel {
 .log .bad { color: var(--warn); }
 .log .info { color: var(--ink); }
 
-/* Static mode: same Live form, only #caseSelect stays interactive. */
-#controlsBody.is-static select:disabled,
-#controlsBody.is-static input:disabled,
-#controlsBody.is-static textarea:disabled,
-#controlsBody.is-static button:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-  color: var(--muted);
-}
-
-#controlsBody.is-static #caseSelect {
-  opacity: 1;
-  cursor: pointer;
-  color: var(--ink);
-  border-color: var(--accent-dim);
-}
-
 .hidden { display: none !important; }
 
 .auto-limits, .adaptive-inputs {
@@ -375,7 +370,7 @@ button.cancel {
   align-items: end;
 }
 .auto-limits input, .auto-limits select { min-height: 2.25rem; }
-#bridgeExample { width: 100%; color: var(--accent); font-size: 0.86rem; }
+#bridgeSearchExample { width: 100%; color: var(--accent); font-size: 0.86rem; }
 .bridge-summary:not([hidden]), .bridge-tools, #adaptiveReply:not([hidden]) {
   display: flex;
   flex-wrap: wrap;
@@ -388,6 +383,32 @@ button.cancel {
   font: 0.8rem var(--mono);
   color: var(--muted);
 }
+#runStatusLine:not([hidden]) {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.5rem;
+  font-size: 0.85rem;
+  line-height: 1.4;
+}
+#runStatus:not(:empty), #runElapsed:not(:empty) { margin-bottom: 0.65rem; }
+#runStatus { flex: 1 1 8rem; color: var(--ink); overflow-wrap: anywhere; }
+#runStatus.warning { color: #f1ad75; }
+#runElapsed { color: var(--accent); font: 0.82rem var(--mono); }
+#viewCircuit, #nextRun, #stopProtocol, #decoderRetry { font-size: 0.85rem; padding: 0.4rem 0.55rem; color: var(--accent); }
+#viewCircuit { margin-bottom: 0.65rem; }
+#protocolPath { margin: 0.5rem 0; white-space: normal; color: #adbfca; line-height: 1.45; }
+#sharingHint { padding-left: 0.65rem; border-left: 2px solid var(--accent-dim); }
+#decoderCount { white-space: normal; overflow-wrap: anywhere; }
+.stage-head { overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  .topbar { flex-wrap: wrap; }
+  .topbar .mode-hint:not(a) { display: none; }
+  .topbar .run-badge { margin-left: auto; }
+  .stage-head-row { gap: 0.4rem; }
+  #nextRun, #stopProtocol, #viewCircuit, #decoderRetry { min-height: 2.6rem; }
+}
+
 #bridgeRunInfo {
   font-size: 0.85rem;
   line-height: 1.45;
@@ -395,6 +416,7 @@ button.cancel {
   padding-left: 0.65rem;
   border-left: 2px solid var(--accent);
 }
+#bridgeRunInfo.quiet { margin-bottom: 0; }
 #bridgeRunInfo button.cancel { padding: 0.3rem 0; color: var(--accent); border: 0; }
 .bridge-summary button.cancel {
   padding: 0.35rem 0.55rem;

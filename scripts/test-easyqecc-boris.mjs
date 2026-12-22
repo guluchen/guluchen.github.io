@@ -26,12 +26,22 @@ function checkGates(circuit, graph, layout, report) {
   const edges = new Set(graph.edges.map(([a,b]) => edge(a,b)));
   const measured = [];
   let z = false;
+  const live = new Map();
   for (const gate of circuit.gates) {
     const tick = busy.get(gate.tick) ?? new Set();
     busy.set(gate.tick,tick);
     for (const wire of gate.qubits) {
       assert.ok(Number.isInteger(ids[wire]) && !tick.has(wire));
       tick.add(wire);
+      if (!circuit.data.includes(wire)) {
+        if (gate.kind === "prepare") {
+          assert.ok(!live.has(wire));
+          live.set(wire, gate.check);
+        } else {
+          assert.equal(live.get(wire), gate.check);
+          if (gate.kind === "measure") live.delete(wire);
+        }
+      }
     }
     if (gate.kind === "measure") measured.push(gate.bit);
     if (gate.kind !== "control") continue;
@@ -48,6 +58,7 @@ function checkGates(circuit, graph, layout, report) {
   }
   assert.deepEqual(measured.sort((a,b) => a-b), Array.from({length: layout.m + circuit.flagCount}, (_,i) => i));
   assert.ok(z);
+  assert.equal(live.size,0);
   for (const [i, check] of circuit.checks.entries()) {
     const gates = circuit.gates.slice(check.firstGate, check.endGate).filter(g => g.check === i);
     const targets = gates.filter(g => g.kind === "control")
@@ -66,7 +77,8 @@ function checkGates(circuit, graph, layout, report) {
 
 for (const file of readdirSync(new URL("cases/",root))) {
   if (!file.endsWith(".json") || file === "index.json") continue;
-  const { layout, graph:id } = JSON.parse(read("cases/" + file));
+  const { layout, graph:id, params } = JSON.parse(read("cases/" + file));
+  if (layout && params?.distinct_ancilla != null) layout.distinct_ancilla = params.distinct_ancilla;
   const graph = JSON.parse(read(`graphs/${id}.json`));
   const methods = availableProtocols(layout,graph);
   const old = extractionCircuit(layout);
@@ -80,6 +92,14 @@ for (const file of readdirSync(new URL("cases/",root))) {
   eligible++;
   const input = { layout, graph:borisGraph(graph,graph.el) };
   const report = run(input);
+  if (file === "grid-6x6-diag-place-surface-9-1-3-fpa1.json") {
+    assert.equal(layout.distinct_ancilla, false);
+    assert.ok(["X","Z"].some(k => report.circuit[k].batches?.length > 1));
+    assert.throws(() => run({ ...input, layout: { ...layout, distinct_ancilla:true } }), /Distinct syndrome/);
+    const legacy = structuredClone(input);
+    delete legacy.layout.distinct_ancilla;
+    assert.match(run(legacy).mapping.reason, /same sector share/);
+  }
   if (file === "grid-5x5-diag-place-surface-9-1-3.json") {
     for (const basis of ["X", "Z"]) {
       const memory = {basis, rounds: 3, p: 0.001, sample: {shots: 10000, seed: 0}};
@@ -125,7 +145,7 @@ for (const file of readdirSync(new URL("cases/",root))) {
   }
   assert.deepEqual(basic.build({layout,graph}).circuit,old);
 }
-assert.ok(mapped > 0 && unmapped > 0 && mapped + unmapped === eligible);
+assert.ok(mapped > 0 && unmapped === 0 && mapped === eligible);
 assert.ok(recovered >= 6);
 assert.throws(() => run({ h_x:[[1,1,1,1]],h_z:[[1,1,1,1]] }), /distance is 2/);
 console.log(`Basic compared on ${compared} cases. Boris checked ${eligible} CSS cases, ${mapped} mapped, ${unmapped} with reported resource constraints.`);

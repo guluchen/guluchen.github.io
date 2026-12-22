@@ -1,6 +1,7 @@
-import { availableProtocols } from "./extraction-protocols.js?v=20261222-ler2";
-import { createBridgeView } from "./bridge-view.js?v=20261222-ler2";
-import { showMemory } from "./memory-view.js?v=20261222-ler2";
+import { availableProtocols } from "./extraction-protocols.js?v=20261222-flow2";
+import { createBridgeView } from "./bridge-view.js?v=20261222-flow2";
+import { borisUnavailable } from "./boris-protocol.js?v=20261222-flow2";
+import { showMemory } from "./memory-view.js?v=20261222-flow2";
 
 const PAGE_SIZE = 24;
 
@@ -29,7 +30,8 @@ export function createSyndromeView(onGateChange, graphEl) {
   let primary;
   let selected = 0;
   let decoderPage = 0;
-  let tables = new Map();
+  const tables = new Map();
+  let decoderTask;
   const bridge = createBridgeView(view => { setCircuit(view); onGateChange(); });
 
   function node(tag, className, text) {
@@ -85,7 +87,7 @@ export function createSyndromeView(onGateChange, graphEl) {
       `${f.label} · v${graph.vertices[f.vertex]} · interval (${f.interval.join(", ")})`);
     el("borisInterval").hidden = !windows.length;
     el("borisInterval").textContent = windows.join("  ·  ");
-    const labels = [[check.ancilla, layout.bridge_of_stab ? "A" : `a${(check.row ?? i) + 1}`],
+    const labels = [[check.ancilla, (overlay ?? layout).bridge_of_stab ? "A" : `a${(check.row ?? i) + 1}`],
       ...check.flags.map(({ vertex, label }, j) => [vertex, label || `F${i + 1}.${j + 1}`]),
       ...check.support.map(({ q, vertex }) => [vertex, `q${q + 1}`])];
     const wireIndex = new Map(labels.map(([vertex], index) => [vertex, index]));
@@ -154,15 +156,16 @@ export function createSyndromeView(onGateChange, graphEl) {
     status.textContent = `${tick}Gate ${selected + 1} / ${circuit.gates.length} · ${label} · ${describe(gate)}`;
   }
 
-  function decoderData() {
-    if (!tables.has(mode.value)) tables.set(mode.value, protocol.lookup(primary, mode.value));
-    return tables.get(mode.value);
+  function stopLookup() {
+    decoderTask?.abort();
+    decoderTask = null;
   }
 
-  function renderDecoder() {
-    if (!decoder.open || decoder.hidden) return;
-    const faultMode = mode.value === "circuit";
-    const table = decoderData();
+  async function renderDecoder() {
+    stopLookup();
+    if (!decoder.open || decoder.hidden || !primary) return;
+    const key = mode.value;
+    const faultMode = key === "circuit";
     const description = faultMode
       ? "One Pauli fault per round. The key includes the recorded syndrome, flag bits, and a follow-up ideal syndrome. Ambiguous rows have inequivalent corrections."
       : "One data-qubit X, Y or Z error before ideal extraction.";
@@ -176,6 +179,31 @@ export function createSyndromeView(onGateChange, graphEl) {
       cell.scope = "col";
       return cell;
     }));
+    const download = el("decoderDownload");
+    const count = el("decoderCount");
+    el("decoderRetry").hidden = true;
+    if (!tables.has(key)) {
+      const task = decoderTask = new AbortController();
+      rowsBody.replaceChildren();
+      el("decoderPrevious").disabled = el("decoderNext").disabled = download.disabled = true;
+      count.textContent = "Building table… Close to stop.";
+      try {
+        const table = protocol.buildLookup
+          ? await protocol.buildLookup(primary, key, task.signal)
+          : protocol.lookup(primary, key);
+        if (task.signal.aborted) return;
+        tables.set(key, table);
+      } catch (error) {
+        if (task.signal.aborted) return;
+        count.textContent = error.message || String(error);
+        el("decoderRetry").hidden = false;
+        return;
+      } finally {
+        if (decoderTask === task) decoderTask = null;
+      }
+    }
+    const table = tables.get(key);
+    download.disabled = false;
     const start = decoderPage * PAGE_SIZE;
     const shown = table.slice(start, start + PAGE_SIZE);
     rowsBody.replaceChildren(...shown.map(row => {
@@ -193,12 +221,12 @@ export function createSyndromeView(onGateChange, graphEl) {
   }
 
   function downloadDecoder() {
-    if (decoder.hidden) return;
+    if (decoder.hidden || !tables.has(mode.value)) return;
     const faultMode = mode.value === "circuit";
     const headers = faultMode
       ? "syndrome,flags,ideal_follow_up,correction,status"
       : "syndrome,correction,status";
-    const lines = decoderData().map(row => {
+    const lines = tables.get(mode.value).map(row => {
       const key = faultMode ? [row.syndrome, row.flags, row.finalSyndrome] : [row.syndrome];
       const ambiguous = row.corrections.length > 1;
       return [...key, row.corrections.join(" / "), ambiguous ? "ambiguous" : "unique"].join(",");
@@ -224,6 +252,7 @@ export function createSyndromeView(onGateChange, graphEl) {
     select(selected + (event.key === "ArrowLeft" ? -1 : 1));
   });
   decoder.addEventListener("toggle", renderDecoder);
+  el("decoderRetry").addEventListener("click", renderDecoder);
   mode.addEventListener("change", () => { decoderPage = 0; renderDecoder(); });
   el("decoderPrevious").addEventListener("click", () => { decoderPage--; renderDecoder(); });
   el("decoderNext").addEventListener("click", () => { decoderPage++; renderDecoder(); });
@@ -246,11 +275,34 @@ export function createSyndromeView(onGateChange, graphEl) {
     updateStep();
   }
 
+  function describePath() {
+    const note = el("protocolPath");
+    const parts = [];
+    if (layout?.bridge_profile) {
+      parts.push("Adaptive decoder available. Memory LER repeats only the primary circuit.");
+    } else if (layout?.bridge_of_stab?.some(r => r.members.length > 1)) {
+      parts.push("Basic includes the bridge gates in the lookup table and memory LER. Boris requires direct CSS checks.");
+    } else if (layout && available.length === 1) {
+      const reason = borisUnavailable(layout);
+      parts.push(reason?.startsWith("This PCM") ? reason : `Boris FT unavailable. ${reason}`);
+    } else if (layout?.bridge_of_stab) {
+      parts.push("Every check is direct. Both protocols can use this placement.");
+    }
+    const flags = primary?.checks.flatMap(c => c.flags.filter(f => !f.bridge).map(f => f.vertex)) ?? [];
+    const sites = new Set(flags).size;
+    if (!overlay && sites < flags.length) {
+      parts.push(`${flags.length} flag measurements use ${sites} physical site${sites === 1 ? "" : "s"} per round. Each reuse starts with a reset.`);
+    }
+    note.textContent = parts.join(" ");
+    note.hidden = !primary || !parts.length;
+  }
+
   function install(result) {
     primary = result?.circuit ?? null;
     overlay = result?.overlay ?? null;
+    describePath();
     decoder.hidden = !primary || !protocol?.lookup;
-    bridge.update(layout, graph, primary, protocol);
+    bridge.update(overlay ?? layout, graph, primary, protocol);
     setCircuit(primary, result?.initialGate);
     renderDecoder();
   }
@@ -263,7 +315,9 @@ export function createSyndromeView(onGateChange, graphEl) {
     panel.hidden = !protocol;
     buildStatus.hidden = true;
     buildStatus.classList.remove("warning");
-    tables = new Map();
+    stopLookup();
+    decoder.open = false;
+    tables.clear();
     decoderPage = 0;
     rowsBody.replaceChildren();
     if (!protocol) { install(null); return; }
@@ -275,6 +329,14 @@ export function createSyndromeView(onGateChange, graphEl) {
       if (asyncBuild) {
         install(null);
         buildStatus.textContent = `Building ${protocol.name} and checking faults…`;
+        const stop = node("button", "cancel", "Stop and use Basic");
+        stop.type = "button";
+        stop.id = "stopProtocol";
+        stop.addEventListener("click", () => {
+          protocolSelect.value = available[0].id;
+          protocolSelect.dispatchEvent(new Event("change"));
+        }, { signal });
+        buildStatus.append(" ", stop);
         buildStatus.hidden = false;
         result = await result;
         if (signal.aborted) return;
@@ -292,13 +354,10 @@ export function createSyndromeView(onGateChange, graphEl) {
       if (signal.aborted) return;
       install(null);
       buildStatus.textContent = error.message || String(error);
-      if (orders) {
-        const retry = node("button", "cancel");
-        retry.type = "button";
-        retry.textContent = "Use ascending order";
-        retry.addEventListener("click", () => buildSelectedProtocol(), { signal });
-        buildStatus.append(" ", retry);
-      }
+      const retry = node("button", "cancel", orders ? "Use ascending order" : "Retry");
+      retry.type = "button";
+      retry.addEventListener("click", () => buildSelectedProtocol(), { signal });
+      buildStatus.append(" ", retry);
       buildStatus.classList.add("warning");
       buildStatus.hidden = false;
       onGateChange();
@@ -316,6 +375,9 @@ export function createSyndromeView(onGateChange, graphEl) {
       protocolSelect.replaceChildren(...available.map(p => new Option(p.name, p.id)));
       if (!available.length) {
         controller?.abort();
+        stopLookup();
+        tables.clear();
+        decoder.open = false;
         panel.hidden = true;
         install(null);
         // Retain the selected protocol across the loading state only.
@@ -331,7 +393,13 @@ export function createSyndromeView(onGateChange, graphEl) {
       protocolSelect.dispatchEvent(new Event("change"));
     },
     activeLayout: () => overlay ?? layout,
-    flagLabel: v => overlay && primary?.checks.flatMap(c => c.flags).find(f => f.vertex === v)?.label,
+    flagLabel(v) {
+      const active = activeCheck()?.flags.find(f => f.vertex === v);
+      if (active) return active.label || `F${activeGate().check + 1}`;
+      const rows = (overlay ?? layout)?.flags_of_stab ?? [];
+      if (rows.filter(row => row.includes(v)).length > 1) return "F×";
+      return overlay && primary?.checks.flatMap(c => c.flags).find(f => f.vertex === v)?.label;
+    },
     activeGate,
     activeCheck,
     activeLinks,

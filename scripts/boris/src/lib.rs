@@ -186,7 +186,17 @@ fn process(req: Request) -> Result<Value> {
         original?
     };
     let flags = chosen(&plans);
-    let circuit = schedule::schedule(n, &order, &flags);
+    let mapping = code.mapping(&flags);
+    let virtual_count = n + order.x.len() + order.z.len() + flags.x.len() + flags.z.len();
+    let identity;
+    let wires = match &mapping {
+        Ok(Some(physical)) => &physical.stim_wires,
+        _ => {
+            identity = (0..virtual_count).collect::<Vec<_>>();
+            &identity
+        }
+    };
+    let circuit = schedule::schedule(n, &order, &flags, wires);
     let mut reports = json!({});
     let mut memory = None;
     let mut ok = true;
@@ -225,12 +235,13 @@ fn process(req: Request) -> Result<Value> {
         }
         reports[format!("{kind:?}")] = report;
         if let Some(m) = req.memory.as_ref().filter(|m| m.basis == other) {
-            memory = Some(m.build(n, &circuit, &code.rows, &logical, &mut dec)?);
+            memory = Some(m.build(n, &circuit, wires, &code.rows, &logical, &mut dec)?);
         }
     }
-    let mapping = code
-        .mapping(&flags)
-        .unwrap_or_else(|e| json!({"ok":false, "reason":e.to_string()}));
+    let mapping = match mapping {
+        Ok(physical) => json!(physical),
+        Err(e) => json!({"ok":false, "reason":e.to_string()}),
+    };
     let mut result = json!({"schema":"EasyQECC-Boris-v1","protocol":{"id":"boris-ft","name":"Boris FT protocol"},
         "n":n,"k":k, "orders":order,"flags":flags,"sectors":reports,
         "flag_source":if req.flags.is_some() {"provided"} else {"minimum"},

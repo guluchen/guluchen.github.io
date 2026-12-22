@@ -32,8 +32,9 @@ async function test() {
     };
     const json = async () => JSON.parse(await download(el("memoryExport")));
     const ready = async () => {
-      await page.waitForFunction(() => !document.querySelector("#memoryResults").hidden ||
-        document.querySelector("#memoryStatus").classList.contains("warning"));
+      await page.waitForFunction(() => !document.querySelector("#memoryRun").disabled &&
+        (!document.querySelector("#memoryResults").hidden ||
+         document.querySelector("#memoryStatus").classList.contains("warning")));
       assert.ok(await el("memoryResults").isVisible(), await el("memoryStatus").innerText());
     };
     const rows = () => el("memoryRows").locator("td").allTextContents();
@@ -99,17 +100,24 @@ async function test() {
     const edited = await json();
     assert.deepEqual(edited.runs.at(-1).report.orders, orders);
     assert.deepEqual(edited.runs[0].report, original.runs[0].report);
-    const delayed = "**/cases/grid-5x5-place-surface-9-1-3.json?*";
+    const place = async () => {
+      await el("runBtn").click();
+      await page.waitForFunction(() => !document.querySelector("#runBtn").disabled);
+      await el("memoryPanel").waitFor();
+      if (!await el("memoryPanel").evaluate(e=>e.open)) await el("memoryPanel").locator("summary").first().click();
+    };
+    const delayed = "**/graphs/grid-5x5.json?*";
     let release;
     const hold = new Promise(resolve => { release = resolve; });
     await page.route(delayed, async route => { await hold; await route.continue(); });
-    await el("caseSelect").selectOption("grid-5x5-place-surface-9-1-3");
-    await el("stageHead").getByText(/Loading saved case/).waitFor();
+    await el("presetSelect").selectOption("grid-5x5");
+    await el("stageHead").getByText(/Loading graph/).waitFor();
     assert.ok(!await el("memoryRun").isVisible());
     assert.ok(!await el("memoryResults").isVisible());
     release();
-    await el("stageHead").getByText(/case grid-5x5-place-surface-9-1-3$/).waitFor();
+    await el("stageHead").getByText(/25 qubits/).waitFor();
     await page.unroute(delayed);
+    await place();
     await run();
     const recovered = await json();
     assert.equal(recovered.runs.length,4);
@@ -118,13 +126,25 @@ async function test() {
     assert.equal(recoveredBoris.verified,true);
     assert.deepEqual(recoveredBoris.fallback.max_d_ext,{X:3,Z:3});
     assert.ok(!(await el("memoryNote").innerText()).includes("Unmapped"));
-    await el("caseSelect").selectOption("grid-6x6-diag-place-surface-9-1-3-fpa1");
-    await el("stageHead").getByText(/grid-6x6/).waitFor();
+    const sharedExample = new URL(link);
+    sharedExample.searchParams.set("example","shared");
+    await page.goto(sharedExample.href);
+    await el("runStatus").getByText(/Press Run/).waitFor();
+    await place();
+    await el("memoryShots").fill("128");
     await run();
-    assert.match(await el("memoryStatus").innerText(), /same sector share/);
-    assert.equal((await json()).runs.length,2);
-    await el("caseSelect").selectOption("grid-5x5-diag-fixed-n5-k1");
-    await el("stageHead").getByText(/grid-5x5/).waitFor();
+    const shared = await json();
+    assert.equal(shared.runs.length, 4);
+    assert.ok(shared.runs.slice(2).every(({report:r}) => r.mapping.ok && r.verified &&
+      ["X","Z"].some(k => r.circuit[k].batches?.length > 1) &&
+      r.memory.num_qubits === new Set(r.mapping.wires).size && !r.memory.sample.undecided));
+    await el("customEl").fill(Array.from({length:9}, (_,i) => Array.from(
+      {length:i}, (_,j)=>i+" "+j)).flat().join("\n"));
+    await el("placeCode").selectOption("examples/matrices/five-qubit.pcm");
+    await el("css").uncheck();
+    await el("distinct").check();
+    await el("fpa").fill("0");
+    await place();
     await run();
     const mixed = await json();
     assert.equal(mixed.runs.length,2);
@@ -132,7 +152,7 @@ async function test() {
     link.searchParams.set("case", "grid-5x5-place-surface-9-1-3");
     await page.goto(link.href);
     await ready();
-    assert.equal(await el("caseSelect").inputValue(), "grid-5x5-place-surface-9-1-3");
+    assert.equal(await el("presetSelect").inputValue(), "grid-5x5");
     assert.deepEqual(await rows(), ["6.420%","0.870%","6.730%","0.940%","17","17","0","0","40","12"]);
     assert.match(await el("memoryNote").innerText(), /Best d_ext .*3\/3/);
     if (process.env.CAPTURE_TEST) {

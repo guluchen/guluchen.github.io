@@ -1,17 +1,27 @@
 // Verified [[9,3,3]] program. Its wire numbers are logical slots, never
 // hardware IDs. Match every required edge, including all possible probes.
-import { layoutForRoutes } from "./bridge-placement.js?v=20261222-bridge1";
+import { layoutForRoutes } from "./bridge-placement.js?v=20261222-flow2";
 
-let loading;
+let cached;
 export async function bridgeProgram(signal) {
-  if (!loading) {
-    loading = fetch(new URL("./bridge-933.json?v=20261222-bridge1", import.meta.url), { signal })
-      .then(response => {
-        if (!response.ok) throw new Error("Failed to load the verified bridge controller.");
-        return response.json();
-      }).catch(error => { loading = null; throw error; });
+  signal?.throwIfAborted();
+  if (cached) return cached;
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  const timer = setTimeout(cancel, 30000);
+  signal?.addEventListener("abort", cancel, { once: true });
+  try {
+    const url = new URL("./bridge-933.json?v=20261222-flow2", import.meta.url);
+    const response = await fetch(url, { signal: controller.signal });
+    if (!response.ok) throw new Error("Could not load the adaptive decoder.");
+    const program = await response.json();
+    if (!program?.controllers || !program.tests) throw new Error("Incomplete adaptive decoder.");
+    cached = program;
+    return program;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", cancel);
   }
-  return loading;
 }
 
 export function profileLayout(hw, pcm, request, program, deadline = Infinity) {
