@@ -1,5 +1,5 @@
 /* EasyQECC demo UI — Live (local server) + Static (saved cases). */
-import { createSyndromeView } from "./syndrome-view.js?v=20261222-boris1";
+import { createSyndromeView } from "./syndrome-view.js?v=20261222-boris2";
 
 const COLORS = {
   bg: "#162028",

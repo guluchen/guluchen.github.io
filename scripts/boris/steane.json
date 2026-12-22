@@ -24,6 +24,6 @@
     "basis": "Z",
     "rounds": 3,
     "p": 0.001,
-    "sample": { "shots": 10000, "seed": 0, "final": "check" }
+    "sample": { "shots": 10000, "seed": 0, "final": "decode" }
   }
 }

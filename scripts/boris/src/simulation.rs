@@ -15,8 +15,8 @@ use serde_json::{json, Value};
 #[derive(Deserialize, Serialize, Clone, Copy, Default)]
 #[serde(rename_all = "lowercase")]
 enum FinalMode {
-    #[default]
     Check,
+    #[default]
     Decode,
 }
 

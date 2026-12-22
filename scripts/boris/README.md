@@ -109,10 +109,20 @@ Supply `final_syndrome` for the final decode mode, or omit it for check mode. Op
 `memory` takes `basis` (`X` or `Z`), `rounds`, `p` and optional `idle` (default true).
 A Z memory tests the X decoder and vice versa. The circuit models reset and readout
 flips, two-qubit depolarization and optional idle depolarization. `memory.sample` takes
-`shots`, optional `seed` (0), `agree` (2), `final` (`check` or `decode`), `max_failures`
+`shots`, optional `seed` (0), `agree` (2), `final` (`decode` by default), `max_failures`
 (stop at that many logical errors) and `trace` (number of nonpassing examples to retain).
 The sampler follows the relevant CSS component of the same gates used for Stim export.
-It reports pass, logical, undecided and rejected separately.
+
+**Data readout** (`"final": "decode"`) uses the syndrome of the final data measurement
+for the last correction. This closes the memory experiment without adding a check round.
+It resolves late errors for the distance-three decoder. A decoder that declines a
+correction can still report a rejected shot. For a comparison using only the noisy
+check history, choose **Noisy checks** (`"final": "check"`). A nonzero residual
+syndrome then counts as undecided. Both settings use the same Stim circuit.
+
+The logical error rate is the number of logical errors divided by all sampled shots.
+The JSON report always includes pass, logical, undecided and rejected counts. Manual
+readout histories still require `final_syndrome` to use the last data measurement.
 
 The exact search can select different minimum flag sets from Python SAT. For equal-cost
 minimum-weight corrections the Rust decoder uses input-column order. This can change the

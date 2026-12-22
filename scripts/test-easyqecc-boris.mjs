@@ -14,6 +14,8 @@ const steane = run(JSON.parse(readFileSync(new URL("./boris/steane.json", import
 assert.equal(steane.verified, true);
 assert.deepEqual(steane.readouts[0].correction, [0]);
 assert.equal(steane.memory.sample.shots, 10000);
+assert.equal(steane.memory.sample.final, "decode");
+assert.equal(steane.memory.sample.undecided, 0);
 assert.deepEqual(availableProtocols(null, {}), []);
 let compared = 0, eligible = 0, mapped = 0, unmapped = 0;
 
@@ -78,6 +80,21 @@ for (const file of readdirSync(new URL("cases/",root))) {
   eligible++;
   const input = { layout, graph:borisGraph(graph,graph.el) };
   const report = run(input);
+  if (file === "grid-5x5-diag-place-surface-9-1-3.json") {
+    for (const basis of ["X", "Z"]) {
+      const memory = {basis, rounds: 3, p: 0.001, sample: {shots: 10000, seed: 0}};
+      const result = run({...input, memory}).memory;
+      assert.equal(result.sample.final, "decode");
+      assert.equal(result.sample.undecided, 0);
+      assert.equal(result.sample.pass + result.sample.logical, 10000);
+      memory.sample.final = "decode";
+      assert.deepEqual(run({...input, memory}).memory, result);
+      memory.sample.final = "check";
+      const noisy = run({...input, memory}).memory;
+      assert.equal(noisy.stim, result.stim);
+      assert.ok(noisy.sample.undecided > 0);
+    }
+  }
   const replay = { ...report, verified: false, request: { ...input, orders: report.orders } };
   assert.deepEqual(run(replay),report);
   assert.equal(report.protocol.id, borisFT.id);

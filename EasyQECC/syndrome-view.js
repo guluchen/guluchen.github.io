@@ -1,5 +1,5 @@
-import { availableProtocols } from "./extraction-protocols.js?v=20261222-boris1";
-import { createBridgeView } from "./bridge-view.js?v=20261222-boris1";
+import { availableProtocols } from "./extraction-protocols.js?v=20261222-boris2";
+import { createBridgeView } from "./bridge-view.js?v=20261222-boris2";
 
 const PAGE_SIZE = 24;
 

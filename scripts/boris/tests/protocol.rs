@@ -144,7 +144,9 @@ fn distance_four_corrects_or_detects_and_declines_unseen_flags() {
         .map(|b| (0..16).map(|q| u8::from(q / 4 == b)).collect())
         .collect();
     rows.extend([[1, 1, 0, 0].repeat(4), [1, 0, 1, 0].repeat(4)]);
-    let report = run(json!({"h_x":rows,"h_z":rows, "readouts":[
+    let report = run(json!({"h_x":rows,"h_z":rows,
+        "memory":{"basis":"Z","rounds":3,"p":0.003,"sample":{"shots":512,"seed":7}},
+        "readouts":[
         {"sector":"X","rounds":[{"syndrome":"000000","flags":"1111111111"}]},
         {"sector":"X","rounds":[{"syndrome":"000000","flags":"1111111111"}],
          "final_syndrome":"000000","data_error":"0000000000000000"}
@@ -165,6 +167,35 @@ fn distance_four_corrects_or_detects_and_declines_unseen_flags() {
     assert_eq!(report["readouts"][0]["declined"], true);
     assert_eq!(report["readouts"][0]["rejected"], false);
     assert_eq!(report["readouts"][1]["outcome"], "rejected");
+    let sample = &report["memory"]["sample"];
+    assert_eq!(sample["final"], "decode");
+    assert_eq!(sample["undecided"], 0);
+    assert!(sample["rejected"].as_u64().unwrap() > 0);
+}
+
+#[test]
+fn final_data_readout_is_the_default_and_preserves_all_shots() {
+    for basis in ["X", "Z"] {
+        let mut req = steane();
+        req["memory"] = json!({"basis":basis,"rounds":3,"p":0.002,
+            "sample":{"shots":1000,"seed":19}});
+        let default = run(req.clone()).unwrap();
+        let stats = &default["memory"]["sample"];
+        assert_eq!(stats["final"], "decode");
+        assert_eq!(stats["undecided"], 0);
+        assert_eq!(stats["rejected"], 0);
+        assert_eq!(stats["shots"], 1000);
+        assert_eq!(
+            stats["pass"].as_u64().unwrap() + stats["logical"].as_u64().unwrap(),
+            1000
+        );
+        req["memory"]["sample"]["final"] = json!("decode");
+        assert_eq!(run(req.clone()).unwrap()["memory"], default["memory"]);
+        req["memory"]["sample"]["final"] = json!("check");
+        let history = run(req).unwrap();
+        assert_eq!(history["memory"]["stim"], default["memory"]["stim"]);
+        assert!(history["memory"]["sample"]["undecided"].as_u64().unwrap() > 0);
+    }
 }
 
 #[test]

@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=20261222-boris1" />
+  <link rel="stylesheet" href="style.css?v=20261222-boris2" />
   <meta http-equiv="Cache-Control" content="no-cache" />
 </head>
 <body>
@@ -378,13 +378,14 @@
             </div>
             <div>
               <label for="borisFinalMode">Final step</label>
-              <select id="borisFinalMode">
+              <select id="borisFinalMode" aria-describedby="borisFinalHint">
+                <option value="decode" selected>Data readout</option>
                 <option value="check">Noisy checks</option>
-                <option value="decode">Data readout</option>
               </select>
             </div>
           </div>
-          <p class="mode-hint">Uses the selected memory basis, matching rounds and idle noise. The sampler uses seed 0 for repeatable runs. The Stim file uses circuit wires. Export JSON for hardware IDs.</p>
+          <p id="borisFinalHint" class="mode-hint"></p>
+          <p class="mode-hint">LER counts logical errors over all shots. Sampling includes idle noise and uses seed 0. The Stim file uses circuit wires. Export JSON for hardware IDs.</p>
           <div class="decoder-toolbar">
             <button id="borisRun" type="button" class="run">Sample memory</button>
             <button id="borisStop" type="button" class="cancel" hidden>Stop</button>
@@ -393,7 +394,7 @@
           <output id="borisStimStatus" role="status"></output>
           <div id="borisOutcomes" class="decoder-scroll" hidden>
             <table aria-label="Sampled outcomes">
-              <thead><tr><th>Pass</th><th>Logical</th><th>Undecided</th><th>Rejected</th></tr></thead>
+              <thead><tr><th>Pass</th><th>Logical</th><th id="borisUndecided">Undecided</th><th>Rejected</th></tr></thead>
               <tbody id="borisCounts"></tbody>
             </table>
           </div>
@@ -434,6 +435,6 @@
     </aside>
   </main>
 
-  <script type="module" src="app.js?v=20261222-boris1"></script>
+  <script type="module" src="app.js?v=20261222-boris2"></script>
 </body>
 </html>

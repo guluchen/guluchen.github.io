@@ -180,6 +180,14 @@ export function showBoris({ report, replay, run }, { graph, signal, rebuild }) {
     }
   });
   const status = el("borisStimStatus");
+  const finalMode = el("borisFinalMode");
+  function describeFinalMode() {
+    el("borisFinalHint").textContent = finalMode.value === "decode"
+      ? "Use the final data measurement to correct remaining errors. This ends the memory experiment without adding a check round."
+      : "Use only the noisy checks. Shots with a nonzero residual syndrome remain undecided.";
+  }
+  describeFinalMode();
+  on("borisFinalMode", "change", describeFinalMode);
   let experiment;
   function stopExperiment() {
     experiment?.abort();
@@ -214,7 +222,7 @@ export function showBoris({ report, replay, run }, { graph, signal, rebuild }) {
         status.textContent = "Shots and matching rounds must be positive integers.";
         return;
       }
-      memory.sample = { shots, agree, final: el("borisFinalMode").value, seed: 0 };
+      memory.sample = { shots, agree, final: finalMode.value, seed: 0 };
     }
     experiment = new AbortController();
     const task = experiment.signal;
@@ -226,9 +234,15 @@ export function showBoris({ report, replay, run }, { graph, signal, rebuild }) {
       if (task.aborted) return;
       if (sample) {
         const counts = result.sample;
-        status.textContent = `${basis} memory · ${counts.shots.toLocaleString("en-US")} shots · ${counts.final} · ${(100 * counts.logical / counts.shots).toFixed(3)}% logical`;
-        el("borisCounts").replaceChildren(row(["pass", "logical", "undecided", "rejected"]
-          .map(key => counts[key].toLocaleString("en-US"))));
+        const step = counts.final === "decode" ? "Data readout" : "Noisy checks";
+        const ler = 100 * counts.logical / counts.shots;
+        status.textContent = `${basis} memory · ${counts.shots.toLocaleString("en-US")} shots · ${step} · LER ${ler.toFixed(3)}%`;
+        const showUndecided = counts.final === "check" || counts.undecided !== 0;
+        el("borisUndecided").hidden = !showUndecided;
+        const outcomes = [counts.pass, counts.logical];
+        if (showUndecided) outcomes.push(counts.undecided);
+        outcomes.push(counts.rejected);
+        el("borisCounts").replaceChildren(row(outcomes.map(n => n.toLocaleString("en-US"))));
         el("borisOutcomes").hidden = false;
       } else {
         save(`boris-${basis}-${rounds}.stim`, result.stim, "text/plain");
