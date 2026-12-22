@@ -1,5 +1,5 @@
-import { basicId, borisId, compareMemory, resources, wilson } from "./memory-experiment.js?v=20261222-ler1";
-import { supportsBoris } from "./boris-protocol.js?v=20261222-ler1";
+import { basicId, borisId, compareMemory, resources, wilson } from "./memory-experiment.js?v=20261222-ler2";
+import { supportsBoris } from "./boris-protocol.js?v=20261222-ler2";
 
 const el = id => document.getElementById(id);
 const names = { [basicId]: "Basic", [borisId]: "Boris FT" };

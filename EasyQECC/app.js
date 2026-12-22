@@ -1,5 +1,5 @@
 /* EasyQECC demo UI — Live (local server) + Static (saved cases). */
-import { createSyndromeView } from "./syndrome-view.js?v=20261222-ler1";
+import { createSyndromeView } from "./syndrome-view.js?v=20261222-ler2";
 
 const COLORS = {
   bg: "#162028",
@@ -925,6 +925,7 @@ function setMode(mode, example = null) {
   if (mode === "static") {
     state.liveFormSnapshot = snapshotLiveForm();
     setStaticChrome(true);
+    clearStaticView("Loading saved cases…");
     setModeHint(
       state.jobId
         ? "Browsing saved cases — Live search keeps running in the background."
@@ -1241,6 +1242,15 @@ async function loadGraph(id) {
   );
 }
 
+// Invalidate the old circuit immediately, including any running memory
+// workers, before awaiting the case or hardware graph over the network.
+function clearStaticView(message) {
+  state.layout = state.graph = null;
+  el("stageHead").textContent = message;
+  renderPcmDom(null);
+  draw();
+}
+
 async function loadCase(id, example = null) {
   if (!id || state.mode !== "static") return;
   state.staticRequest?.abort();
@@ -1259,13 +1269,17 @@ async function loadCase(id, example = null) {
     return fetchJson(`${folder}/${name}.json?v=${ASSET_V}`, { signal });
   }
   if (el("caseSelect").value !== id) el("caseSelect").value = id;
+  clearStaticView("Loading saved case…");
   // Static view only — never write into state.live.
   el("log").textContent = "";
   let doc;
   try {
     doc = await readPart("cases", id);
   } catch (error) {
-    if (isCurrent()) viewLog(`Could not load saved case ${id} (${error.message}).`, "bad");
+    if (isCurrent()) {
+      el("stageHead").textContent = "Saved case unavailable";
+      viewLog(`Could not load saved case ${id} (${error.message}).`, "bad");
+    }
     return;
   }
   if (!isCurrent()) return;
@@ -1311,7 +1325,7 @@ async function loadCase(id, example = null) {
   state.layout = doc.layout || null;
   renderPcmDom(state.layout);
   draw();
-  if (example === "ler") {
+  if (example === "ler" && state.graph && state.layout) {
     syndromeView.selectProtocol("basic-syndrome-extraction");
     el("memoryPanel").open = true;
     el("memoryP").value = "0.001";

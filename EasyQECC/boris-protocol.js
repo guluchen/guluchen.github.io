@@ -18,7 +18,7 @@ export function supportsBoris({ layout }) {
 export function request(input, signal) {
   return new Promise((resolve, reject) => {
     if (signal.aborted) return reject(signal.reason);
-    const worker = new Worker(new URL("./boris-worker.js?v=20261222-ler1", import.meta.url), { type: "module" });
+    const worker = new Worker(new URL("./boris-worker.js?v=20261222-ler2", import.meta.url), { type: "module" });
     function stop() {
       worker.terminate();
       signal.removeEventListener("abort", abort);

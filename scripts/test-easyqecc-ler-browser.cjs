@@ -99,8 +99,17 @@ async function test() {
     const edited = await json();
     assert.deepEqual(edited.runs.at(-1).report.orders, orders);
     assert.deepEqual(edited.runs[0].report, original.runs[0].report);
+    const delayed = "**/cases/grid-5x5-place-surface-9-1-3.json?*";
+    let release;
+    const hold = new Promise(resolve => { release = resolve; });
+    await page.route(delayed, async route => { await hold; await route.continue(); });
     await el("caseSelect").selectOption("grid-5x5-place-surface-9-1-3");
-    await el("stageHead").getByText(/grid-5x5\b/).waitFor();
+    await el("stageHead").getByText(/Loading saved case/).waitFor();
+    assert.ok(!await el("memoryRun").isVisible());
+    assert.ok(!await el("memoryResults").isVisible());
+    release();
+    await el("stageHead").getByText(/case grid-5x5-place-surface-9-1-3$/).waitFor();
+    await page.unroute(delayed);
     await run();
     const recovered = await json();
     assert.equal(recovered.runs.length,4);

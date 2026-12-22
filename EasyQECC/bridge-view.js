@@ -1,5 +1,5 @@
 import { scheduledCircuit } from "./syndrome-circuit.js?v=20261222-bridge1";
-import { basicSyndromeExtraction } from "./extraction-protocols.js?v=20261222-ler1";
+import { basicSyndromeExtraction } from "./extraction-protocols.js?v=20261222-ler2";
 
 const el = id => document.getElementById(id);
 const examples = {

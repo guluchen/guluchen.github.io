@@ -1,5 +1,5 @@
 import { extractionCircuit } from "./syndrome-circuit.js?v=20261222-bridge1";
-import { borisGraph, request, supportsBoris } from "./boris-protocol.js?v=20261222-ler1";
+import { borisGraph, request, supportsBoris } from "./boris-protocol.js?v=20261222-ler2";
 
 export const basicId = "basic-syndrome-extraction";
 export const borisId = "boris-ft";

@@ -1,6 +1,6 @@
-import { availableProtocols } from "./extraction-protocols.js?v=20261222-ler1";
-import { createBridgeView } from "./bridge-view.js?v=20261222-ler1";
-import { showMemory } from "./memory-view.js?v=20261222-ler1";
+import { availableProtocols } from "./extraction-protocols.js?v=20261222-ler2";
+import { createBridgeView } from "./bridge-view.js?v=20261222-ler2";
+import { showMemory } from "./memory-view.js?v=20261222-ler2";
 
 const PAGE_SIZE = 24;
 
@@ -314,6 +314,14 @@ export function createSyndromeView(onGateChange, graphEl) {
       available = availableProtocols(layout, graph);
       protocolSelect.hidden = available.length < 2;
       protocolSelect.replaceChildren(...available.map(p => new Option(p.name, p.id)));
+      if (!available.length) {
+        controller?.abort();
+        panel.hidden = true;
+        install(null);
+        // Retain the selected protocol across the loading state only.
+        if (graph) protocol = null;
+        return;
+      }
       if (available.includes(protocol)) protocolSelect.value = protocol.id;
       buildSelectedProtocol();
     },
