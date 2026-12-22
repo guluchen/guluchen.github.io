@@ -11,6 +11,10 @@ Choose **Place known code → Auto · best placeable PCM → Use bridge qubits**
 The default is off. The bridge option is also available for the individual
 example matrices. All bridge searches run in the browser worker.
 
+Bridge results use **Basic syndrome extraction**. The separate
+[Boris FT protocol](../boris/README.md) builds interval flags for direct
+CSS checks with one syndrome ancilla each.
+
 * A check uses a connected group of one readout ancilla and zero to one or
   two extra ancillas, according to the selected cap. Every non-identity
   column has a physical coupling to at least one member. Data stay at the same

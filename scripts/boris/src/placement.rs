@@ -1,0 +1,252 @@
+//! Input validation and physical binding for a *fixed* CSS placement.
+//! A mathematical flag set can exist even when hardware has no free site.
+use super::binary::{bit, Bits};
+use super::flags::Flag;
+use super::hardware::{Hardware, Placement};
+use super::{Request, Sectors};
+use anyhow::{bail, ensure, Context, Result};
+use serde_json::{json, Value};
+use std::collections::HashSet;
+
+pub(super) struct Code {
+    pub n: usize,
+    pub rows: Sectors<Vec<Bits>>,
+    pub indices: Sectors<Vec<usize>>,
+    device: Option<(Hardware, Placement)>,
+}
+
+fn row(v: &[u8], n: usize) -> Result<Bits> {
+    ensure!(
+        v.len() == n && v.iter().all(|&b| b < 2),
+        "Expected a binary check of width {n}"
+    );
+    let m = v
+        .iter()
+        .enumerate()
+        .fold(0, |r, (i, &b)| r | (Bits::from(b) << i));
+    ensure!(m != 0, "Checks must be nonempty");
+    Ok(m)
+}
+
+fn bounds(n: usize, mx: usize, mz: usize) -> Result<()> {
+    ensure!(
+        (1..=128).contains(&n) && (1..=128).contains(&mx) && (1..=128).contains(&mz),
+        "Expected 1–128 data qubits and 1–128 checks in each CSS sector"
+    );
+    Ok(())
+}
+
+impl Code {
+    pub fn read(req: &Request) -> Result<Self> {
+        let Some(document) = &req.layout else {
+            ensure!(req.graph.is_none(), "Hardware requires a layout");
+            let (x, z) = (&req.h_x, &req.h_z);
+            let n = req
+                .n
+                .or_else(|| x.first().map(Vec::len))
+                .context("Supply a CSS matrix or a layout")?;
+            bounds(n, x.len(), z.len())?;
+            let read = |v: &[Vec<u8>]| {
+                v.iter()
+                    .map(|values| row(values, n))
+                    .collect::<Result<Vec<_>>>()
+            };
+            return Ok(Code {
+                n,
+                rows: Sectors {
+                    x: read(x)?,
+                    z: read(z)?,
+                },
+                indices: Sectors {
+                    x: (0..x.len()).collect(),
+                    z: (x.len()..x.len() + z.len()).collect(),
+                },
+                device: None,
+            });
+        };
+        ensure!(
+            req.h_x.is_empty() && req.h_z.is_empty() && req.n.is_none(),
+            "Use either a layout or CSS matrices"
+        );
+        if let Some(status) = document.get("status") {
+            ensure!(status == "found", "Case must have status found");
+        }
+        let value = document.get("layout").unwrap_or(document);
+        ensure!(
+            value.get("bridge_of_stab").is_none_or(Value::is_null)
+                && value.get("bridge_profile").is_none_or(Value::is_null),
+            "Boris FT protocol requires direct single-ancilla checks"
+        );
+        let layout: Placement = serde::Deserialize::deserialize(value)?;
+        let graph = Hardware::build(
+            req.graph
+                .as_ref()
+                .context("A placement requires its hardware graph")?,
+        )?;
+        layout.validate(&graph)?;
+        let mut rows = Sectors::<Vec<Bits>>::default();
+        let mut indices = Sectors::<Vec<usize>>::default();
+        let n = layout.n;
+        ensure!((1..=128).contains(&n), "Expected 1–128 data qubits");
+        for (i, (x, z)) in layout.h_x.iter().zip(&layout.h_z).enumerate() {
+            let pack = |r: &[u8]| {
+                layout
+                    .data_of_qubit
+                    .iter()
+                    .enumerate()
+                    .fold(0, |m, (q, &v)| if r[v] == 1 { m | bit(q) } else { m })
+            };
+            match (pack(x), pack(z)) {
+                (0, 0) => bail!("Check {} is empty", i + 1),
+                (v, 0) => {
+                    rows.x.push(v);
+                    indices.x.push(i);
+                }
+                (0, v) => {
+                    rows.z.push(v);
+                    indices.z.push(i);
+                }
+                _ => bail!(
+                    "Check {} mixes X and Z. Boris FT protocol requires CSS checks",
+                    i + 1
+                ),
+            }
+        }
+        bounds(n, rows.x.len(), rows.z.len())?;
+        let rank = super::binary::rank(&rows.x) + super::binary::rank(&rows.z);
+        ensure!(
+            rank <= n
+                && layout.rank.is_none_or(|r| r == rank)
+                && layout.k.is_none_or(|k| k == n - rank),
+            "Reported rank or k disagrees with the PCM"
+        );
+        Ok(Code {
+            n,
+            rows,
+            indices,
+            device: Some((graph, layout)),
+        })
+    }
+
+    pub fn mapping(&self, flags: &Sectors<Vec<Flag>>) -> Result<Value> {
+        let Some((graph, layout)) = &self.device else {
+            return Ok(Value::Null);
+        };
+        let mut placed = layout.clone();
+        let mut taken = layout.data.iter().map(|&b| b != 0).collect::<Vec<_>>();
+        let mut wires = layout.data_of_qubit.clone();
+        for rows in [&self.indices.x, &self.indices.z] {
+            let mut batch = HashSet::new();
+            for &i in rows {
+                let a = layout.ancilla_of_stab[i];
+                ensure!(batch.insert(a),
+                    "Two checks in the same sector share v{}. Run with Distinct ancillas for this schedule",
+                    graph.id_at(a));
+                wires.push(a);
+                taken[a] = true;
+            }
+        }
+        // Keep reserved sites with their owners. Unneeded reservations
+        // remain idle. Additional flags must use exclusive free neighbors.
+        for &f in layout.flags_of_stab.iter().flatten() {
+            taken[f] = true;
+        }
+        let flag_rows: Vec<_> = flags
+            .x
+            .iter()
+            .map(|f| self.indices.x[f.0])
+            .chain(flags.z.iter().map(|f| self.indices.z[f.0]))
+            .collect();
+        let mut need = vec![0; layout.m];
+        for &i in &flag_rows {
+            need[i] += 1;
+        }
+        let mut missing = vec![];
+        for (i, fs) in placed.flags_of_stab.iter_mut().enumerate() {
+            fs.truncate(need[i]);
+            let a = layout.ancilla_of_stab[i];
+            let available = graph.neighbors(a).iter().filter(|&&v| !taken[v]).count();
+            ensure!(
+                available + fs.len() >= need[i],
+                "S{} needs {} exclusive flag sites next to v{}. Only {} available",
+                i + 1,
+                need[i],
+                graph.id_at(a),
+                available + fs.len()
+            );
+            for _ in fs.len()..need[i] {
+                missing.push(i);
+            }
+        }
+        missing.sort_by_key(|&i| graph.neighbors(placed.ancilla_of_stab[i]).len());
+        let mut owner = vec![None; taken.len()];
+        for &i in &missing {
+            ensure!(
+                augment(i, &placed, graph, &mut owner, &mut taken.clone()),
+                "There are not enough distinct neighbors for all requested flags"
+            );
+        }
+        // Matching solves the ordinary graph case. If simultaneous optional
+        // edges conflict, search the remaining admissible assignments.
+        let reserved = placed.flags_of_stab.clone();
+        for (v, i) in owner.into_iter().enumerate() {
+            if let Some(i) = i {
+                placed.flags_of_stab[i].push(v);
+            }
+        }
+        if placed.activated_edges(graph).is_err() {
+            placed.flags_of_stab = reserved;
+            ensure!(assign(&mut placed, graph, &mut taken, &missing),
+                    "No joint assignment of exclusive flag neighbors satisfies the coupling constraints");
+        }
+        placed.validate(graph)?;
+        let mut next = vec![0; layout.m];
+        for i in flag_rows {
+            wires.push(placed.flags_of_stab[i][next[i]]);
+            next[i] += 1;
+        }
+        let ids = wires.iter().map(|&v| graph.id_at(v)).collect::<Vec<_>>();
+        let active = placed.activated_edges(graph)?;
+        Ok(json!({"ok":true, "wires":wires,"physical_ids":ids,
+            "flags_of_stab":placed.flags_of_stab, "active_couplers":active}))
+    }
+}
+
+fn augment(
+    i: usize,
+    layout: &Placement,
+    g: &Hardware,
+    owner: &mut [Option<usize>],
+    seen: &mut [bool],
+) -> bool {
+    for &v in g.neighbors(layout.ancilla_of_stab[i]) {
+        if seen[v] {
+            continue;
+        }
+        seen[v] = true;
+        if owner[v].is_none_or(|old| augment(old, layout, g, owner, seen)) {
+            owner[v] = Some(i);
+            return true;
+        }
+    }
+    false
+}
+
+fn assign(layout: &mut Placement, g: &Hardware, used: &mut [bool], todo: &[usize]) -> bool {
+    let Some((&i, more)) = todo.split_first() else {
+        return true;
+    };
+    for &v in g.neighbors(layout.ancilla_of_stab[i]) {
+        if used[v] {
+            continue;
+        }
+        used[v] = true;
+        layout.flags_of_stab[i].push(v);
+        if layout.activated_edges(g).is_ok() && assign(layout, g, used, more) {
+            return true;
+        }
+        layout.flags_of_stab[i].pop();
+        used[v] = false;
+    }
+    false
+}

@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=20261222-bridge1" />
+  <link rel="stylesheet" href="style.css?v=20261222-boris1" />
   <meta http-equiv="Cache-Control" content="no-cache" />
 </head>
 <body>
@@ -216,6 +216,7 @@
         <input id="fpa" type="number" min="0" step="1" value="0" />
         <p class="mode-hint" id="directFlagHint">Each stabilizer needs φ exclusive idle neighbors of its ancilla (degree ≥ weight+φ). Default 0. Reserving flags can rule out sparse chips.</p>
         <p class="mode-hint hidden" id="bridgeFlagHint">φ reserves additional exclusive neighbors of the readout ancilla. Each bridge also returns its own flag bit.</p>
+        <p class="mode-hint">Select Boris after direct CSS placement when both sector distances are 3 or 4. <a href="?example=boris" id="borisExample">Try the Boris FT example</a></p>
 
         <label for="timeout" id="timeoutLabel">Time limit (seconds per size)</label>
         <input id="timeout" type="number" min="5" value="90" />
@@ -230,15 +231,44 @@
       </div>
       <section id="syndromeCircuit" class="syndrome-circuit" aria-labelledby="syndromeTitle" hidden>
         <div class="circuit-toolbar">
-          <h2 id="syndromeTitle">Syndrome extraction</h2>
           <div class="circuit-controls">
+            <h2 id="syndromeTitle">Basic syndrome extraction</h2>
+            <select id="ftProtocol" aria-label="Extraction protocol" hidden></select>
+          </div>
+          <div id="gateControls" class="circuit-controls">
             <select id="circuitPhase" aria-label="Primary or follow-up circuit" hidden></select>
             <select id="circuitCheck" aria-label="Stabilizer check"></select>
             <button id="circuitPrevious" class="cancel" type="button" aria-label="Previous gate">←</button>
             <button id="circuitNext" class="cancel" type="button" aria-label="Next gate">→</button>
           </div>
         </div>
+        <p id="ftBuildStatus" class="mode-hint" role="status" hidden></p>
+        <div id="borisPanel" hidden>
+          <div class="decoder-scroll">
+            <table aria-label="Boris verification by error sector">
+              <thead><tr><th>Sector</th><th>d<sub>code</sub></th><th>d<sub>ext</sub></th><th>d<sub>fext</sub></th><th>Flags</th><th>Single faults</th></tr></thead>
+              <tbody id="borisStats"></tbody>
+            </table>
+          </div>
+          <p id="borisMapping" role="status"></p>
+          <p class="mode-hint">d<sub>ext</sub> and d<sub>fext</sub> include hook errors before and after adding interval flags. Single faults show corrected events out of all events tested.</p>
+          <div class="decoder-toolbar">
+            <button id="borisOpen" type="button" class="cancel">Open decoder</button>
+            <button id="borisDownload" type="button" class="cancel">Export JSON</button>
+            <button id="borisEdit" type="button" class="cancel" aria-controls="borisOrderPanel" aria-expanded="false">CNOT order</button>
+          </div>
+          <div id="borisOrderPanel" hidden>
+            <label for="borisOrders">X and Z orders in zero-based data columns</label>
+            <textarea id="borisOrders" spellcheck="false" autocapitalize="off" rows="4"></textarea>
+            <div class="decoder-toolbar">
+              <button id="borisApply" type="button" class="run">Build order</button>
+              <button id="borisReset" type="button" class="cancel">Ascending order</button>
+              <span id="borisOrderError" role="alert"></span>
+            </div>
+          </div>
+        </div>
         <p id="circuitStep" class="mode-hint" role="status"></p>
+        <p id="borisInterval" class="mode-hint" hidden></p>
         <div id="circuitDiagram" aria-label="Extraction circuit"></div>
         <div class="bridge-summary" id="bridgeSummary" hidden>
           <span id="bridgeRoute"></span>
@@ -293,6 +323,82 @@
           <p class="mode-hint">Measure each requested check before entering its result. The previous Pauli frame stays active throughout. Logical recovery assumes a single incoming Pauli error or one circuit fault on clean data. Multiple errors, leakage and hardware timing errors are outside this model.</p>
         </div>
       </details>
+      <details id="borisDecoder" class="decoder-panel" hidden>
+        <summary>Boris FT decoder</summary>
+        <div class="decoder-toolbar">
+          <select id="borisSector" aria-label="Error sector">
+            <option value="X">X errors · Z memory</option>
+            <option value="Z">Z errors · X memory</option>
+          </select>
+          <button id="borisSample" class="cancel" type="button">Load example</button>
+        </div>
+        <p id="borisChecks" class="mode-hint"></p>
+        <p id="borisFaults" class="mode-hint"></p>
+        <label for="borisRounds">One round per line · syndrome then flags</label>
+        <textarea id="borisRounds" rows="3" autocomplete="off" spellcheck="false" aria-describedby="borisChecks"></textarea>
+        <div class="adaptive-inputs">
+          <div>
+            <label for="borisAgree">Matching rounds</label>
+            <input id="borisAgree" type="number" min="1" step="1" value="2" />
+          </div>
+          <div>
+            <label for="borisFinal">Final syndrome (optional)</label>
+            <input id="borisFinal" type="text" inputmode="numeric" autocomplete="off" placeholder="Use noisy rounds" />
+          </div>
+        </div>
+        <div class="decoder-toolbar">
+          <button id="borisDecode" class="run" type="button">Decode rounds</button>
+          <output id="borisResult" role="status"></output>
+        </div>
+        <details>
+          <summary id="borisTableTitle">Lookup table</summary>
+          <div class="decoder-scroll">
+            <table aria-label="Boris correction table">
+              <thead><tr><th>Flags</th><th>Syndrome</th><th>Correction</th><th>Events</th></tr></thead>
+              <tbody id="borisTable"></tbody>
+            </table>
+          </div>
+        </details>
+        <details>
+          <summary>Memory experiment · Monte Carlo and Stim</summary>
+          <div class="adaptive-inputs">
+            <div>
+              <label for="borisStimRounds">Rounds</label>
+              <input id="borisStimRounds" type="number" min="1" max="1000" step="1" value="3" />
+            </div>
+            <div>
+              <label for="borisNoise">Noise probability p</label>
+              <input id="borisNoise" type="number" min="0" max="1" step="any" value="0.001" />
+            </div>
+          </div>
+          <div class="adaptive-inputs">
+            <div>
+              <label for="borisShots">Shots</label>
+              <input id="borisShots" type="number" min="1" step="1" value="10000" />
+            </div>
+            <div>
+              <label for="borisFinalMode">Final step</label>
+              <select id="borisFinalMode">
+                <option value="check">Noisy checks</option>
+                <option value="decode">Data readout</option>
+              </select>
+            </div>
+          </div>
+          <p class="mode-hint">Uses the selected memory basis, matching rounds and idle noise. The sampler uses seed 0 for repeatable runs. The Stim file uses circuit wires. Export JSON for hardware IDs.</p>
+          <div class="decoder-toolbar">
+            <button id="borisRun" type="button" class="run">Sample memory</button>
+            <button id="borisStop" type="button" class="cancel" hidden>Stop</button>
+            <button id="borisStim" type="button" class="cancel">Download .stim</button>
+          </div>
+          <output id="borisStimStatus" role="status"></output>
+          <div id="borisOutcomes" class="decoder-scroll" hidden>
+            <table aria-label="Sampled outcomes">
+              <thead><tr><th>Pass</th><th>Logical</th><th>Undecided</th><th>Rejected</th></tr></thead>
+              <tbody id="borisCounts"></tbody>
+            </table>
+          </div>
+        </details>
+      </details>
       <details id="decoderPanel" class="decoder-panel" hidden>
         <summary>Lookup table decoder</summary>
         <div class="decoder-toolbar">
@@ -328,6 +434,6 @@
     </aside>
   </main>
 
-  <script type="module" src="app.js?v=20261222-bridge2"></script>
+  <script type="module" src="app.js?v=20261222-boris1"></script>
 </body>
 </html>

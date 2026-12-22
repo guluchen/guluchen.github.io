@@ -465,7 +465,44 @@ button.cancel {
 .circuit-controls select,
 .decoder-toolbar select {
   width: auto;
+  max-width: 100%;
   min-height: 2rem;
+}
+
+#gateControls[hidden] { display: none; }
+#borisExample { color: var(--accent); }
+#ftProtocol { color: var(--ink); border-color: var(--accent-dim); }
+#ftBuildStatus, #borisMapping, #borisDecoder p, #borisInterval {
+  margin: 0.45rem 0;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+#borisPanel { font-size: 0.86rem; }
+#borisMapping, #borisResult, #borisStimStatus { color: var(--accent); }
+#borisStats td:first-child { color: var(--ink); font-weight: 600; }
+#borisPanel .decoder-scroll th, #borisPanel .decoder-scroll td {
+  font-size: 0.8rem;
+  padding-inline: 0.32rem;
+}
+#borisPanel .decoder-scroll th { color: var(--muted); font-weight: 500; }
+#borisPanel .decoder-scroll { margin-top: 0.4rem; }
+#borisOrderError, #borisMapping.warning, #ftBuildStatus.warning, #borisFaults.warning,
+#borisResult.warning, #borisStats tr.warning { color: var(--warn); }
+#borisDecoder details { border-top: 1px solid #30404c; padding-top: 0.6rem; margin-top: 0.6rem; }
+#borisDecoder .decoder-scroll { max-height: 16rem; }
+#borisOrders, #borisRounds { min-height: 4rem; }
+#borisInterval, #borisResult { font-family: var(--mono); font-size: 0.8rem; }
+#borisResult { overflow-wrap: anywhere; }
+#borisPanel button, #borisDecoder button { min-height: 2.15rem; }
+@media (max-width: 600px) {
+  #borisPanel .decoder-scroll th, #borisPanel .decoder-scroll td {
+    padding-inline: 0.2rem;
+    font-size: 0.72rem;
+    white-space: normal;
+  }
+  #borisPanel .decoder-toolbar button { padding-inline: 0.42rem; font-size: 0.8rem; }
+  .circuit-controls select, #borisDecoder input, #borisDecoder select,
+  #borisOrders, #borisRounds { font-size: 1rem; }
 }
 
 .circuit-controls button,

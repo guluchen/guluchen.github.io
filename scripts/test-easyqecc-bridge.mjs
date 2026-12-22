@@ -9,6 +9,7 @@ import { bridgeCandidates, findBridgePcm } from "../EasyQECC/bridge-auto.js";
 import { decodeBridge, profileLayout } from "../EasyQECC/bridge-profile.js";
 import { extractionCircuit, scheduledCircuit, decoderRows } from "../EasyQECC/syndrome-circuit.js";
 import { exportBridge } from "../EasyQECC/bridge-view.js";
+import { availableProtocols, basicSyndromeExtraction as basic } from "../EasyQECC/extraction-protocols.js";
 
 const root = new URL("../EasyQECC/", import.meta.url);
 const read = file => readFileSync(new URL(file, root), "utf8");
@@ -89,6 +90,8 @@ function compare(g, pcm, req, el = "", variants = [g]) {
   for (const layout of [answer.layout, groups?.layout, quick].filter(Boolean)) {
     checkLayout(hw, pcm, req, layout);
     const circuit = extractionCircuit(layout);
+    assert.deepEqual(availableProtocols(layout, g), [basic]);
+    assert.deepEqual(basic.build({ layout, graph: g }).circuit, circuit);
     assert.equal(circuit.checks.length, pcm.m);
     for (const [i, check] of circuit.checks.entries()) {
       const row = Array(pcm.n).fill("I");
@@ -208,11 +211,14 @@ for (const limit of [1, 2]) {
     assert.ok(layout);
     assert.equal(new Set(layout.bridge_profile.wires).size, 12);
     const primary = extractionCircuit(layout);
+    assert.equal(basic.bridgeProfile({ layout }), layout.bridge_profile);
+    assert.deepEqual(basic.build({ layout, graph: g }).circuit, primary);
     assert.deepEqual(primary.checks.map(c => c.label), program.checks);
     assert.equal(primary.flagCount, 7);
     assert.equal(primary.gates.at(-1).tick, 51);
     assert.equal(primary.gates.filter(g => g.qubits.length === 2).length, 51);
     const file = exportBridge(layout, g, primary, program);
+    assert.deepEqual(file.protocol, { id: basic.id, name: basic.name });
     assert.deepEqual(file.pcm, program.rows);
     assert.equal(file.adaptive.limit, limit);
     assert.equal(Boolean(file.adaptive.probes["S2·S5"]), limit === 2);

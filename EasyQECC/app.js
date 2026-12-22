@@ -1,5 +1,5 @@
 /* EasyQECC demo UI — Live (local server) + Static (saved cases). */
-import { createSyndromeView } from "./syndrome-view.js?v=20261222-bridge1";
+import { createSyndromeView } from "./syndrome-view.js?v=20261222-boris1";
 
 const COLORS = {
   bg: "#162028",
@@ -24,6 +24,7 @@ const ASSET_V = "20261222-bridge1";
 const DEFAULT_PRESET_ID = "iqm-aphrodite-54";
 const DEFAULT_PLACE_CODE = "examples/matrices/surface-9-1-3.pcm";
 const AUTO_PCM = "qecchallenge:auto";
+const BORIS_CASE = "grid-5x5-diag-place-surface-9-1-3";
 /** Default custom edge list (same as examples/graphs/grid-5x5.el). */
 const DEFAULT_CUSTOM_EL = `# name: grid-5x5
 # 5x5 grid 4-neighbor (row-major 0..24)
@@ -914,7 +915,7 @@ function normalizeDistanceMode(raw) {
   return null;
 }
 
-function setMode(mode) {
+function setMode(mode, borisExample = false) {
   if (mode === state.mode) return;
 
   state.mode = mode;
@@ -932,8 +933,8 @@ function setMode(mode) {
     refreshCatalog().then(async () => {
       if (state.mode !== "static") return;
       fillCaseSelect();
-      const id = el("caseSelect").value;
-      if (id) await loadCase(id);
+      const id = borisExample ? BORIS_CASE : el("caseSelect").value;
+      if (id) await loadCase(id, borisExample);
       else {
         el("log").textContent = "";
         viewLog("No saved cases yet. Run Live with “Save result” checked.", "info");
@@ -1181,6 +1182,7 @@ async function previewCustomGraph() {
     }
     if (el("presetSelect").value !== "custom" || el("customEl").value !== text) return;
     state.graphEl.custom = text;
+    g.el = text;
     const hadCoords = !!(g.coords && g.coords.length === g.n_vertices);
     g.coords = resolveGraphCoords(g, text);
     const inferred = !hadCoords && !!inferRectGridCoords({ ...g, coords: null });
@@ -1236,7 +1238,7 @@ async function loadGraph(id) {
   );
 }
 
-async function loadCase(id) {
+async function loadCase(id, borisExample = false) {
   if (!id || state.mode !== "static") return;
   state.staticRequest?.abort();
   state.staticRequest = new AbortController();
@@ -1306,6 +1308,10 @@ async function loadCase(id) {
   state.layout = doc.layout || null;
   renderPcmDom(state.layout);
   draw();
+  if (borisExample) {
+    syndromeView.selectProtocol("boris-ft");
+    el("syndromeCircuit").scrollIntoView({ block: "start" });
+  }
 }
 
 function roleOfVertex(layout, v) {
@@ -1323,7 +1329,7 @@ function roleOfVertex(layout, v) {
   }
   for (let i = 0; i < (layout.flags_of_stab || []).length; i++) {
     if ((layout.flags_of_stab[i] || []).includes(v)) {
-      return { kind: "flag", label: `F${i + 1}` };
+      return { kind: "flag", label: syndromeView.flagLabel(v) || `F${i + 1}` };
     }
   }
   const stabs = [];
@@ -1365,7 +1371,7 @@ function usedEdges(layout) {
       data.forEach((v, j) => add(route.controls[j], v));
       for (const f of layout.flags_of_stab[i]) add(route.members[0], f);
     }
-    for (const [a, b] of layout.bridge_profile?.required || []) add(a, b);
+    for (const [a, b] of syndromeView.activeProfile()?.required || []) add(a, b);
     return set;
   }
   for (let i = 0; i < layout.m; i++) {
@@ -1425,16 +1431,19 @@ function drawGeomKey(g) {
     (g.edges && g.edges.length) || 0,
     state.layout ? "L" + (state.layout.active_couplers ?? []).join("/") : "0",
     state.fitBridge,
+    syndromeView.activeProfile()?.wires.join(",") ?? "",
     window.devicePixelRatio || 1,
     Math.round(window.innerWidth),
     Math.round(window.innerHeight),
   ].join("|");
 }
 
-const syndromeView = createSyndromeView(() => draw());
+const syndromeView = createSyndromeView(() => draw(),
+  g => graphToElText(g, g.el || state.graphEl[g.id]));
 
 function draw() {
   syndromeView.update(state.layout, state.graph);
+  const layout = syndromeView.activeLayout();
   const canvas = el("graphCanvas");
   const ctx = canvas.getContext("2d");
   const g = state.graph;
@@ -1461,15 +1470,14 @@ function draw() {
 
   const key = drawGeomKey(g);
   let geom = state.drawGeom;
-  if (geom?.key !== key || geom.graph !== g || geom.layout !== state.layout) geom = null;
+  if (geom?.key !== key || geom.graph !== g || geom.layout !== layout) geom = null;
 
   if (!geom) {
     canvas.style.flex = "";
     canvas.style.height = "";
-    const layout = state.layout;
     const visible = state.fitBridge && layout?.bridge_of_stab
       ? new Set([...layout.data_of_qubit, ...layout.bridge_of_stab.flatMap(r => r.members),
-        ...layout.flags_of_stab.flat(), ...(layout.bridge_profile?.wires || [])]) : null;
+        ...layout.flags_of_stab.flat(), ...(syndromeView.activeProfile()?.wires || [])]) : null;
     el("bridgeFocus").textContent = visible ? `Full chip (${g.n_vertices})` : "Fit placement";
     el("bridgeFocus").setAttribute("aria-pressed", String(!!visible));
     const coords = resolveGraphCoords(g, state.graphEl?.[g.id] || state.graphEl?.custom);
@@ -1578,8 +1586,8 @@ function draw() {
     pad + (y - minY) * s,
   ];
 
-  const used = usedEdges(state.layout);
-  const current = state.layout?.bridge_of_stab ? syndromeView.activeLinks() : null;
+  const used = usedEdges(layout);
+  const current = layout?.bridge_of_stab || layout !== state.layout ? syndromeView.activeLinks() : null;
   const focused = syndromeView.activeGate()?.qubits ?? [];
   const hover = state.hoverHit;
   const hitNodes = [];
@@ -1637,8 +1645,8 @@ function draw() {
     const [x, y] = map(coords[i]);
     const vid = g.vertices[i];
     hitNodes.push({ id: vid, x, y, r });
-    const role = state.layout
-      ? roleOfVertex(state.layout, i)
+    const role = layout
+      ? roleOfVertex(layout, i)
       : { kind: "unused", label: String(vid) };
     const isHover = hover?.kind === "node" && hover.id === vid;
     const isFocused = focused.includes(i);
@@ -2016,6 +2024,12 @@ async function cancelJob() {
 
 el("modeLive").addEventListener("click", () => setMode("live"));
 el("modeStatic").addEventListener("click", () => setMode("static"));
+el("borisExample").addEventListener("click", event => {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  if (state.mode === "static") loadCase(BORIS_CASE, true);
+  else setMode("static", true);
+});
 el("runMode").addEventListener("change", syncTaskParams);
 el("bridgeJump").addEventListener("click", () => el("syndromeCircuit").scrollIntoView({ block: "start" }));
 el("bridgeFocus").addEventListener("click", () => {
@@ -2178,6 +2192,7 @@ async function boot() {
     updateRunBadge();
   }
   if (state.mode === "live") setModeHint(liveHintForBackend());
+  if (new URLSearchParams(location.search).get("example") === "boris") setMode("static", true);
 }
 
 boot();

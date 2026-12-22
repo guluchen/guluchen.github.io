@@ -1,4 +1,5 @@
 import { scheduledCircuit } from "./syndrome-circuit.js?v=20261222-bridge1";
+import { basicSyndromeExtraction } from "./extraction-protocols.js?v=20261222-boris1";
 
 const el = id => document.getElementById(id);
 const examples = {
@@ -20,11 +21,12 @@ function physicalCircuit(circuit, ids) {
   }));
 }
 
-export function exportBridge(layout, graph, circuit, program) {
+export function exportBridge(layout, graph, circuit, program, protocol = basicSyndromeExtraction) {
   const ids = graph.vertices;
-  const profile = layout.bridge_profile;
+  const profile = protocol.bridgeProfile?.({ layout, graph });
   const mapped = {
     schema: "EasyQECC-bridge-v1",
+    protocol: { id: protocol.id, name: protocol.name },
     graph: graph.id,
     data: layout.data_of_qubit.map(v => ids[v]),
     pcm: layout.h_x.map((row, i) => layout.data_of_qubit.map(v =>
@@ -62,6 +64,9 @@ export function createBridgeView(showCircuit) {
   let layout;
   let graph;
   let primary;
+  let protocol;
+  let profile;
+  let revision = 0;
   let program;
   let decodeBridge;
   let replies = [];
@@ -109,7 +114,7 @@ export function createBridgeView(showCircuit) {
       }
       const raw = [...syndrome].map((b, i) => bits[i] + b).join("");
       el("adaptiveRaw").textContent = "Acquisition order (flag, syndrome) · " + raw;
-      const answer = decodeBridge(program, layout.bridge_profile.limit, raw, replies, prior.value.trim().toUpperCase());
+      const answer = decodeBridge(program, profile.limit, raw, replies, prior.value.trim().toUpperCase());
       const cost = `${answer.time} layers · ${answer.twoQubit} two-qubit gates`;
       if (answer.status === "outside") {
         throw new Error("Outside the logical recovery guarantee. Hold the frame and investigate the readouts.");
@@ -163,7 +168,7 @@ export function createBridgeView(showCircuit) {
     showCircuit(phase.value ? scheduledCircuit(layout, program.tests[phase.value].ops) : primary);
   });
   download.addEventListener("click", () => {
-    const payload = exportBridge(layout, graph, primary, program);
+    const payload = exportBridge(layout, graph, primary, program, protocol);
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }));
     link.download = "easyqecc-bridge.json";
@@ -172,22 +177,29 @@ export function createBridgeView(showCircuit) {
   });
 
   return {
-    async update(newLayout, newGraph, circuit) {
+    async update(newLayout, newGraph, circuit, method) {
+      // Protocol changes can reuse the same placement while an earlier
+      // decoder is still loading. Only the current circuit may attach it.
+      const request = ++revision;
       layout = newLayout;
       graph = newGraph;
       primary = circuit;
+      protocol = method;
+      profile = primary && protocol.bridgeProfile?.({ layout, graph });
       program = null;
+      pending = null;
+      replies = [];
       open.hidden = panel.hidden = phase.hidden = true;
       phase.replaceChildren();
-      el("bridgeSummary").hidden = !layout?.bridge_of_stab;
+      el("bridgeSummary").hidden = !primary || !layout?.bridge_of_stab;
       download.disabled = false;
-      if (!layout?.bridge_profile) return;
+      if (!profile) return;
       download.disabled = true;
-      const { limit } = layout.bridge_profile;
+      const { limit } = profile;
       try {
         const api = await import("./bridge-profile.js?v=20261222-bridge1");
         const loaded = await api.bridgeProgram();
-        if (layout !== newLayout) return;
+        if (request !== revision) return;
         decodeBridge = api.decodeBridge;
         program = loaded;
         const { maxProbes, cases } = program.controllers[limit];
@@ -200,7 +212,7 @@ export function createBridgeView(showCircuit) {
         reset();
         download.disabled = open.hidden = panel.hidden = phase.hidden = false;
       } catch (error) {
-        if (layout !== newLayout) return;
+        if (request !== revision) return;
         el("bridgeRoute").textContent = error.message;
       }
     },
@@ -211,7 +223,8 @@ export function createBridgeView(showCircuit) {
       const labels = ["A " + vertex(check.ancilla),
         ...check.flags.map(f => f.label + " " + vertex(f.vertex))];
       el("bridgeRoute").textContent = labels.join(" · ") +
-        (layout.bridge_profile ? " · [[9,3,3]] adaptive" : " · Serial extraction · FT unverified");
+        (profile ? " · [[9,3,3]] adaptive" : " · Serial extraction · FT unverified");
     },
+    activeProfile: () => profile,
   };
 }

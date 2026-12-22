@@ -104,6 +104,9 @@ async function test() {
     assert.match(log, /3 physical ancillas/);
     assert.match(log, /51 layers/);
     await el("bridgeOpenDecoder").waitFor();
+    assert.equal(await el("syndromeTitle").innerText(), "Basic syndrome extraction");
+    assert.equal(await el("ftProtocol").isVisible(), false);
+    assert.equal(await el("ftProtocol").inputValue(), "basic-syndrome-extraction");
     await el("bridgeJump").click();
     assert.match(await el("bridgeFocus").innerText(), /132/);
     await el("bridgeFocus").click();
@@ -115,6 +118,7 @@ async function test() {
     await choose("circuitCheck", "2");
     assert.match(await el("circuitStep").innerText(), /S2·S4/);
     const file = await download();
+    assert.deepEqual(file.protocol, { id: "basic-syndrome-extraction", name: "Basic syndrome extraction" });
     assert.equal(file.adaptive.limit, 2);
     assert.equal(file.primary.length, 93);
     assert.equal(file.adaptive.probes["S2·S5"].flags, 2);
@@ -218,6 +222,8 @@ async function test() {
     await choose("autoWeightMax", "4");
     await run(/Best placeable PCM · 4-2-2/);
     const four = await download();
+    assert.deepEqual(four.protocol, file.protocol);
+    assert.equal(await el("borisPanel").isVisible(), false);
     assert.equal(four.adaptive, null);
     assert.ok(four.routes.every(r => r.bridges.length === 1));
     verifyFile(four, pair);

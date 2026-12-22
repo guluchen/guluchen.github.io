@@ -1,0 +1,166 @@
+//! Transport for the browser and the standalone executable. Coupler
+//! endpoints are hardware IDs. Layout and wire indices refer to vertices
+//! in the supplied order. An optional group allows at most one edge.
+
+use anyhow::{ensure, Context, Result};
+use serde::Deserialize;
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+#[derive(Deserialize)]
+pub(super) struct GraphSpec {
+    vertices: Vec<u32>,
+    edges: Vec<[u32; 2]>,
+    #[serde(default)]
+    amo_groups: Vec<Vec<[u32; 2]>>,
+}
+
+type Edge = (usize, usize);
+
+fn edge(a: usize, b: usize) -> Edge {
+    (a.min(b), a.max(b))
+}
+
+pub(super) struct Hardware {
+    ids: Vec<u32>,
+    adj: Vec<Vec<usize>>,
+    groups: Vec<BTreeSet<Edge>>,
+}
+
+impl Hardware {
+    pub fn build(spec: &GraphSpec) -> Result<Self> {
+        let ids = &spec.vertices;
+        let index: HashMap<_, _> = ids
+            .iter()
+            .copied()
+            .enumerate()
+            .map(|(i, v)| (v, i))
+            .collect();
+        ensure!(index.len() == ids.len(), "Duplicate hardware identifiers");
+        let mut adj = vec![Vec::new(); ids.len()];
+        let mut connect = |&[a, b]: &[u32; 2]| -> Result<Edge> {
+            let u = *index.get(&a).context("Coupler uses an unknown vertex")?;
+            let v = *index.get(&b).context("Coupler uses an unknown vertex")?;
+            ensure!(u != v, "Self coupling on v{a}");
+            adj[u].push(v);
+            adj[v].push(u);
+            Ok(edge(u, v))
+        };
+        let hard = spec
+            .edges
+            .iter()
+            .map(&mut connect)
+            .collect::<Result<HashSet<_>>>()?;
+        let mut groups = vec![];
+        for raw in &spec.amo_groups {
+            let mut set = raw
+                .iter()
+                .map(&mut connect)
+                .collect::<Result<BTreeSet<_>>>()?;
+            set.retain(|e| !hard.contains(e));
+            if set.len() > 1 {
+                groups.push(set);
+            }
+        }
+        for row in &mut adj {
+            row.sort_unstable();
+            row.dedup();
+        }
+        Ok(Self {
+            ids: ids.clone(),
+            adj,
+            groups,
+        })
+    }
+
+    pub fn id_at(&self, i: usize) -> u32 {
+        self.ids[i]
+    }
+    pub fn neighbors(&self, i: usize) -> &[usize] {
+        &self.adj[i]
+    }
+}
+
+#[derive(Deserialize, Clone)]
+pub(super) struct Placement {
+    pub n: usize,
+    pub m: usize,
+    pub k: Option<usize>,
+    pub rank: Option<usize>,
+    pub data_of_qubit: Vec<usize>,
+    pub ancilla_of_stab: Vec<usize>,
+    pub flags_of_stab: Vec<Vec<usize>>,
+    pub data: Vec<u8>,
+    pub h_x: Vec<Vec<u8>>,
+    pub h_z: Vec<Vec<u8>>,
+}
+
+impl Placement {
+    pub fn validate(&self, graph: &Hardware) -> Result<()> {
+        let size = graph.ids.len();
+        ensure!(
+            self.m == self.ancilla_of_stab.len()
+                && self.m == self.flags_of_stab.len()
+                && self.m == self.h_x.len()
+                && self.m == self.h_z.len(),
+            "Inconsistent check counts"
+        );
+        let mut data = vec![0u8; size];
+        ensure!(
+            self.data_of_qubit.len() == self.n,
+            "Inconsistent data column count"
+        );
+        for &q in &self.data_of_qubit {
+            ensure!(q < size && data[q] == 0, "Invalid data placement");
+            data[q] = 1;
+        }
+        ensure!(
+            self.data == data,
+            "Data mask does not match the column placement"
+        );
+        let mut busy: HashSet<_> = self.data_of_qubit.iter().copied().collect();
+        for &a in &self.ancilla_of_stab {
+            ensure!(a < size && data[a] == 0, "Invalid syndrome ancilla");
+            busy.insert(a);
+        }
+        for &f in self.flags_of_stab.iter().flatten() {
+            ensure!(
+                f < size && busy.insert(f),
+                "Each flag needs an exclusive idle neighbor"
+            );
+        }
+        for row in self.h_x.iter().chain(&self.h_z) {
+            ensure!(
+                row.len() == size && row.iter().zip(&data).all(|(v, d)| v <= d),
+                "Expected binary PCM rows supported only on data vertices"
+            );
+        }
+        self.activated_edges(graph)?;
+        Ok(())
+    }
+
+    pub fn activated_edges(&self, graph: &Hardware) -> Result<Vec<Edge>> {
+        let mut active = BTreeSet::new();
+        for (i, &a) in self.ancilla_of_stab.iter().enumerate() {
+            let support = self
+                .data_of_qubit
+                .iter()
+                .filter(|&&v| self.h_x[i][v] | self.h_z[i][v] != 0);
+            for &v in support.chain(&self.flags_of_stab[i]) {
+                ensure!(
+                    graph.adj[a].binary_search(&v).is_ok(),
+                    "Missing coupling v{}–v{}",
+                    graph.id_at(a),
+                    graph.id_at(v)
+                );
+                active.insert(edge(a, v));
+            }
+        }
+        for group in &graph.groups {
+            ensure!(
+                active.intersection(group).nth(1).is_none(),
+                "Required edges conflict in an at-most-one group"
+            );
+        }
+        Ok(active.into_iter().collect())
+    }
+}

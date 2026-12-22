@@ -1,0 +1,141 @@
+# Boris FT protocol for EasyQECC
+
+[Open the interactive example](https://guluchen.github.io/EasyQECC/?example=boris) to inspect the
+[[9,1,3]] surface code on a 5 × 5 grid with diagonal edges. **Basic syndrome extraction**
+is the default for a new placement. For a direct CSS placement, choose **Boris FT protocol**
+under **Extraction protocol**. Bridge checks use Basic.
+
+The example starts with two Z flags. Select **Open decoder** to try a readout, inspect the
+lookup table, sample a memory experiment or download a Stim circuit. To see how the order
+changes the hardware cost, open **CNOT order**. Replace the first and fourth Z rows with
+`[0,3,1,4]` and `[4,7,5,8]`, leaving every other row intact. **Build order** verifies this
+order with zero flags and reduces the mapped qubit count from 19 to 17.
+
+## Run locally
+
+This Rust implementation of Boris's Python `flag-lookup` protocol powers both the CLI
+and the browser worker. It runs on a current stable Rust toolchain without Python, a SAT
+solver or a remote service. In the standalone source directory, try
+
+```sh
+cargo test --locked
+cargo run --release --locked -- steane.json > report.json
+```
+
+[steane.json](steane.json) supplies identical X and Z check matrices of the [[7,1,3]]
+Steane code. Each sector needs three interval flags for ascending data order.
+The example readout applies X to data column 0 at round 2. The memory experiment
+also writes 10,000 sample outcomes as counts and a Stim circuit into the report.
+
+Use **Export JSON** in the browser and pass the downloaded file directly to the CLI
+to recompute a placement. Only its `request` is used. Edit that object or extract it
+to a new input file to change the settings. A fresh CLI report contains the results.
+Keep the input for future runs.
+
+```sh
+cargo run --release --locked -- easyqecc-boris.json > repeated.json
+jq -r .memory.stim report.json > steane.stim
+```
+
+## Inputs
+
+Use one of these representations.
+
+* **Matrix** — `h_x` and `h_z` each contain nonempty rows of binary numbers in data-column
+  order. The optional `n` must match the common width. Both sectors must have distance
+  3 or 4 and at least one logical qubit must remain. The engine checks commutation, rank
+  and both distances. It accepts dependent checks.
+* **Placement** — `layout` is a direct EasyQECC layout or a successful case containing one.
+  Supply `graph.vertices` in placement order and `graph.edges` as pairs of hardware IDs.
+  Optional `graph.amo_groups` lists groups of mutually exclusive couplers, each represented
+  by a list of ID pairs. The layout uses vertex **indices** for `data_of_qubit`,
+  `ancilla_of_stab` and `flags_of_stab`. Its `data` mask and `m` rows of `h_x` and `h_z`
+  span the hardware vertices. Each row acts in exactly one basis. See the
+  [noncontiguous ID test](tests/protocol.rs) for a complete example.
+
+The implementation stores at most 128 data qubits, 128 checks per basis and 128 flags
+per basis. Exact searches and enumeration of fault pairs are intended for small codes.
+All JSON indices start at zero. The web interface numbers visible qubit and check labels
+from one.
+
+| Optional field | Meaning |
+| --- | --- |
+| `orders` | Object with `X` and `Z` arrays. Each row permutes one check's data columns. Ascending is the default. Padding with −1 is allowed. |
+| `flags` | Object with `X` and `Z` arrays of `[check, open, close]`. Supply both to verify fixed intervals, or omit to minimize each sector. Empty arrays test a bare circuit. |
+| `table` | `all` by default. `dangerous` omits flagged events equivalent to zero or one data fault. |
+| `unflagged` | `extended` by default, or `plain` for the data-only minimum-weight model. |
+| `miss` | `auto` chooses minimum weight (`mw`) at distance 3 and detection (`detect`) at distance 4. |
+| `backprop` | Defaults to true. Includes backpropagation and flag-close fault sources. |
+| `readouts` | List of independent raw measurement histories, as in the example. |
+| `memory` | Stim export and optional sampling, described below. |
+
+For a check of weight `w`, interval endpoints are distinct odd positions from 3 to
+`2w − 1` in ascending order. A single hook raises a flag strictly inside that interval.
+Check numbers are local to the sector. The report also lists the original PCM rows.
+
+## Reading a result
+
+1. `sectors.X` and `sectors.Z` report the code distance `d_code`, the distance with hook
+   errors `d_ext` and the flagged distance `d_fext`. For a fixed order, the search enumerates
+   short logical failures and minimizes the number of intervals satisfying all coverage
+   requirements. It uses exact branch and bound. Other optima can exist.
+2. `verified` requires the target flagged distances, an independent check over location
+   columns, conflict-free lookup tables and successful correction of every modeled single
+   fault. At distance 4, every pair must also be corrected or detected. Pair counts at
+   distance 3 are diagnostics. The event model covers data, hook locations, flag readout,
+   backpropagation, flag closure and gate slots. These checks apply to that sector model.
+3. `mapping` is null for a matrix. A placement returns `mapping.ok` and either a reason or
+   a physical wire map. Each check needs a direct syndrome ancilla. Checks in one block
+   need distinct ancillas. X and Z blocks may reuse one after reset. Each interval needs
+   an exclusive adjacent idle qubit. The mapper first respects reservations, then matches
+   free sites while checking mutually exclusive edges. It holds the original placement
+   fixed. If mapping fails, a different order or placement may work.
+4. `circuit` schedules X then Z. Each layer contains `[control, target, sector_check]`.
+   Circuit wires are data, X ancillas, Z ancillas, X flags and Z flags, in that order.
+   `mapping.physical_ids` translates wires to hardware IDs. The Stim export uses circuit
+   wires and remains an abstract experiment when mapping fails.
+
+## Readouts and memory experiments
+
+For each `readouts` entry choose `sector` as the **error** component. X errors use
+Z syndromes and X flags. Z errors use X syndromes and Z flags. In each round supply raw
+`syndrome` and `flags` bit strings in the displayed order, with the first bit on the left.
+Use an empty flag string when the sector has no flags. The decoder tracks a Pauli frame
+and waits for `agree` matching syndromes (default 2). It processes X flags before that
+round's syndrome and Z flags afterwards. A trace step numbered 0 is the final decision.
+Supply `final_syndrome` for the final decode mode, or omit it for check mode. Optional
+`data_error` enables classification of the remaining error.
+
+`memory` takes `basis` (`X` or `Z`), `rounds`, `p` and optional `idle` (default true).
+A Z memory tests the X decoder and vice versa. The circuit models reset and readout
+flips, two-qubit depolarization and optional idle depolarization. `memory.sample` takes
+`shots`, optional `seed` (0), `agree` (2), `final` (`check` or `decode`), `max_failures`
+(stop at that many logical errors) and `trace` (number of nonpassing examples to retain).
+The sampler follows the relevant CSS component of the same gates used for Stim export.
+It reports pass, logical, undecided and rejected separately.
+
+The exact search can select different minimum flag sets from Python SAT. For equal-cost
+minimum-weight corrections the Rust decoder uses input-column order. This can change the
+frame and distance-three pair counts. To compare tables, give both implementations the
+same order and flags.
+
+## Rebuild the public web module
+
+In the public site checkout, run these commands from `scripts/boris`. Use the
+`wasm-bindgen-cli` version matching `Cargo.lock`.
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.129 --locked
+bash build-web.sh
+node ../test-easyqecc-boris.mjs
+```
+
+The worker loads `boris.js` and `boris_bg.wasm` under `EasyQECC/pkg/boris`. For an
+end-to-end check with Playwright installed, serve the site root over HTTP and run
+`node scripts/test-easyqecc-boris-browser.cjs http://127.0.0.1:8000/EasyQECC/`
+from the site root. Set `BROWSER=webkit` for the mobile viewport.
+
+The original `flag-lookup` project credits A. Strikis, D. E. Browne and M. E. Beverland,
+[High-performance syndrome extraction circuits for quantum codes](https://arxiv.org/abs/2603.05481),
+for the residual-error and extended-code definitions.

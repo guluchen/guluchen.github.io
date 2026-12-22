@@ -1,0 +1,18 @@
+[package]
+name = "easyqecc-boris"
+version = "0.1.0"
+edition = "2021"
+description = "Boris FT protocol for small CSS codes and fixed hardware placements"
+publish = false
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+anyhow = "1"
+fastrand = { version = "2.5", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"

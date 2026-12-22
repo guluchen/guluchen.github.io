@@ -1,0 +1,178 @@
+//! Memory shots on the same operations emitted to Stim. For a CSS memory
+//! only one Pauli component can affect the relevant measurements. This
+//! projection is valid for a CNOT-only circuit with X/Z resets and readout.
+
+use super::{
+    binary::{bits, parity, Bits},
+    decoder::Decoder,
+    rounds::{decide, Outcome},
+};
+use crate::Basis;
+use anyhow::{ensure, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+#[derive(Deserialize, Serialize, Clone, Copy, Default)]
+#[serde(rename_all = "lowercase")]
+enum FinalMode {
+    #[default]
+    Check,
+    Decode,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Sample {
+    shots: usize,
+    seed: Option<u64>,
+    max_failures: Option<usize>,
+    agree: Option<usize>,
+    #[serde(default, rename = "final")]
+    boundary: FinalMode,
+    trace: Option<usize>,
+}
+
+enum Action {
+    Reset(usize),
+    Add(usize, usize),
+    Read(usize),
+    Flip(usize),
+    Idle(usize),
+    Pair(usize, usize),
+}
+
+pub(super) struct Program {
+    pub sector: Basis,
+    actions: Vec<Action>,
+    // Start of each round's syndrome and flag records.
+    pub records: Vec<(usize, usize)>,
+}
+
+impl Program {
+    pub fn new(sector: Basis) -> Self {
+        Self {
+            sector,
+            actions: vec![],
+            records: vec![],
+        }
+    }
+
+    pub fn emit(&mut self, gate: &str, qs: &[usize]) {
+        let x = self.sector == Basis::X;
+        match gate {
+            "CX" | "DEPOLARIZE2" => {
+                for pair in qs.chunks_exact(2) {
+                    let (a, b) = (pair[0], pair[1]);
+                    self.actions.push(if gate == "DEPOLARIZE2" {
+                        Action::Pair(a, b)
+                    } else if x {
+                        Action::Add(a, b)
+                    } else {
+                        Action::Add(b, a)
+                    });
+                }
+            }
+            "X_ERROR" if !x => (),
+            "Z_ERROR" if x => (),
+            _ => {
+                for &q in qs {
+                    self.actions.push(match gate {
+                        "R" | "RX" => Action::Reset(q),
+                        "M" | "MX" => Action::Read(q),
+                        "X_ERROR" | "Z_ERROR" => Action::Flip(q),
+                        "DEPOLARIZE1" => Action::Idle(q),
+                        _ => unreachable!("invalid CSS memory gate"),
+                    });
+                }
+            }
+        }
+    }
+
+    // Project a uniform nonidentity Pauli onto the chosen CSS component.
+    // Two of three one-qubit Paulis toggle it. Of the fifteen two-qubit
+    // Paulis, four each toggle only a, only b, or both.
+    fn shot(&self, p: f64, rng: &mut fastrand::Rng, frame: &mut [u8], record: &mut Vec<u8>) {
+        record.clear();
+        for action in &self.actions {
+            match *action {
+                Action::Reset(q) => frame[q] = 0,
+                Action::Add(a, b) => frame[b] ^= frame[a],
+                Action::Read(q) => record.push(frame[q]),
+                Action::Flip(q) => frame[q] ^= u8::from(rng.f64() < p),
+                Action::Idle(q) => frame[q] ^= u8::from(rng.f64() < 2.0 * p / 3.0),
+                Action::Pair(a, b) => {
+                    if rng.f64() < 4.0 * p / 5.0 {
+                        let pauli = rng.u8(1..=3);
+                        frame[a] ^= pauli & 1;
+                        frame[b] ^= pauli >> 1;
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn readout(row: &[u8]) -> Bits {
+    row.iter()
+        .enumerate()
+        .fold(0, |m, (i, &b)| m | (Bits::from(b) << i))
+}
+
+impl Sample {
+    pub fn run(
+        &self,
+        program: &Program,
+        nwire: usize,
+        dec: &mut Decoder<'_>,
+        p: f64,
+    ) -> Result<Value> {
+        let agree = self.agree.unwrap_or(2);
+        let seed = self.seed.unwrap_or(0);
+        ensure!(
+            agree > 0 && self.shots > 0 && self.max_failures != Some(0),
+            "Shots, agreement and failure limit must be positive"
+        );
+        let mut rng = fastrand::Rng::with_seed(seed);
+        let mut frame = vec![0; nwire];
+        let mut record = vec![];
+        let mut rounds = vec![(0, 0); program.records.len()];
+        let (mut pass, mut logical, mut undecided, mut rejected) = (0, 0, 0, 0);
+        let mut traces = vec![];
+        for _ in 0..self.shots {
+            program.shot(p, &mut rng, &mut frame, &mut record);
+            for ((m, f), &(s, k)) in rounds.iter_mut().zip(&program.records) {
+                *m = readout(&record[s..s + dec.checks.len()]);
+                *f = readout(&record[k..k + dec.flags.len()]);
+            }
+            let data = readout(&record[record.len() - dec.n..]);
+            let boundary =
+                matches!(self.boundary, FinalMode::Decode).then(|| parity(dec.checks, data));
+            let answer = decide(
+                dec,
+                program.sector,
+                &rounds,
+                agree,
+                boundary,
+                |_, _, _, _, _| {},
+            );
+            let class = answer.classify(dec, data);
+            match class {
+                Outcome::Pass => pass += 1,
+                Outcome::Logical => logical += 1,
+                Outcome::Undecided => undecided += 1,
+                Outcome::Rejected => rejected += 1,
+            }
+            if !matches!(class, Outcome::Pass) && traces.len() < self.trace.unwrap_or(0) {
+                traces.push(json!({"class":class,"error":bits(data,dec.n),"correction":bits(answer.frame,dec.n),
+                    "residual":bits(data ^ answer.frame,dec.n)}));
+            }
+            if self.max_failures == Some(logical) {
+                break;
+            }
+        }
+        Ok(
+            json!({"shots":pass+logical+undecided+rejected,"seed":seed,"agree":agree,"final":self.boundary,
+            "pass":pass,"logical":logical,"undecided":undecided,"rejected":rejected,"traces":traces}),
+        )
+    }
+}
