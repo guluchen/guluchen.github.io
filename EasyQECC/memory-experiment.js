@@ -1,15 +1,16 @@
-import { extractionCircuit, readoutsPerRound } from "./basic-circuit.js?v=20261223-bridge1";
-import { borisGraph, borisUnavailable, directLayout, request } from "./boris-protocol.js?v=20261223-bridge1";
+import { extractionCircuit, readoutsPerRound } from "./basic-circuit.js?v=20261223-noise1";
+import { borisGraph, borisUnavailable, directLayout, request } from "./boris-protocol.js?v=20261223-noise1";
+import { noiseOptions, matchesNoise } from "./memory-noise.js?v=20261223-noise1";
 
 export const basicId = "basic-syndrome-extraction";
 export const borisId = "boris-ft";
 
-// Both protocols use the same *physical location* error probability. Build
+// Both protocols use the same error model for each operation. Build
 // from the original placement. The Boris overlay can reserve additional wires.
 export async function compareMemory(context, settings, signal, run = request, onPartial) {
   const { layout, graph, graphEl, orders, boris } = context;
-  const { p, shots } = settings;
-  if (!(p >= 0 && p <= 1) || !Number.isFinite(p)) throw new Error("Use a probability from 0 to 1.");
+  const { shots } = settings;
+  const physical = noiseOptions(settings);
   if (!Number.isSafeInteger(shots) || shots < 1 || shots >= 2 ** 32) {
     throw new Error("Use a positive whole number of shots below 2³².");
   }
@@ -39,7 +40,7 @@ export async function compareMemory(context, settings, signal, run = request, on
       }
       for (const basis of ["X", "Z"]) {
         signal.throwIfAborted();
-        const memory = { basis, rounds: 3, p, idle: true, sample: { shots, agree: 2, seed: 0, final: "decode" } };
+        const memory = { basis, rounds: 3, ...physical, idle: true, sample: { shots, agree: 2, seed: 0, final: "decode" } };
         const request = { ...input, memory };
         const report = await run(request, signal);
         signal.throwIfAborted();
@@ -48,7 +49,7 @@ export async function compareMemory(context, settings, signal, run = request, on
         }
         const result = report.memory;
         const s = result?.sample;
-        if (report.protocol.id !== id || !s || result.basis !== basis || result.p !== p ||
+        if (report.protocol.id !== id || !s || result.basis !== basis || !matchesNoise(result, physical) ||
             result.rounds !== 3 || !result.idle || s.final !== "decode" || s.shots !== shots ||
             s.undecided || s.pass + s.logical + s.rejected !== shots) {
           throw new Error("Incomplete memory result. Reload the site and try again.");

@@ -2,6 +2,7 @@
 //! row order and explicit layer numbers from scheduled bridge programs.
 use super::faults::{Faults, Operations};
 use crate::binary::{bit, indices, Bits};
+use crate::noise::{Counts, Location, NoiseModel};
 use crate::schedule::Stim;
 use crate::Basis;
 use anyhow::{bail, ensure, Context, Result};
@@ -97,7 +98,7 @@ impl Circuit {
         })
     }
 
-    pub fn compile(&self, idle: bool) -> Result<Plan> {
+    pub fn compile(&self, idle: bool, rates: NoiseModel) -> Result<Plan> {
         let n = self.data.len();
         let m = self.checks.len();
         ensure!(
@@ -168,7 +169,7 @@ impl Circuit {
         let mut layers = 0;
         // Capture one noisy round with the same emitter as Boris. Its
         // operations are replayed for both the sampler and the Stim export.
-        let mut tmp = Stim::new(0., Some(ops));
+        let mut tmp = Stim::new(rates, Some(ops));
         for (i, g) in self.gates.iter().enumerate() {
             let tick = g.tick.unwrap_or(i + 1);
             ensure!(
@@ -224,13 +225,13 @@ impl Circuit {
                             _ => "CZ",
                         },
                         &qs,
-                        false,
+                        None,
                     );
-                    tmp.gate("DEPOLARIZE2", &qs, true);
+                    tmp.gate("DEPOLARIZE2", &qs, Some(Location::TwoQubit));
                 }
                 ("h", "H", &[a]) if a >= n => {
-                    tmp.gate("H", &qs, false);
-                    tmp.gate("DEPOLARIZE1", &qs, true);
+                    tmp.gate("H", &qs, None);
+                    tmp.gate("DEPOLARIZE1", &qs, Some(Location::SingleQubit));
                 }
                 _ => bail!("Invalid Basic gate at index {i}"),
             }
@@ -239,7 +240,7 @@ impl Circuit {
                     let idle: Vec<_> = (0..wires.len())
                         .filter(|&q| !busy[q] && (q < n || live[q].is_some()))
                         .collect();
-                    tmp.gate("DEPOLARIZE1", &idle, true);
+                    tmp.gate("DEPOLARIZE1", &idle, Some(Location::Idle));
                 }
                 tmp.tick();
             }
@@ -266,6 +267,7 @@ impl Circuit {
 
 pub(super) struct Acquisition {
     pub stim: String,
+    pub locations: Counts,
     pub check_det: Vec<Vec<usize>>,
     pub flag_det: Vec<Vec<usize>>,
     pub final_det: Vec<usize>,
@@ -275,14 +277,14 @@ impl Plan {
     pub fn emit(
         &self,
         b: Basis,
-        p: f64,
+        rates: NoiseModel,
         rounds: usize,
         combinations: &[Bits],
         checks: &[Bits],
         logicals: &[Bits],
     ) -> Acquisition {
         let data: Vec<_> = (0..self.n).collect();
-        let mut stim = Stim::<Operations>::new(p, None);
+        let mut stim = Stim::<Operations>::new(rates, None);
         let x = b == Basis::X;
         let m = self.rows.len();
         stim.reset(x, &data);
@@ -334,6 +336,7 @@ impl Plan {
         }
         Acquisition {
             stim: stim.text,
+            locations: stim.locations,
             check_det,
             flag_det,
             final_det,

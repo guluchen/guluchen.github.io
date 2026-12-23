@@ -1,5 +1,5 @@
-import { edgeKey } from "./hardware.js?v=20261223-bridge1";
-export { hardware } from "./hardware.js?v=20261223-bridge1";
+import { edgeKey } from "./hardware.js?v=20261223-noise1";
+export { hardware } from "./hardware.js?v=20261223-noise1";
 
 // A bridge is a connected set of one, two or three ancillas. The data
 // assignment is shared by all checks. Optional flag wires are additional.

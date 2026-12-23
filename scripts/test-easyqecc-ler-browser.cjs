@@ -58,13 +58,22 @@ async function test() {
       assert.equal(report.memory.sample.undecided, 0);
       assert.equal(report.memory.sample.final, "decode");
       assert.equal(report.memory.rounds, 3);
-      assert.equal(report.memory.p, 0.001);
+      const rates = {single_qubit: 1e-5, two_qubit: 1e-3, idle: 1e-3, reset: 1e-3, measurement: 1e-3};
+      assert.deepEqual(request.memory.noise, rates);
+      assert.deepEqual(report.memory.noise, rates);
+      const sites = report.memory.noise_locations;
+      assert.equal(sites.single_qubit, 0);
+      assert.equal(sites.two_qubit, report.protocol.id === "basic-syndrome-extraction" ? 72 : 84);
+      assert.equal(sites.idle, report.protocol.id === "basic-syndrome-extraction" ? 1008 : 366);
       assert.equal(report.memory.idle, true);
       assert.equal(report.memory.sample.shots, 10000);
     }
     await page.locator("#memoryDetails summary").click();
     assert.match(await el("memoryCounts").innerText(), /642 logical.*9,358 pass.*0 rejected/);
     assert.equal(await download(el("memoryCounts").locator("button").first()), original.runs[0].report.memory.stim);
+    assert.match(await el("memorySites").innerText(), /1Q gates\s+0\s+0/);
+    assert.match(await el("memorySites").innerText(), /2Q gates\s+72\s+84/);
+    await el("memoryUniform").check();
     await el("memoryP").fill("0");
     assert.ok(!await el("memoryResults").isVisible());
     await run();
@@ -73,6 +82,7 @@ async function test() {
     await el("memoryRun").click();
     await el("memoryStatus").getByText(/probability/).waitFor();
     await el("memoryP").fill("0.001");
+    await el("memoryUniform").uncheck();
     await el("memoryShots").fill("1.5");
     await el("memoryRun").click();
     await el("memoryStatus").getByText(/whole number/).waitFor();

@@ -10,6 +10,7 @@ mod decoder;
 mod events;
 mod flags;
 mod hardware;
+pub mod noise;
 mod orders;
 mod placement;
 mod rounds;

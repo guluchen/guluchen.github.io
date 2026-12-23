@@ -108,6 +108,7 @@ async function test() {
     assert.ok(noisy[2] > 0);
     await check("borisUndecided");
     assert.equal(await download("borisStim"), stim);
+    await el("borisUniform").check();
     await el("borisNoise").fill("0");
     await el("borisShots").fill("100");
     await el("borisRun").click();

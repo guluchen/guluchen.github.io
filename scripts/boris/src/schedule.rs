@@ -4,6 +4,7 @@ use super::binary::{indices, Bits};
 use super::decoder::Decoder;
 use super::events::{sequence, Target};
 use super::flags::Flag;
+use super::noise::{Counts, Location, NoiseModel, Overrides};
 use super::simulation::{Program, Sample};
 use super::Sectors;
 use crate::Basis;
@@ -141,48 +142,58 @@ pub(super) fn schedule(
 pub(super) struct Memory {
     pub basis: Basis,
     rounds: usize,
-    p: f64,
+    #[serde(default, deserialize_with = "crate::noise::probability")]
+    p: Option<f64>,
+    #[serde(default)]
+    noise: Overrides,
     idle: Option<bool>,
     sample: Option<Sample>,
 }
 
 /// A sampler records exactly the operations written to the Stim circuit.
 pub(super) trait Emit {
-    fn emit(&mut self, gate: &str, qs: &[usize]);
+    fn emit(&mut self, gate: &str, qs: &[usize], noise: Option<Location>);
 }
 
 pub(super) struct Stim<P> {
     pub program: Option<P>,
     pub text: String,
-    p: f64,
+    rates: NoiseModel,
+    pub locations: Counts,
     measurements: usize,
     detectors: usize,
 }
 
 impl<P: Emit> Stim<P> {
-    pub fn new(p: f64, program: Option<P>) -> Self {
+    pub fn new(rates: NoiseModel, program: Option<P>) -> Self {
         Self {
             program,
-            p,
+            rates,
+            locations: Counts::default(),
             text: String::new(),
             measurements: 0,
             detectors: 0,
         }
     }
 
-    pub fn gate(&mut self, name: &str, qs: &[usize], noisy: bool) {
+    pub fn gate(&mut self, name: &str, qs: &[usize], noise: Option<Location>) {
         if qs.is_empty() && name != "TICK" {
             return;
         }
         if let Some(sim) = &mut self.program {
-            sim.emit(name, qs);
+            sim.emit(name, qs, noise);
         }
         if matches!(name, "M" | "MX") {
             self.measurements += qs.len();
         }
         self.text.push_str(name);
-        if noisy {
-            write!(self.text, "({})", self.p).unwrap();
+        if let Some(kind) = noise {
+            self.locations[kind as usize] += if kind == Location::TwoQubit {
+                qs.len() / 2
+            } else {
+                qs.len()
+            };
+            write!(self.text, "({})", self.rates.rate(kind)).unwrap();
         }
         for q in qs {
             write!(self.text, " {q}").unwrap();
@@ -190,22 +201,22 @@ impl<P: Emit> Stim<P> {
         self.text.push('\n');
     }
     pub fn tick(&mut self) {
-        self.gate("TICK", &[], false);
+        self.gate("TICK", &[], None);
     }
 
-    fn flip(&mut self, x: bool, qs: &[usize]) {
-        self.gate(if x { "Z_ERROR" } else { "X_ERROR" }, qs, true);
+    fn flip(&mut self, x: bool, qs: &[usize], kind: Location) {
+        self.gate(if x { "Z_ERROR" } else { "X_ERROR" }, qs, Some(kind));
     }
 
     pub fn reset(&mut self, x: bool, qs: &[usize]) {
-        self.gate(if x { "RX" } else { "R" }, qs, false);
-        self.flip(x, qs);
+        self.gate(if x { "RX" } else { "R" }, qs, None);
+        self.flip(x, qs, Location::Reset);
     }
 
     pub fn measure(&mut self, x: bool, qs: &[usize]) -> usize {
         let offset = self.measurements;
-        self.flip(x, qs);
-        self.gate(if x { "MX" } else { "M" }, qs, false);
+        self.flip(x, qs, Location::Measurement);
+        self.gate(if x { "MX" } else { "M" }, qs, None);
         offset
     }
 
@@ -238,11 +249,8 @@ impl Memory {
             self.rounds > 0 && self.rounds <= 10000,
             "Use 1–10000 memory rounds"
         );
-        ensure!(
-            (0.0..=1.0).contains(&self.p),
-            "Noise probability must be in [0,1]"
-        );
         let idle = self.idle.unwrap_or(true);
+        let rates = NoiseModel::new(self.p, &self.noise, idle)?;
         let basis = self.basis;
         let sector = if basis == Basis::Z {
             Basis::X
@@ -251,7 +259,7 @@ impl Memory {
         };
         let data = (0..n).collect::<Vec<_>>();
         let nwire = wires.iter().max().unwrap() + 1;
-        let mut stim = Stim::new(self.p, self.sample.as_ref().map(|_| Program::new(sector)));
+        let mut stim = Stim::new(rates, self.sample.as_ref().map(|_| Program::new(sector)));
         stim.reset(basis == Basis::X, &data);
         stim.tick();
         let mut syn_det = vec![];
@@ -278,7 +286,7 @@ impl Memory {
                     stim.reset(is_x, &aq);
                     stim.reset(!is_x, &fq);
                     if idle {
-                        stim.gate("DEPOLARIZE1", &data, true);
+                        stim.gate("DEPOLARIZE1", &data, Some(Location::Idle));
                     }
                     stim.tick();
                     for layer in &b.layers[batch.start..batch.end] {
@@ -286,8 +294,8 @@ impl Memory {
                             .iter()
                             .flat_map(|&(a, b, _)| [wires[a], wires[b]])
                             .collect::<Vec<_>>();
-                        stim.gate("CX", &active, false);
-                        stim.gate("DEPOLARIZE2", &active, true);
+                        stim.gate("CX", &active, None);
+                        stim.gate("DEPOLARIZE2", &active, Some(Location::TwoQubit));
                         if idle {
                             let others = data
                                 .iter()
@@ -296,7 +304,7 @@ impl Memory {
                                 .filter(|v| !active.contains(v))
                                 .copied()
                                 .collect::<Vec<_>>();
-                            stim.gate("DEPOLARIZE1", &others, true);
+                            stim.gate("DEPOLARIZE1", &others, Some(Location::Idle));
                         }
                         stim.tick();
                     }
@@ -309,7 +317,7 @@ impl Memory {
                         flags[k] = f0 + j;
                     }
                     if idle {
-                        stim.gate("DEPOLARIZE1", &data, true);
+                        stim.gate("DEPOLARIZE1", &data, Some(Location::Idle));
                     }
                     stim.tick();
                 }
@@ -355,11 +363,11 @@ impl Memory {
             .sample
             .as_ref()
             .zip(stim.program.as_ref())
-            .map(|(s, program)| s.run(program, nwire, decoder, self.p))
+            .map(|(s, program)| s.run(program, nwire, decoder, rates))
             .transpose()?;
-        Ok(
-            json!({"stim":stim.text,"sample":sample,"basis":basis,"sector":sector,"n":n,"num_qubits":nwire,
-            "p":self.p,"idle":idle,"rounds": self.rounds,"syn_det":syn_det,"flag_det":flag_det,"final_det":final_det}),
-        )
+        let mut memory = json!({"stim":stim.text,"sample":sample,"basis":basis,"sector":sector,"n":n,"num_qubits":nwire,
+            "idle":idle,"rounds": self.rounds,"syn_det":syn_det,"flag_det":flag_det,"final_det":final_det});
+        rates.report(&mut memory, stim.locations);
+        Ok(memory)
     }
 }

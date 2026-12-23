@@ -1,6 +1,7 @@
-import { basicId, borisId, compareMemory, resources, wilson } from "./memory-experiment.js?v=20261223-bridge1";
-import { supportsBoris } from "./boris-protocol.js?v=20261223-bridge1";
-import { extractionCircuit, readoutsPerRound } from "./basic-circuit.js?v=20261223-bridge1";
+import { basicId, borisId, compareMemory, resources, wilson } from "./memory-experiment.js?v=20261223-noise1";
+import { supportsBoris } from "./boris-protocol.js?v=20261223-noise1";
+import { extractionCircuit, readoutsPerRound } from "./basic-circuit.js?v=20261223-noise1";
+import { readNoiseControls, showNoiseControls } from "./memory-noise.js?v=20261223-noise1";
 
 const el = id => document.getElementById(id);
 const names = { [basicId]: "Basic", [borisId]: "Boris FT" };
@@ -68,6 +69,16 @@ function render(experiment, paired, bridgeEnabled) {
     r.protocol.id === borisId && !r.verified ? "Boris†" : names[r.protocol.id]), true));
   const body = el("memoryRows");
   const counts = el("memoryCounts");
+  const sites = el("memorySites");
+  sites.hidden = !reports.every(r => r.memory.noise_locations);
+  sites.replaceChildren();
+  if (!sites.hidden) {
+    sites.append(line("Per shot", reports.map(r => names[r.protocol.id]), true));
+    for (const [key, label] of [["single_qubit", "1Q gates"], ["two_qubit", "2Q gates"],
+      ["idle", "Idle qubit-layers"], ["reset", "Resets"], ["measurement", "Measurements"]]) {
+      sites.append(line(label, reports.map(r => count(r.memory.noise_locations[key]))));
+    }
+  }
   body.replaceChildren();
   counts.replaceChildren();
   for (const basis of ["X", "Z"]) {
@@ -150,8 +161,9 @@ export function showMemory(context) {
     title + ". Both X and Z memory use noisy preparation, gates, idle qubits and final readout." + note;
   const counts = el("bridgeCounts");
   counts.hidden = !bridgeEnabled;
+  const circuit = context.primary ?? extractionCircuit(layout);
+  showNoiseControls("memory", circuit?.gates.some(g => g.kind === "h") ?? false);
   if (bridgeEnabled) {
-    const circuit = context.primary ?? extractionCircuit(layout);
     const { flags_per_check, flag_bits, bridge_bits } = readoutsPerRound(circuit);
     const phi = [...new Set(flags_per_check)].join(", ");
     counts.textContent = `φ = ${phi} · Per round ${flag_bits.length} flag bits + ${bridge_bits.length} bridge bits`;
@@ -171,6 +183,7 @@ export function showMemory(context) {
     el("memoryStop").hidden = el("memoryResults").hidden = true;
     el("memoryDetails").open = false;
     el("memoryCounts").replaceChildren();
+    el("memorySites").replaceChildren();
     el("memoryRows").replaceChildren();
     el("memoryHead").replaceChildren();
     status.textContent = "";
@@ -206,7 +219,6 @@ export function showMemory(context) {
   form.addEventListener("submit", async event => {
     event.preventDefault();
     clear();
-    const p = el("memoryP").valueAsNumber;
     const shots = el("memoryShots").valueAsNumber;
     task = new AbortController();
     const active = task.signal;
@@ -215,7 +227,8 @@ export function showMemory(context) {
     status.textContent = "Sampling X and Z memory…";
     syncMemoryAction();
     try {
-      const output = await compareMemory(context, { p, shots }, active, undefined, (partial, id) => {
+      const options = { ...readNoiseControls("memory"), shots };
+      const output = await compareMemory(context, options, active, undefined, (partial, id) => {
         if (active.aborted) return;
         pending = id;
         result = partial;

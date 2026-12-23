@@ -1,6 +1,6 @@
 // Verified [[9,3,3]] program. Its wire numbers are logical slots, never
 // hardware IDs. Match every required edge, including all possible probes.
-import { layoutForRoutes } from "./bridge-placement.js?v=20261223-bridge1";
+import { layoutForRoutes } from "./bridge-placement.js?v=20261223-noise1";
 
 let cached;
 export async function bridgeProgram(signal) {
@@ -11,7 +11,7 @@ export async function bridgeProgram(signal) {
   const timer = setTimeout(cancel, 30000);
   signal?.addEventListener("abort", cancel, { once: true });
   try {
-    const url = new URL("./bridge-933.json?v=20261223-bridge1", import.meta.url);
+    const url = new URL("./bridge-933.json?v=20261223-noise1", import.meta.url);
     const response = await fetch(url, { signal: controller.signal });
     if (!response.ok) throw new Error("Could not load the adaptive decoder.");
     const program = await response.json();

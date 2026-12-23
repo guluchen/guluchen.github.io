@@ -157,6 +157,7 @@ async function test() {
     assert.equal(await el("bridgeCounts").isVisible(),false);
     await pick("runMode","search-min-n");
     await trial("search",1);
+    await el("memoryUniform").check();
     await fill("memoryP",0);
     await el("memoryRun").click();
     await page.waitForFunction(() => !document.getElementById("memoryRun").disabled);

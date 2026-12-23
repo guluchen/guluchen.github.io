@@ -49,7 +49,7 @@ impl<'a> Css<'a> {
         for q in 0..plan.n {
             unique.insert((Raised::new(), bit(q)));
         }
-        for e in plan.faults.sites.iter().flatten() {
+        for e in plan.faults.sites.iter().flat_map(|s| &s.outcomes) {
             unique.insert((&e.f & &relevant, view.data(e)));
         }
         let mut candidates = unique.into_iter().collect::<Vec<_>>();

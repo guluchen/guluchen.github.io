@@ -1,8 +1,8 @@
-import { availableProtocols } from "./extraction-protocols.js?v=20261223-bridge1";
-import { createBridgeView } from "./bridge-view.js?v=20261223-bridge1";
-import { borisUnavailable } from "./boris-protocol.js?v=20261223-bridge1";
-import { readoutsPerRound } from "./syndrome-circuit.js?v=20261223-bridge1";
-import { showMemory } from "./memory-view.js?v=20261223-bridge1";
+import { availableProtocols } from "./extraction-protocols.js?v=20261223-noise1";
+import { createBridgeView } from "./bridge-view.js?v=20261223-noise1";
+import { borisUnavailable } from "./boris-protocol.js?v=20261223-noise1";
+import { readoutsPerRound } from "./syndrome-circuit.js?v=20261223-noise1";
+import { showMemory } from "./memory-view.js?v=20261223-noise1";
 
 const PAGE_SIZE = 24;
 

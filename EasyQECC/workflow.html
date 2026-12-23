@@ -262,7 +262,7 @@
   --json chain.json
 easyqecc-circuit basic \
   bridge-chain.el chain.json \
-  --p 0.001 --shots 10000 \
+  --p1 1e-5 --p2 1e-3 --shots 10000 \
   --seed 0 &gt; memory.json
 easyqecc-circuit memory \
   --request memory.json &gt; replay.json</pre>
@@ -453,12 +453,12 @@ easyqecc-circuit memory \
         again:tr(["試下一個","Try another","跑完後換下一個方案",
           "換晶片、PCM、Bridge、φ 或 Distinct ancillas 時，在結果旁按 Try another，原設定會保留。",
           "改好參數後按 Run。若仍在執行，先按 Cancel。看到 Settings changed 時，舊配置尚未套用新設定。",
-          "只想換 Basic、Boris FT 或調整 p 與 shots，直接在同一份結果操作即可，省去重新放置。",
+          "只想換 Basic、Boris FT 或調整錯誤率與 shots，直接在同一份結果操作即可，省去重新放置。",
           "需要保留舊實驗時，先下載 JSON。切換電路或重新放置會停止舊實驗並清除畫面上的取樣結果。"],
           ["Try another","Edit settings","Start the next design",
           "To change the graph, PCM, Bridge, φ or Distinct ancillas, choose Try another next to the result. The form retains your settings.",
           "Edit and press Run. Use Cancel first if a search is active. Settings changed means the old placement has yet to be updated.",
-          "To switch Basic and Boris FT or change p and shots, stay on this result. There is no need to solve the placement again.",
+          "To switch Basic and Boris FT or change error rates and shots, stay on this result. There is no need to solve the placement again.",
           "Export JSON first if you need the previous experiment. Rebuilding the circuit or placing again stops old sampling and clears its view."]),
         layout:tr(["檢視配置","View circuit","確認實際配置與後續功能",
           "按 View circuit 看硬體圖與 Parity checks。Bridge 也可按 View placement 和 Fit placement。",
@@ -501,12 +501,12 @@ easyqecc-circuit memory \
           "If prompted, measure the requested check before using Add readout. Undo goes back one step.",
           "Adaptive decoding assumes one incoming Pauli error or one circuit fault on clean data. Retry decoder reloads a missing profile."]),
         memory:tr(["Memory LER","三輪 + 讀出","比較三輪記憶實驗",
-          "有配置後按結果旁的 Run LER。也可展開 Memory LER 先設定 Noise p 和 Shots。改 φ 後，先按 Run 更新配置。",
+          "展開 Memory LER 設定錯誤率和 shots，再按 Run LER。1Q 閘預設 10⁻⁵，2Q 閘、閒置、重設、量測各為 10⁻³。勾 Uniform p 可統一設定。",
           "每次從準備開始，量三輪後讀出資料。X 和 Z 分開統計，LER 是邏輯錯誤次數除以該基底全部 shots。",
           "有 Bridge 時使用 Basic。Extra flag sites 是實體位置數，bits/round 是每輪量測筆數。符合直連條件時可比較 Boris。",
           "自適應 Bridge 只重複主電路，未計入追加量測。按 Stop 會保留已完成 X、Z 兩組的方案。"],
           ["Memory LER","3 rounds + readout","Compare memory experiments",
-          "Choose Run LER beside the placement. To set p and shots first, expand Memory LER. After editing φ, press Run to apply it.",
+          "Open Memory LER to set rates and shots, then press Run LER. Defaults are 10⁻⁵ per 1Q gate and 10⁻³ per 2Q gate, idle, reset or readout. Uniform p links all rates.",
           "Each trial includes preparation, three rounds and data readout. X and Z are separate. LER divides logical failures by all shots for that basis.",
           "Basic counts bridge and extra flag bits separately. Sites count physical qubits and bits/round counts measurements. Eligible direct layouts also compare Boris.",
           "Adaptive Bridge repeats the primary circuit only. Stop retains each completed X/Z pair."]),

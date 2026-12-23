@@ -97,7 +97,10 @@ circuit-fault mode and may report inequivalent corrections.
 Choose **Run LER** beside a solved placement. Basic simulates three extraction
 rounds and noisy data readout for X and Z memory. The two-site [[9,3,3]]
 schedule uses the primary circuit only. Its optional adaptive measurements
-are excluded. To change p or shots first, expand **Memory LER**.
+are excluded. Expand **Memory LER** to change error rates or shots first.
+The primary profile has 42 H gates and 153 two-qubit gates per three-round
+shot. Their default probabilities are 0.00001 and 0.001 per gate. Idle,
+reset and readout each have their own probability, initially 0.001.
 
 Read `readouts_per_round` in the circuit JSON and in the Basic report.
 `flags_per_check` gives the actual extra flag count per check. `flag_bits`

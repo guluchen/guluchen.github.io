@@ -1,5 +1,7 @@
 // The sector lookup here uses flag bits and the opposite CSS syndrome.
 // It is separate from the Basic decoder's single-fault diagnostic table.
+import { matchesNoise, readNoiseControls, showNoiseControls } from "./memory-noise.js?v=20261223-noise1";
+
 const el = id => document.getElementById(id);
 const bits = (raised, n) => Array.from({ length: n }, (_, i) => raised.includes(i) ? "1" : "0").join("");
 const paulis = (kind, qs) => qs.map(q => kind + (q + 1)).join(" ") || "I";
@@ -192,6 +194,7 @@ export function showBoris({ report, replay, run }, { graph, signal, rebuild }) {
       }
     }
   });
+  showNoiseControls("boris", false);
   const status = el("borisStimStatus");
   const finalMode = el("borisFinalMode");
   function describeFinalMode() {
@@ -211,7 +214,7 @@ export function showBoris({ report, replay, run }, { graph, signal, rebuild }) {
   }
   stopExperiment();
   signal.addEventListener("abort", stopExperiment, { once: true });
-  for (const id of ["borisSector", "borisStimRounds", "borisNoise", "borisShots", "borisFinalMode", "borisAgree"]) {
+  for (const id of ["borisSector", "borisStimRounds", "borisNoiseControls", "borisShots", "borisFinalMode", "borisAgree"]) {
     on(id, "input", stopExperiment);
   }
   click("borisStop", () => {
@@ -221,13 +224,18 @@ export function showBoris({ report, replay, run }, { graph, signal, rebuild }) {
   async function memoryExperiment(sample) {
     stopExperiment();
     const rounds = el("borisStimRounds").valueAsNumber;
-    const p = el("borisNoise").valueAsNumber;
-    if (!(p >= 0 && p <= 1 && Number.isInteger(rounds) && rounds >= 1 && rounds <= 1000)) {
-      status.textContent = "Enter 1–1000 rounds and p between 0 and 1.";
+    if (!Number.isInteger(rounds) || rounds < 1 || rounds > 1000) {
+      status.textContent = "Enter 1–1000 rounds.";
       return;
     }
     const basis = axis.value === "X" ? "Z" : "X";
-    const memory = { basis, rounds, p };
+    let memory;
+    try {
+      memory = { basis, rounds, ...readNoiseControls("boris") };
+    } catch (error) {
+      status.textContent = error.message;
+      return;
+    }
     if (sample) {
       const shots = el("borisShots").valueAsNumber;
       const agree = el("borisAgree").valueAsNumber;
@@ -245,6 +253,7 @@ export function showBoris({ report, replay, run }, { graph, signal, rebuild }) {
     try {
       const result = (await run({ memory }, task)).memory;
       if (task.aborted) return;
+      if (!matchesNoise(result, memory)) throw new Error("Noise model mismatch. Reload the site and try again.");
       if (sample) {
         const counts = result.sample;
         const step = counts.final === "decode" ? "Data readout" : "Noisy checks";

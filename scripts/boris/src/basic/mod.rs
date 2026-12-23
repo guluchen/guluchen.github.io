@@ -6,6 +6,7 @@ mod mixed;
 
 use crate::{
     binary::{bit, indices, Bits, Span},
+    noise::{Location, NoiseModel, Overrides},
     rounds::Outcome,
     Basis,
 };
@@ -26,7 +27,10 @@ struct Request {
 #[serde(deny_unknown_fields)]
 struct Memory {
     basis: Basis,
-    p: f64,
+    #[serde(default, deserialize_with = "crate::noise::probability")]
+    p: Option<f64>,
+    #[serde(default)]
+    noise: Overrides,
     rounds: usize,
     idle: Option<bool>,
     sample: Option<Sample>,
@@ -116,7 +120,7 @@ impl Readout {
 fn simulate(
     plan: &Plan,
     view: &Readout,
-    p: f64,
+    rates: NoiseModel,
     sample: &Sample,
     mut classify: impl FnMut(&[Effect; 3], Bits) -> Outcome,
 ) -> Result<Value> {
@@ -130,10 +134,10 @@ fn simulate(
         sample.agree.unwrap_or(2) == 2,
         "Basic CSS memory uses two matching rounds"
     );
-    let mut noise = Noise::new(p, seed);
+    let mut rng = fastrand::Rng::with_seed(seed);
     let flips: Vec<_> = (0..plan.n)
         .map(|q| {
-            vec![if view.basis == Basis::X {
+            [if view.basis == Basis::X {
                 Effect {
                     z: bit(q),
                     ..Effect::default()
@@ -146,12 +150,21 @@ fn simulate(
             }]
         })
         .collect();
+    let boundary = |kind| Noise::new(flips.iter().map(|f| (rates.rate(kind), f.as_slice())));
+    let prepare = boundary(Location::Reset);
+    let measure = boundary(Location::Measurement);
+    let noise = Noise::new(
+        plan.faults
+            .sites
+            .iter()
+            .map(|s| (rates.rate(s.kind), s.outcomes.as_slice())),
+    );
     let (mut pass, mut logical, mut undecided, mut rejected) = (0usize, 0usize, 0usize, 0usize);
     for _ in 0..sample.shots {
-        let mut data = noise.sample(&flips);
+        let mut data = prepare.sample(&mut rng);
         let mut records = std::array::from_fn(|_| Effect::default());
         for record in &mut records {
-            let mut e = noise.sample(&plan.faults.sites);
+            let mut e = noise.sample(&mut rng);
             // The pre-existing data frame flips the appropriate syndrome
             // records. A fresh reset clears every ancilla at each use.
             let mut x = data.x;
@@ -168,7 +181,7 @@ fn simulate(
             data.z ^= e.z;
             *record = e;
         }
-        data ^= &noise.sample(&flips);
+        data ^= &measure.sample(&mut rng);
         let readout = view.data(&data);
         match classify(&records, readout) {
             Outcome::Pass => pass += 1,
@@ -192,20 +205,19 @@ pub(super) fn run(req: Value) -> Result<Value> {
     let Memory {
         basis,
         p,
+        noise,
         rounds,
         idle,
         sample,
     } = memory;
-    ensure!(
-        rounds == 3 && (0.0..=1.0).contains(&p),
-        "Use three rounds and 0 ≤ p ≤ 1"
-    );
+    ensure!(rounds == 3, "Use three memory rounds");
     let idle = idle.unwrap_or(true);
-    let plan = circuit.compile(idle)?;
+    let rates = NoiseModel::new(p, &noise, idle)?;
+    let plan = circuit.compile(idle, rates)?;
     let view = Readout::new(&plan, basis)?;
     let acq = plan.emit(
         basis,
-        p,
+        rates,
         rounds,
         &view.combinations,
         &view.checks,
@@ -215,14 +227,14 @@ pub(super) fn run(req: Value) -> Result<Value> {
         let mut dec = css::Css::new(&plan, &view);
         let s = sample
             .as_ref()
-            .map(|s| simulate(&plan, &view, p, s, |h, d| dec.classify(&view, h, d)))
+            .map(|s| simulate(&plan, &view, rates, s, |h, d| dec.classify(&view, h, d)))
             .transpose()?;
         (dec.report(), s)
     } else {
-        let mut dec = mixed::Mixed::new(&plan, &view);
+        let mut dec = mixed::Mixed::new(&plan, &view, rates);
         let s = sample
             .as_ref()
-            .map(|s| simulate(&plan, &view, p, s, |h, d| dec.classify(&view, h, d)))
+            .map(|s| simulate(&plan, &view, rates, s, |h, d| dec.classify(&view, h, d)))
             .transpose()?;
         (
             json!({"kind":"mixed-history","ambiguous_keys":dec.ambiguous,"sector_distance":null}),
@@ -244,13 +256,15 @@ pub(super) fn run(req: Value) -> Result<Value> {
         ids
     });
     let lists = |masks: &[Bits]| masks.iter().copied().map(indices).collect::<Vec<_>>();
+    let mut memory = json!({"n":plan.n,"num_qubits":plan.wires.len(),"basis":basis,"rounds":rounds,"idle":idle,
+        "sample":counts,"stim":acq.stim,"check_products":lists(&view.combinations),
+        "syn_det":syn_det,"check_det":acq.check_det,"flag_det":acq.flag_det,"final_det":acq.final_det,
+        "readout_checks":lists(&view.checks),"observables":lists(&view.logicals)});
+    rates.report(&mut memory, acq.locations);
     Ok(
         json!({"schema":"EasyQECC-Basic-memory-v1","protocol":{"id":protocol,"name":"Basic syndrome extraction"},
-            "n":plan.n,"k":view.logicals.len(),"css":plan.css,"wires":plan.wires,
-            "layers_per_round":plan.layers,"readouts_per_round":circuit.readouts_per_round(),"decoder":decoder,
-            "memory":{"n":plan.n,"num_qubits":plan.wires.len(),"basis":basis,"rounds":rounds,"p":p,"idle":idle,
-            "sample":counts,"stim":acq.stim,"check_products":lists(&view.combinations),
-            "syn_det":syn_det,"check_det":acq.check_det,"flag_det":acq.flag_det,"final_det":acq.final_det,
-            "readout_checks":lists(&view.checks),"observables":lists(&view.logicals)}}),
+        "n":plan.n,"k":view.logicals.len(),"css":plan.css,"wires":plan.wires,
+        "layers_per_round":plan.layers,"readouts_per_round":circuit.readouts_per_round(),"decoder":decoder,
+        "memory":memory}),
     )
 }

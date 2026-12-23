@@ -8,6 +8,7 @@ use super::{
 };
 use crate::binary::{bit, indices, parity, Bits};
 use crate::decoder::Minimum;
+use crate::noise::{Counts, Location, NoiseModel, LOCATIONS};
 use crate::rounds::Outcome;
 use std::collections::HashMap;
 
@@ -37,25 +38,57 @@ pub(super) struct Mixed {
 }
 
 impl Mixed {
-    pub fn new(plan: &Plan, view: &Readout) -> Self {
-        // Each entry predicts the flip of the measured logical observables.
-        // All 1, 3 or 15 outcomes of a noisy location share probability p.
-        let mut scores = HashMap::<Key, HashMap<Bits, usize>>::new();
-        let mut add = |records: &[Effect; 3], data: Bits, weight| {
+    pub fn new(plan: &Plan, view: &Readout, rates: NoiseModel) -> Self {
+        // First-order single-fault votes. Count multiplicities exactly in
+        // units of 1/15 per location, then apply each channel's probability.
+        // Normalization preserves integer ties for uniform noise and avoids
+        // giving an unused gate type any influence over the lookup.
+        let scale = plan
+            .faults
+            .sites
+            .iter()
+            .map(|s| s.kind)
+            .chain([Location::Reset, Location::Measurement])
+            .map(|k| rates.rate(k))
+            .fold(0.0, f64::max);
+        let weights = LOCATIONS.map(|k| {
+            if scale == 0.0 {
+                1.0
+            } else {
+                rates.rate(k).min(scale) / scale
+            }
+        });
+        let score = |counts: &Counts| {
+            counts
+                .iter()
+                .zip(weights)
+                .map(|(&n, p)| n as f64 * p)
+                .sum::<f64>()
+        };
+        let mut scores = HashMap::<Key, HashMap<Bits, Counts>>::new();
+        let mut add = |records: &[Effect; 3], data: Bits, kind: Location, weight: usize| {
+            if weights[kind as usize] == 0.0 {
+                return;
+            }
             let key = signature(view, records, parity(&view.checks, data));
             let obs = parity(&view.logicals, data);
-            *scores.entry(key).or_default().entry(obs).or_default() += weight;
+            scores.entry(key).or_default().entry(obs).or_default()[kind as usize] += weight;
         };
         for q in 0..plan.n {
             let a = Effect {
                 s: parity(&view.on_basis, bit(q)),
                 ..Effect::default()
             };
-            add(&std::array::from_fn(|_| a.clone()), bit(q), 15);
-            add(&Default::default(), bit(q), 15);
+            add(
+                &std::array::from_fn(|_| a.clone()),
+                bit(q),
+                Location::Reset,
+                15,
+            );
+            add(&Default::default(), bit(q), Location::Measurement, 15);
         }
         for site in &plan.faults.sites {
-            for e in site {
+            for e in &site.outcomes {
                 let mut later = Effect::default();
                 for q in indices(e.x) {
                     later.s ^= plan.faults.x[q].s;
@@ -67,7 +100,7 @@ impl Mixed {
                     let mut records: [Effect; 3] = Default::default();
                     records[r] = e.clone();
                     records[r + 1..].fill(later.clone());
-                    add(&records, view.data(e), 15 / site.len());
+                    add(&records, view.data(e), site.kind, 15 / site.outcomes.len());
                 }
             }
         }
@@ -77,7 +110,9 @@ impl Mixed {
             .map(|(key, votes)| {
                 let (winner, _) = votes
                     .into_iter()
-                    .max_by_key(|&(o, w)| (w, std::cmp::Reverse(o)))
+                    .max_by(|(a, ca), (b, cb)| {
+                        score(ca).total_cmp(&score(cb)).then_with(|| b.cmp(a))
+                    })
                     .unwrap();
                 (key, winner)
             })

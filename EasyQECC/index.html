@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=20261223-bridge1" />
+  <link rel="stylesheet" href="style.css?v=20261223-noise1" />
   <meta http-equiv="Cache-Control" content="no-cache" />
 </head>
 <body>
@@ -260,7 +260,7 @@
           <p id="memoryStale" hidden>Using the last placement. Press Run in Hardware to apply your changes.</p>
           <p id="memoryDescription"></p>
           <form id="memoryForm" novalidate>
-            <label>Noise p<input type="number" id="memoryP" min="0" max="1" step="any" value="0.001" inputmode="decimal" required></label>
+            <div id="memoryNoiseControls" class="noise-controls" role="group" aria-label="Memory error probabilities"></div>
             <label>Shots per basis<input type="number" id="memoryShots" min="1" max="4294967295" step="1" value="10000" inputmode="numeric" required></label>
             <button type="submit" id="memoryRun" class="run">Run LER</button>
             <button type="button" id="memoryStop" class="cancel" hidden>Stop</button>
@@ -274,7 +274,8 @@
             <p id="memoryNote"></p>
             <details id="memoryDetails">
               <summary>Counts, 95% intervals &amp; Stim files</summary>
-              <div id="memoryCounts"></div>
+              <table id="memorySites" aria-label="Operations per shot over three rounds, including data preparation and readout" hidden></table>
+                <div id="memoryCounts"></div>
             </details>
             <button type="button" class="cancel" id="memoryExport">Download experiment JSON</button>
           </div>
@@ -398,17 +399,12 @@
         </details>
         <details>
           <summary>Memory experiment · Monte Carlo and Stim</summary>
+          <div id="borisNoiseControls" class="noise-controls" role="group" aria-label="Boris error probabilities"></div>
           <div class="adaptive-inputs">
             <div>
               <label for="borisStimRounds">Rounds</label>
               <input id="borisStimRounds" type="number" min="1" max="1000" step="1" value="3" />
             </div>
-            <div>
-              <label for="borisNoise">Noise probability p</label>
-              <input id="borisNoise" type="number" min="0" max="1" step="any" value="0.001" />
-            </div>
-          </div>
-          <div class="adaptive-inputs">
             <div>
               <label for="borisShots">Shots</label>
               <input id="borisShots" type="number" min="1" step="1" value="10000" />
@@ -478,6 +474,6 @@
     </aside>
   </main>
 
-  <script type="module" src="app.js?v=20261223-bridge1"></script>
+  <script type="module" src="app.js?v=20261223-noise1"></script>
 </body>
 </html>

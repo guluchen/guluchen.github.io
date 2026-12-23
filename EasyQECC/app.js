@@ -1,7 +1,8 @@
 /* EasyQECC · in-browser or local server synthesis. */
-import { workerTask } from "./worker-task.js?v=20261223-bridge1";
-import { syncMemoryAction } from "./memory-view.js?v=20261223-bridge1";
-import { createSyndromeView } from "./syndrome-view.js?v=20261223-bridge1";
+import { workerTask } from "./worker-task.js?v=20261223-noise1";
+import { resetNoiseControls } from "./memory-noise.js?v=20261223-noise1";
+import { syncMemoryAction } from "./memory-view.js?v=20261223-noise1";
+import { createSyndromeView } from "./syndrome-view.js?v=20261223-noise1";
 
 const COLORS = {
   bg: "#162028",
@@ -22,7 +23,7 @@ const COLORS = {
 
 const SESSION_KEY = "easyqecc-demo-live-v5";
 /** Bump when static catalog/assets change so Pages CDN cannot serve stale JSON. */
-const ASSET_V = "20261223-bridge1";
+const ASSET_V = "20261223-noise1";
 const DEFAULT_PRESET_ID = "iqm-aphrodite-54";
 const DEFAULT_PLACE_CODE = "examples/matrices/surface-9-1-3.pcm";
 const AUTO_PCM = "qecchallenge:auto";
@@ -1794,7 +1795,7 @@ async function prepareExample(name, plainGrid = false) {
     if (name === "ler") {
       syndromeView.selectProtocol("basic-syndrome-extraction");
       el("memoryPanel").open = true;
-      el("memoryP").value = "0.001";
+      resetNoiseControls("memory");
       el("memoryShots").value = "10000";
       el("memoryRun").click();
     } else {

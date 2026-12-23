@@ -5,6 +5,7 @@
 use super::{
     binary::{bits, parity, Bits},
     decoder::Decoder,
+    noise::{Location, NoiseModel},
     rounds::{decide, Outcome},
 };
 use crate::Basis;
@@ -36,8 +37,8 @@ enum Action {
     Reset(usize),
     Add(usize, usize),
     Read(usize),
-    Flip(usize),
-    Idle(usize),
+    Flip(usize, Location),
+    Depolarize(usize, Location),
     Pair(usize, usize),
 }
 
@@ -59,7 +60,7 @@ impl Program {
 }
 
 impl super::schedule::Emit for Program {
-    fn emit(&mut self, gate: &str, qs: &[usize]) {
+    fn emit(&mut self, gate: &str, qs: &[usize], noise: Option<Location>) {
         let x = self.sector == Basis::X;
         match gate {
             "CX" | "DEPOLARIZE2" => {
@@ -81,8 +82,10 @@ impl super::schedule::Emit for Program {
                     self.actions.push(match gate {
                         "R" | "RX" => Action::Reset(q),
                         "M" | "MX" => Action::Read(q),
-                        "X_ERROR" | "Z_ERROR" => Action::Flip(q),
-                        "DEPOLARIZE1" => Action::Idle(q),
+                        "X_ERROR" | "Z_ERROR" => Action::Flip(q, noise.expect("flip location")),
+                        "DEPOLARIZE1" => {
+                            Action::Depolarize(q, noise.expect("depolarizing location"))
+                        }
                         _ => unreachable!("invalid CSS memory gate"),
                     });
                 }
@@ -95,17 +98,25 @@ impl Program {
     // Project a uniform nonidentity Pauli onto the chosen CSS component.
     // Two of three one-qubit Paulis toggle it. Of the fifteen two-qubit
     // Paulis, four each toggle only a, only b, or both.
-    fn shot(&self, p: f64, rng: &mut fastrand::Rng, frame: &mut [u8], record: &mut Vec<u8>) {
+    fn shot(
+        &self,
+        rates: NoiseModel,
+        rng: &mut fastrand::Rng,
+        frame: &mut [u8],
+        record: &mut Vec<u8>,
+    ) {
         record.clear();
         for action in &self.actions {
             match *action {
                 Action::Reset(q) => frame[q] = 0,
                 Action::Add(a, b) => frame[b] ^= frame[a],
                 Action::Read(q) => record.push(frame[q]),
-                Action::Flip(q) => frame[q] ^= u8::from(rng.f64() < p),
-                Action::Idle(q) => frame[q] ^= u8::from(rng.f64() < 2.0 * p / 3.0),
+                Action::Flip(q, kind) => frame[q] ^= u8::from(rng.f64() < rates.rate(kind)),
+                Action::Depolarize(q, kind) => {
+                    frame[q] ^= u8::from(rng.f64() < 2.0 * rates.rate(kind) / 3.0)
+                }
                 Action::Pair(a, b) => {
-                    if rng.f64() < 4.0 * p / 5.0 {
+                    if rng.f64() < 4.0 * rates.rate(Location::TwoQubit) / 5.0 {
                         let pauli = rng.u8(1..=3);
                         frame[a] ^= pauli & 1;
                         frame[b] ^= pauli >> 1;
@@ -128,7 +139,7 @@ impl Sample {
         program: &Program,
         nwire: usize,
         dec: &mut Decoder<'_>,
-        p: f64,
+        rates: NoiseModel,
     ) -> Result<Value> {
         let agree = self.agree.unwrap_or(2);
         let seed = self.seed.unwrap_or(0);
@@ -143,7 +154,7 @@ impl Sample {
         let (mut pass, mut logical, mut undecided, mut rejected) = (0, 0, 0, 0);
         let mut traces = vec![];
         for _ in 0..self.shots {
-            program.shot(p, &mut rng, &mut frame, &mut record);
+            program.shot(rates, &mut rng, &mut frame, &mut record);
             let gather = |indices: &[usize]| {
                 indices
                     .iter()

@@ -64,6 +64,7 @@ async function test() {
   const memory = async (expected, shots=64) => {
     await open("memoryPanel");
     await change("memoryShots",shots);
+    await el("memoryUniform").check();
     await change("memoryP",0);
     await el("memoryRun").click();
     await el("memoryResults").waitFor();

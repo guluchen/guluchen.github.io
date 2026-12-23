@@ -3,6 +3,7 @@
 use super::circuit::Row;
 use crate::{
     binary::{bit, Bits},
+    noise::Location,
     schedule::{Emit, Stim},
 };
 use anyhow::{bail, ensure, Result};
@@ -57,10 +58,10 @@ impl BitXor for &Effect {
 }
 
 #[derive(Default)]
-pub(super) struct Operations(Vec<(String, Vec<usize>)>);
+pub(super) struct Operations(Vec<(String, Vec<usize>, Option<Location>)>);
 impl Emit for Operations {
-    fn emit(&mut self, gate: &str, qs: &[usize]) {
-        self.0.push((gate.to_string(), qs.to_vec()))
+    fn emit(&mut self, gate: &str, qs: &[usize], noise: Option<Location>) {
+        self.0.push((gate.to_string(), qs.to_vec(), noise))
     }
 }
 impl Operations {
@@ -68,23 +69,21 @@ impl Operations {
         Self::default()
     }
     pub fn replay(&self, stim: &mut Stim<Self>) {
-        for (name, qs) in &self.0 {
-            stim.gate(
-                name,
-                qs,
-                matches!(
-                    name.as_str(),
-                    "X_ERROR" | "Z_ERROR" | "DEPOLARIZE1" | "DEPOLARIZE2"
-                ),
-            );
+        for (name, qs, noise) in &self.0 {
+            stim.gate(name, qs, *noise);
         }
     }
+}
+
+pub(super) struct Site {
+    pub kind: Location,
+    pub outcomes: Vec<Effect>,
 }
 
 pub(super) struct Faults {
     pub ops: Operations,
     // Nonidentity Pauli outcomes have equal probability within each site.
-    pub sites: Vec<Vec<Effect>>,
+    pub sites: Vec<Site>,
     pub x: Vec<Effect>,
     pub z: Vec<Effect>,
 }
@@ -112,7 +111,13 @@ impl Faults {
             }
         }
         let mut sites = vec![];
-        for (name, qs) in ops.0.iter().rev() {
+        for (name, qs, noise) in ops.0.iter().rev() {
+            let mut add_site = |outcomes| {
+                sites.push(Site {
+                    kind: noise.expect("noise location"),
+                    outcomes,
+                })
+            };
             match name.as_str() {
                 "TICK" => (),
                 "CX" | "CY" | "CZ" => {
@@ -146,7 +151,7 @@ impl Faults {
                             outcomes.push(left ^ right);
                         }
                     }
-                    sites.push(outcomes);
+                    add_site(outcomes);
                 }
                 gate => {
                     for &q in qs.iter().rev() {
@@ -165,10 +170,10 @@ impl Faults {
                                     x[q] = Effect::default();
                                 }
                             }
-                            "X_ERROR" => sites.push(vec![x[q].clone()]),
-                            "Z_ERROR" => sites.push(vec![z[q].clone()]),
+                            "X_ERROR" => add_site(vec![x[q].clone()]),
+                            "Z_ERROR" => add_site(vec![z[q].clone()]),
                             "DEPOLARIZE1" => {
-                                sites.push(vec![x[q].clone(), z[q].clone(), &x[q] ^ &z[q]])
+                                add_site(vec![x[q].clone(), z[q].clone(), &x[q] ^ &z[q]])
                             }
                             _ => bail!("Unhandled gate {gate}"),
                         }
@@ -206,38 +211,52 @@ impl Faults {
     }
 }
 
-pub(super) struct Noise {
-    rng: fastrand::Rng,
+struct Bucket<'a> {
+    rate: f64,
     log_survival: f64,
+    sites: Vec<&'a [Effect]>,
 }
 
-impl Noise {
-    pub fn new(p: f64, seed: u64) -> Self {
-        Self {
-            rng: fastrand::Rng::with_seed(seed),
-            log_survival: (-p).ln_1p(),
+// Equal-rate locations are independent. Group once, preserving circuit order
+// within a bucket, so uniform experiments keep their original seeded stream.
+pub(super) struct Noise<'a>(Vec<Bucket<'a>>);
+impl<'a> Noise<'a> {
+    pub fn new(sites: impl Iterator<Item = (f64, &'a [Effect])>) -> Self {
+        let mut buckets: Vec<Bucket<'a>> = vec![];
+        for (rate, effects) in sites {
+            if rate == 0.0 {
+                continue;
+            }
+            if let Some(bucket) = buckets.iter_mut().find(|b| b.rate == rate) {
+                bucket.sites.push(effects);
+            } else {
+                buckets.push(Bucket {
+                    rate,
+                    log_survival: (-rate).ln_1p(),
+                    sites: vec![effects],
+                });
+            }
         }
+        Self(buckets)
     }
 
-    // All locations have the same p. Skip independent clean locations
-    // using their geometric waiting time, then select a uniform Pauli.
-    pub fn sample(&mut self, sites: &[Vec<Effect>]) -> Effect {
+    // Skip independent clean locations using the geometric waiting time
+    // for this bucket. Sample a pair gate once across all 15 Pauli outcomes.
+    pub fn sample(&self, rng: &mut fastrand::Rng) -> Effect {
         let mut net = Effect::default();
-        if self.log_survival == 0. {
-            return net;
-        }
-        let mut i = 0;
-        while i < sites.len() {
-            let skip = ((-self.rng.f64()).ln_1p() / self.log_survival) as usize;
-            if skip >= sites.len() - i {
-                break;
+        for bucket in &self.0 {
+            let mut i = 0;
+            while i < bucket.sites.len() {
+                let skip = ((-rng.f64()).ln_1p() / bucket.log_survival) as usize;
+                if skip >= bucket.sites.len() - i {
+                    break;
+                }
+                i += skip;
+                let choices = bucket.sites[i];
+                // Fixed-width draws keep wasm32 and native replay identical.
+                net ^= &choices[rng.u64(..choices.len() as u64) as usize];
+                i += 1;
             }
-            i += skip;
-            let choices = &sites[i];
-            // Draw a fixed-width value so that seed replay is identical on
-            // wasm32 and native 64-bit targets.
-            net ^= &choices[self.rng.u64(..choices.len() as u64) as usize];
-            i += 1;
         }
         net
     }

@@ -148,7 +148,7 @@ the original fault-tolerance target. No physically impossible circuit is include
 ## Compare Basic and Boris memory
 
 After solving, select **Run LER** next to the placement. To change the physical
-noise probability or shots per basis first, open **Memory LER** in the circuit
+error probabilities or shots per basis first, open **Memory LER** in the circuit
 panel. If you change the graph or φ, run the solver to apply those settings.
 **Last run LER** always refers to the last solved placement.
 
@@ -160,9 +160,52 @@ per basis. Stopping a comparison keeps completed rows available for export.
 A detected rejection is reported separately. The LER is per three-round
 experiment. It should not be interpreted as a per-round or per-logical-qubit rate.
 
-The common noise model applies a basis flip with probability `p` on reset and before
-measurement, `DEPOLARIZE2(p)` after a two-qubit gate, and `DEPOLARIZE1(p)` to each live
-idle qubit per layer. A Basic bridge Hadamard also receives `DEPOLARIZE1(p)`.
+### Error probabilities
+
+Set these probabilities before pressing **Run LER**. Both protocols use the
+same settings. The table under **Counts, 95% intervals & Stim files** counts
+the actual operations per shot across all three rounds and the data boundaries.
+
+| Field | `memory.noise` key | Default | Physical event |
+| --- | --- | ---: | --- |
+| 1Q gate | `single_qubit` | 0.00001 | One `DEPOLARIZE1` after an explicit one-qubit gate (currently H) |
+| 2Q gate | `two_qubit` | 0.001 | One `DEPOLARIZE2` per CX, CY or CZ pair, including bridge and flag interactions |
+| Idle / layer | `idle` | 0.001 | One `DEPOLARIZE1` per live idle qubit per layer |
+| Reset | `reset` | 0.001 | Basis flip after preparation of data or an auxiliary qubit |
+| Readout | `measurement` | 0.001 | Basis flip before each measurement, including the last data readout |
+
+Rates are probabilities in [0, 1]. The single-qubit depolarizing channel
+shares its probability equally across X, Y and Z. The two-qubit channel
+shares it across the 15 nonidentity Pauli pairs. Basis preparation and
+measurement (R, RX, M, MX) use their own flip rates. The current Boris schedule
+uses CX and native basis operations, so its 1Q gate count is zero. Changing
+the 1Q rate affects only circuits with explicit one-qubit gates, such as the
+[scheduled bridge example](https://guluchen.github.io/EasyQECC/?example=bridge-933).
+
+Put the rates in the `memory` object of either protocol. For example, this
+request uses the defaults except for a lower idle rate.
+
+```json
+{
+  "basis": "Z",
+  "rounds": 3,
+  "noise": { "single_qubit": 0.00001, "two_qubit": 0.001, "idle": 0.0002 },
+  "sample": { "shots": 10000, "seed": 0, "final": "decode" }
+}
+```
+
+The result includes all effective rates in `memory.noise` and counts in
+`memory.noise_locations`. Locations with rate zero still count. Setting
+`memory.idle` to `false` disables idle locations altogether.
+Choose **Uniform p** or supply only `memory.p` for one probability on all
+enabled locations and the legacy report format. Per-operation entries override
+`p` when both are present. With `"p": 0, "noise": {"two_qubit": 0.001}` only
+two-qubit gates contribute errors. The experiment reports a single LER per
+protocol and basis. LERs from isolated noise channels generally do not add up
+to the LER of the combined model.
+
+### Schedules and decoding
+
 Basic uses the actual gate stream in PCM order, retaining flags, wire reuse and
 explicit ticks. For an adaptive bridge profile it repeats the primary circuit only.
 Boris uses its X and Z blocks, physical batches and currently applied orders. The two
@@ -194,8 +237,8 @@ jq -r .memory.stim basic-report.json > basic.stim
 ```
 
 The Basic request takes `protocol` equal to `"basic-syndrome-extraction"`, `circuit`
-from the EasyQECC inspector and `memory` with `basis`, `p`, `rounds: 3`, optional
-`idle`, and optional `sample`. Set `sample.shots` and optionally `seed` (default 0).
+from the EasyQECC inspector and `memory` with `basis`, `rounds: 3`, optional
+`noise` or `p`, optional `idle` and optional `sample`. Set `sample.shots` and optionally `seed` (default 0).
 The comparison uses `agree: 2`, `final: "decode"` and idle noise. Basic supports up
 to 128 data qubits and 128 checks. The number of auxiliary measurements can
 exceed 128. `wires` maps Stim indices to placement vertices.
@@ -225,7 +268,8 @@ round's syndrome and Z flags afterwards. A trace step numbered 0 is the final de
 Supply `final_syndrome` for the final decode mode, or omit it for check mode. Optional
 `data_error` enables classification of the remaining error.
 
-`memory` takes `basis` (`X` or `Z`), `rounds`, `p` and optional `idle` (default true).
+`memory` takes `basis` (`X` or `Z`), `rounds`, optional `noise` or `p`, and optional
+`idle` (default true).
 A Z memory tests the X decoder and vice versa. The circuit models reset and readout
 flips, two-qubit depolarization and optional idle depolarization. `memory.sample` takes
 `shots`, optional `seed` (0), `agree` (2), `final` (`decode` by default), `max_failures`

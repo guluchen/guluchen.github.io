@@ -23,7 +23,13 @@
   "memory": {
     "basis": "Z",
     "rounds": 3,
-    "p": 0.001,
+    "noise": {
+      "single_qubit": 0.00001,
+      "two_qubit": 0.001,
+      "idle": 0.001,
+      "reset": 0.001,
+      "measurement": 0.001
+    },
     "sample": { "shots": 10000, "seed": 0, "final": "decode" }
   }
 }

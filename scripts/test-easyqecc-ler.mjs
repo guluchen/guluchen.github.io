@@ -68,12 +68,57 @@ for (const file of readdirSync(new URL("cases/",root))) {
 }
 assert.ok(basic>=25 && paired>=12 && mixed && recovered>=6);
 
+const defaults={single_qubit:1e-5,two_qubit:1e-3,idle:1e-3,reset:1e-3,measurement:1e-3};
+const split=(c,settings={})=>compareMemory(c,{shots:256,...settings},new AbortController().signal,run);
+const direct=await split(demo);
+assert.equal(direct.runs.length,4);
+const precise=await split(demo,{noise:{two_qubit:1/99123}});
+assert.equal(precise.runs.length,4);
+assert.ok(precise.runs.every(r=>r.report.memory.noise.two_qubit===1/99123));
+const unused=await split(demo,{noise:{single_qubit:1}});
+for (const [i,{request,report}] of direct.runs.entries()) {
+  const m=report.memory;
+  assert.equal(m.noise_locations.single_qubit,0);
+  assert.equal(m.noise_locations.two_qubit,i<2?72:84);
+  assert.deepEqual(request.memory.noise,defaults);
+  assert.deepEqual(m.noise,defaults);
+  assert.deepEqual(m.sample,unused.runs[i].report.memory.sample);
+  assert.equal(m.stim,unused.runs[i].report.memory.stim);
+}
+for (const noise of [null,[],{other:0},{single_qubit:NaN},{reset:-1},{idle:"0.1"},{two_qubit:1.01}]) {
+  await assert.rejects(split(demo,{noise}));
+}
 const g=json("graphs/trihex-36");
 const pcm=readMatrix(read("pcm/matrices/9-3-3.pcm").toString());
 for (const limit of [1,2]) {
   const layout=profileLayout(hardware(g,g.el),pcm,
     {bridge_qubits:limit,distinct_ancilla:false,css:false,flags_per_ancilla:0},json("bridge-933"));
-  const out=await compare(context(layout,g),0.001,256);
+  const c=context(layout,g);
+  const out=await compare(c,0.001,256);
+  const standard=await split(c);
+  const custom={single_qubit:0.000013,two_qubit:0.0011,idle:0.00021,reset:0.00039,measurement:0.00044};
+  const tuned=await split(c,{noise:custom});
+  for(const result of [standard,tuned]) {
+    assert.equal(result.runs.length,2);
+    assert.deepEqual(run(result).runs,JSON.parse(JSON.stringify(result.runs)));
+    for(const {request,report} of result.runs) {
+      const expected=result===standard?defaults:custom;
+      assert.deepEqual(request.memory.noise,expected);
+      assert.deepEqual(report.memory.noise,expected);
+      assert.deepEqual(report.memory.noise_locations,{single_qubit:42,two_qubit:153,idle:1281,reset:51,measurement:51});
+      const stim=report.memory.stim;
+      assert.ok(stim.includes("DEPOLARIZE1("+expected.single_qubit+")"));
+      assert.ok(stim.includes("DEPOLARIZE2("+expected.two_qubit+")"));
+      assert.ok(stim.includes("DEPOLARIZE1("+expected.idle+")"));
+      assert.ok(stim.includes("_ERROR("+expected.reset+")"));
+      assert.ok(stim.includes("_ERROR("+expected.measurement+")"));
+    }
+  }
+  const equivalent=await split(c,{p:0.001,noise:{single_qubit:0.001}});
+  for(const [i,{report}] of equivalent.runs.entries()) {
+    assert.equal(report.memory.stim,out.runs[i].report.memory.stim);
+    assert.deepEqual(report.memory.sample,out.runs[i].report.memory.sample);
+  }
   assert.equal(out.runs.length,2);
   for (const {request,report} of out.runs) {
     assert.equal(report.decoder.kind,"mixed-history");
