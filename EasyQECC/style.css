@@ -934,3 +934,52 @@ button.circuit-gate[aria-pressed="true"] {
   #memoryForm .allocation-grid input::placeholder { font-size: .76rem; }
   #memoryPanel #allocationCandidates th, #memoryPanel #allocationCandidates td { font-size: .75rem; }
 }
+
+/* Physical placement comparison in the memory inspector. */
+#memoryForm #placementBudget[hidden], #allocationView [hidden] { display: none; }
+#memoryForm .allocation-toggle + .allocation-toggle { margin-top: .22rem; }
+#memoryForm .allocation-grid { align-items: end; }
+#allocationLimits.moving .allocation-grid label:has(#memoryMaxQubits) { grid-column: 1 / -1; }
+.placement-protocol, .position-tabs, .placement-moves {
+  display: grid;
+  gap: .45rem;
+  grid-template-columns: repeat(2, minmax(0,1fr));
+}
+.placement-protocol { grid-template-columns: minmax(0,1fr); }
+#allocationView > #allocationCheck { width: 100%; min-height: 2.6rem; font-size: 1rem; }
+#allocationView .placement-view button {
+  min-width: 0;
+  font-size: .88rem;
+  padding: .54rem .26rem;
+  font-weight: 600;
+  min-height: 2.55rem;
+  background: #12212d;
+  color: var(--ink);
+  border: 1px solid #3a5366;
+  border-radius: .32rem;
+  overflow-wrap: anywhere;
+}
+#allocationView .placement-view button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: #12353a;
+}
+#placementCaption { text-align: center; font-variant-numeric: tabular-nums; }
+.placement-map { background: var(--bg0); border: 1px solid #30404c; border-radius: .4rem; overflow: auto; max-height: 29rem; }
+.placement-map svg { display: block; width: 100%; margin: 0 auto; }
+.placement-map line { stroke: currentColor; stroke-width: 3; }
+.placement-map .idle { color: #7690a2; }
+.placement-map line.idle { stroke: #324657; stroke-width: 1.6; }
+#allocationView .placement-map .idle rect { stroke: #435968; fill: #111d25; }
+#allocationView .placement-map g:not(.idle) rect { stroke-width: 2; }
+.placement-map circle { fill: none; stroke-width: 2.8; stroke: #ffdf84; }
+.placement-map circle.origin { stroke-dasharray: 5 3; }
+.placement-map line.transfer { stroke: #ffdf84; stroke-width: 2; stroke-dasharray: 5 4; }
+#placementMoves { margin: .4rem 0; }
+#placementMoves > summary { font-size: .87rem; }
+.placement-moves { font-variant-numeric: tabular-nums; margin: .5rem auto; }
+#allocationView .placement-moves button { font-size: .8rem; min-height: 2.4rem; }
+#memoryPanel #positionScores { table-layout: fixed; width: 100%; font-variant-numeric: tabular-nums; }
+#memoryPanel #positionScores :is(th,td) { padding-inline: .12rem; font-size: .8rem; overflow-wrap: anywhere; }
+#memoryPanel #positionScores th:first-child { width: 27%; }
+#memoryPanel #positionScores .allocation-winner > * { color: var(--accent); font-weight: 600; background: #1b353b; }

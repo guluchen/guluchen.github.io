@@ -1,6 +1,6 @@
-import { bridgeProgram, decodeBridge } from "./bridge-profile.js?v=20261223-resources1";
-import { scheduledCircuit, readoutsPerRound } from "./syndrome-circuit.js?v=20261223-resources1";
-import { basicSyndromeExtraction } from "./extraction-protocols.js?v=20261223-resources1";
+import { bridgeProgram, decodeBridge } from "./bridge-profile.js?v=20261223-placement1";
+import { scheduledCircuit, readoutsPerRound } from "./syndrome-circuit.js?v=20261223-placement1";
+import { basicSyndromeExtraction } from "./extraction-protocols.js?v=20261223-placement1";
 
 const el = id => document.getElementById(id);
 const examples = {

@@ -1,9 +1,9 @@
-import { basicId, borisId, compareMemory, resources, wilson } from "./memory-experiment.js?v=20261223-resources1";
-import { supportsBoris } from "./boris-protocol.js?v=20261223-resources1";
-import { extractionCircuit, readoutsPerRound } from "./basic-circuit.js?v=20261223-resources1";
-import { readNoiseControls, showNoiseControls } from "./memory-noise.js?v=20261223-resources1";
-import { roundLabels, showSchedule } from "./memory-schedule.js?v=20261223-resources1";
-import { allocationControls, showAllocation } from "./memory-allocation.js?v=20261223-resources1";
+import { basicId, borisId, compareMemory, resources, wilson } from "./memory-experiment.js?v=20261223-placement1";
+import { supportsBoris } from "./boris-protocol.js?v=20261223-placement1";
+import { extractionCircuit, readoutsPerRound } from "./basic-circuit.js?v=20261223-placement1";
+import { readNoiseControls, showNoiseControls } from "./memory-noise.js?v=20261223-placement1";
+import { roundLabels, showSchedule } from "./memory-schedule.js?v=20261223-placement1";
+import { allocationControls, showAllocation } from "./memory-allocation.js?v=20261223-placement1";
 
 const el = id => document.getElementById(id);
 const names = { [basicId]: "Basic", [borisId]: "Boris FT" };
@@ -49,7 +49,7 @@ export function syncMemoryAction() {
     waiting || saved ? "View LER" : "Run LER";
 }
 
-function render(experiment, paired, bridgeEnabled, vertices) {
+function render(experiment, paired, bridgeEnabled, vertices, coords) {
   const { runs, unavailable } = experiment;
   const warnings = Object.entries(unavailable)
     .filter(([id]) => paired || id !== borisId)
@@ -75,7 +75,7 @@ function render(experiment, paired, bridgeEnabled, vertices) {
   el("memoryStatus").classList.toggle("done", !warnings.length && groups.length === 1 && !paired);
   el("memoryStatus").classList.toggle("warning", warnings.length > 0);
   showSchedule(groups, names, vertices);
-  showAllocation(groups, names, vertices, download);
+  showAllocation(groups, names, vertices, download, coords);
   if (!groups.length) return;
   const reports = groups.map(g => g[0].report);
   const basic = reports.find(r => r.protocol.id === basicId);
@@ -123,11 +123,18 @@ function render(experiment, paired, bridgeEnabled, vertices) {
   }
   const used = groups.map(([{report, request}]) => resources(report, request));
   const allocated = reports.every(r => r.allocation);
+  const moved = reports.every(r => r.allocation?.placement);
   const routed = allocated || bridgeEnabled || used.some(r => r.bridgeBits);
   if (scheduled) {
     body.append(line("Round order", reports.map(r => roundLabels(r.scheduling).join(" → "))),
       line("Selected", reports.map(r => r.scheduling.selected === "repeat" ? "Repeat" : "Joint")),
       line("Single faults", reports.map(r => r.scheduling.single_fault_ok ? "Pass" : "Fails")));
+  }
+  if (moved) {
+    const maps = reports.map(r => r.allocation.placement);
+    body.append(line("Placement", maps.map(p => p.selected === 0 ? "P0 · Input" : "P" + p.selected)),
+      line("Data moved", maps.map(p => p.data_moves.length)),
+      line("Syndromes moved", maps.map(p => p.ancilla_moves.length)));
   }
   if (allocated) {
     body.append(line("Allocations rated", reports.map(r => r.allocation.candidates.length)));
@@ -152,7 +159,9 @@ function render(experiment, paired, bridgeEnabled, vertices) {
       ? "Each bridge returns a separate bit. A site can play different roles across checks and counts once in the qubit total."
       : "All checks use direct links, so no bridge bits are measured.");
   }
-  if (allocated) {
+  if (moved) {
+    note.push("Each protocol uses one physical placement for all rounds and both bases. Compare sites in Placement, bridges & flags.");
+  } else if (allocated) {
     note.push("Each protocol chooses its own allocation within the limits. See Selected bridges & flags for physical IDs.");
   }
   const boris = used.find(r => r.extra !== undefined);
@@ -161,8 +170,8 @@ function render(experiment, paired, bridgeEnabled, vertices) {
     const label = selected.fallback.objective === "fixed-order" ? "Applied order" : "Best";
     note.push(`${label} d_ext (X/Z) ${X.d_ext}/${Z.d_ext} on this placement. The selected d_fext is ${X.d_fext}/${Z.d_fext}.`);
   }
-  if (boris?.extra) note.push(`Boris uses ${boris.extra} extra flag site${boris.extra === 1 ? "" : "s"} beyond the placement reservations.`);
-  else if (boris?.flags) note.push("All Boris flags fit the reserved sites.");
+  if (!moved && boris?.extra) note.push(`Boris uses ${boris.extra} extra flag site${boris.extra === 1 ? "" : "s"} beyond the placement reservations.`);
+  else if (!moved && boris?.flags) note.push("All Boris flags fit the reserved sites.");
   if (scheduled) {
     note.push("Each protocol uses one schedule for X and Z. The search prioritizes single faults, then fault pairs. It cannot guarantee a lower LER.");
   }
@@ -193,7 +202,9 @@ export function showMemory(context) {
     allocation.sync();
     el("bridgeCounts").hidden = !bridgeEnabled || el("memoryAllocate").checked;
     paired = supportsBoris(context, mode.value);
-    const title = paired ? "Compare Basic and Boris FT on this placement" :
+    const searching = el("memoryRelocate").checked;
+    const title = searching ? (paired ? "Compare Basic and Boris FT on the same PCM with independent placement searches" :
+      "Search physical placements for Basic syndrome extraction") : paired ? "Compare Basic and Boris FT on this placement" :
       routed ? "Basic uses this placement’s bridge and flag measurements" : "Basic syndrome extraction on this placement";
     const note = layout.bridge_profile ? " Only the primary circuit is used. Adaptive probes are excluded." :
       paired && orders ? " Boris uses your applied order." : "";
@@ -204,7 +215,7 @@ export function showMemory(context) {
       repeat: "Choose one schedule to repeat three times. Decode the full detector history.",
       joint: "Search all three rounds together. Keep a repeated round if it scores best. Decode the full detector history.",
     }[mode.value];
-    const bridge = routed && supportsBoris(context, "joint") ?
+    const bridge = !el("memoryAllocate").checked && routed && supportsBoris(context, "joint") ?
       mode.value === "fixed" ? " Choose Joint or Repeat to include Boris with bridges." :
         " Both protocols use the physical bridge routes." : "";
     const eligibility = !paired && mode.value !== "fixed" ?
@@ -272,7 +283,7 @@ export function showMemory(context) {
     pending = null;
     el("memoryRun").disabled = false;
     el("memoryStop").hidden = true;
-    render(result, paired, bridgeEnabled, vertices);
+    render(result, paired, bridgeEnabled, vertices, context.coords);
     status.textContent = "Stopped. Kept the completed X and Z results.";
     status.classList.remove("warning");
   }, { signal });
@@ -293,12 +304,12 @@ export function showMemory(context) {
     try {
       const options = { ...readNoiseControls("memory"), shots, scheduling: mode.value, allocation: allocation.read() };
       const completed = new Map();
-      if (options.allocation) status.textContent = "Comparing physical allocations and schedules…";
+      if (options.allocation) status.textContent = options.allocation.placement ? "Comparing placements, allocations and schedules…" : "Comparing physical allocations and schedules…";
       const output = await compareMemory(context, options, active, undefined, (partial, id) => {
         if (active.aborted) return;
         pending = id;
         result = partial;
-        render(result, paired, bridgeEnabled, vertices);
+        render(result, paired, bridgeEnabled, vertices, context.coords);
         status.textContent = `${names[partial.runs[0].report.protocol.id]} finished. Waiting for ${names[id]}… Stop to keep these results.`;
       }, (id, event) => {
         if (active.aborted || (pending && pending !== id)) return;
@@ -310,7 +321,7 @@ export function showMemory(context) {
       if (active.aborted) return;
       pending = null;
       result = output;
-      render(output, paired, bridgeEnabled, vertices);
+      render(output, paired, bridgeEnabled, vertices, context.coords);
     } catch (error) {
       if (active.aborted) return;
       status.textContent = error.message || String(error);

@@ -287,10 +287,10 @@ in place of `circuit`. Per-check limits are `max_bridges` (0–2 extra tree
 members) and `max_flags` (0–128 extra flags). Use `max_bridge_sites`,
 `max_flag_sites` and `max_qubits` to cap distinct physical sites. A reused
 site can produce multiple readout bits. `limit` bounds the number of rated
-allocations from 1 to 32, with a default of 4. These settings apply to
+allocations per position from 1 to 32, with a default of 4. These settings apply to
 one protocol at a time. The same selected layout is used for X and Z.
 
-The allocator preserves data placement, readout roots and the PCM, verifies
+By default the allocator keeps data and syndrome sites fixed. It verifies
 all required edges and enforces the sharing policy. It tries different
 bridge trees, data controllers and flag sites before sampling. Boris retains
 explicit orders and intervals. With automatic intervals it can choose a
@@ -298,6 +298,22 @@ explicit orders and intervals. With automatic intervals it can choose a
 chosen layout and scores. Check `interval_verified` and
 `scheduling.single_fault_ok` separately. The search is bounded and cannot
 guarantee the lowest LER. Adaptive bridge profiles keep fixed resources.
+
+### Optional data and syndrome placement
+
+Add `"placement":"auto"` inside `memory.allocation` to search for new
+physical sites for the same ordered PCM. The original position competes
+whenever it meets the budgets. `placement_limit` (1–8, default 2) counts
+additional positions. The default budget rates up to 12 allocations in
+total per protocol. Use `"placement":"fixed"` without `placement_limit`
+to keep the original sites during resource allocation.
+
+Inspect `report.allocation.placement` for the zero-based selected position,
+per-position comparisons and `data_moves` and `ancilla_moves`. Move indices
+start at zero and endpoints use hardware IDs. The winner's complete
+`report.allocation.layout` and `active_couplers` use graph indices.
+This bounded search leaves the input placement unchanged. All three
+rounds use the same assignment, with no extra runtime swaps.
 
 ## Boris readouts and configurable memory experiments
 

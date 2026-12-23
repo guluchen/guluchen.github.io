@@ -1,6 +1,7 @@
-import { extractionCircuit, readoutsPerRound } from "./basic-circuit.js?v=20261223-resources1";
-import { borisGraph, borisUnavailable, directLayout, request } from "./boris-protocol.js?v=20261223-resources1";
-import { noiseOptions, matchesNoise } from "./memory-noise.js?v=20261223-resources1";
+import { validPlacement } from "./memory-placement.js?v=20261223-placement1";
+import { extractionCircuit, readoutsPerRound } from "./basic-circuit.js?v=20261223-placement1";
+import { borisGraph, borisUnavailable, directLayout, request } from "./boris-protocol.js?v=20261223-placement1";
+import { noiseOptions, matchesNoise } from "./memory-noise.js?v=20261223-placement1";
 
 export const basicId = "basic-syndrome-extraction";
 export const borisId = "boris-ft";
@@ -85,11 +86,9 @@ export async function compareMemory(context, settings, signal, run = request, on
           const best = a?.candidates?.[a.chosen];
           if (!a || !best || best.qubits !== report.wires.length ||
               best.qubits > a.limits.max_qubits || best.bridge_sites > a.limits.max_bridge_sites ||
-              best.flag_sites > a.limits.max_flag_sites || a.candidates.length > a.limits.limit ||
+              best.flag_sites > a.limits.max_flag_sites || !validPlacement(layout, a, allocation, graph.vertices) ||
               a.layout.flags_of_stab.some(row => row.length > a.limits.max_flags) ||
               a.layout.bridge_of_stab?.some(r => r.edges.length > a.limits.max_bridges) ||
-              ["data_of_qubit", "ancilla_of_stab", "h_x", "h_z"].some(key =>
-                JSON.stringify(layout[key]) !== JSON.stringify(a.layout[key])) ||
               (i && JSON.stringify(a) !== JSON.stringify(runs[0].report.allocation))) {
             throw new Error("Invalid physical allocation. Reload and try again.");
           }
