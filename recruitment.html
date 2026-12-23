@@ -1,85 +1,140 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Postdoc Position - Formal Methods and Quantum Computing</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Join Our Research Group | Yu-Fang Chen</title>
+<meta name="description" content="Open opportunities for postdocs, research assistants, and prospective PhD students in formal methods and quantum computing at Academia Sinica, Taipei, Taiwan.">
+<style>
+:root{--ink:#24352f;--muted:#63716a;--accent:#25745c;--line:#dce3dc;--paper:#fafbf7;--soft:#eef3eb}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:30px}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif}
+a{color:var(--accent);text-decoration-thickness:1px;text-underline-offset:4px}a:hover{color:#123c2d}
+a:focus-visible{outline:3px solid #bc8435;outline-offset:5px}
+.wrap{max-width:1040px;margin:auto;padding:0 48px}
+.topbar{border-bottom:1px solid var(--line);padding:22px 0;display:flex;justify-content:space-between;align-items:center;gap:20px}
+.brand{font-family:Georgia,serif;font-size:19px;text-decoration:none;color:var(--ink)}
+nav{display:flex;gap:25px;font-size:13px;flex-wrap:wrap}nav a{text-decoration:none}
+.hero{padding:54px 0 32px;max-width:850px}
+.eyebrow{font-size:11px;text-transform:uppercase;letter-spacing:.17em;font-weight:650;color:var(--accent)}
+h1{font:normal 52px/1.15 Georgia,"Times New Roman",serif;letter-spacing:-1.4px;margin:14px 0 15px}
+.role{font-size:16px;color:var(--muted);margin:0}
+.intro{font:21px/1.6 Georgia,serif;max-width:790px;margin:23px 0 12px}
+.hero p:not(.intro):not(.role){max-width:790px}
+.hero .contact-inline{display:flex;gap:20px;align-items:center;flex-wrap:wrap;font-size:13px;margin-top:22px}
+.button{display:inline-flex;justify-content:center;align-items:center;background:var(--accent);color:white;padding:9px 15px;text-decoration:none;font-weight:600;border:1px solid var(--accent);font-size:13px}
+.button:hover{background:#1b5846;color:#fff}
+.hiring{background:var(--soft);border-left:3px solid var(--accent);padding:16px 22px;margin:0 0 34px;display:flex;align-items:baseline;justify-content:space-between;gap:20px}
+.hiring strong{font:19px Georgia,serif}.hiring span{font-size:13px;color:var(--muted)}
+section{border-top:1px solid var(--line);padding:32px 0 38px}
+h2{font:normal 29px/1.3 Georgia,serif;letter-spacing:-.4px;margin:0 0 17px}
+h3{font:normal 21px/1.35 Georgia,serif;margin:0 0 8px}
+p{margin:10px 0}
+.section-note{font-size:13px;color:var(--muted);margin:10px 0 20px}
+.areas{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 30px}
+.areas li{display:grid;grid-template-columns:24px minmax(0,1fr);gap:10px;border-top:1px solid var(--line);padding:19px 0}
+.areas li:nth-child(-n+2){border-top:0}
+.number{font:13px/1.5 Georgia,serif;color:var(--accent);padding-top:4px}
+.areas p,.opportunities p,.opportunities li{font-size:14px;line-height:1.65;margin:0}
+.subnote{font-size:11px;display:block;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;color:var(--accent);font-weight:600;letter-spacing:.055em;margin:3px 0}
+.callout{background:var(--soft);border-left:3px solid var(--accent);padding:15px 19px;font-size:14px;line-height:1.65;margin:12px 0 0}
+.opportunities{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:25px}
+.opportunities article{min-width:0;padding-top:10px}
+.opportunities ul{padding-left:18px;margin:0}
+.opportunities li{margin:0 0 8px}
+.salary-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.salary-box{background:var(--soft);padding:18px 21px;border:1px solid var(--line);min-width:0}
+.salary-box h3{font-size:19px}.salary{font-size:22px;font-weight:650;line-height:1.35;margin:8px 0;color:var(--accent)}
+.salary-box p:not(.salary){font-size:13px;margin:7px 0 0;line-height:1.6}
+.salary-note{font-size:14px;margin:15px 0 0}
+.costs{margin:14px 0 10px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 30px}
+.costs div{display:flex;flex-wrap:wrap;justify-content:space-between;gap:3px 10px;padding:9px 0;border-bottom:1px solid var(--line);font-size:14px}
+.costs dt{color:var(--muted)}.costs dd{margin:0;font-weight:600}
+.apply-box{background:var(--soft);border:1px solid var(--line);border-left:3px solid var(--accent);padding:21px 25px;margin-bottom:20px}
+.apply-box p{font-size:14px;margin:0 0 10px}.apply-box .email{font-size:16px;font-weight:600;overflow-wrap:anywhere}
+.apply-list{font-size:14px;padding-left:23px;margin:12px 0 18px}.apply-list li{margin:6px 0}
+footer{font-size:12px;color:var(--muted);border-top:1px solid var(--line);padding:22px 0 30px;display:flex;justify-content:space-between;gap:20px}
+.skip{position:absolute;left:-9999px}.skip:focus{left:20px;top:10px;background:white;padding:8px}
+@media(max-width:800px){.opportunities{grid-template-columns:1fr;gap:17px}.opportunities article{padding:0 0 15px;border-bottom:1px solid var(--line)}.opportunities article:last-child{border:0;padding-bottom:0}}
+@media(max-width:650px){.wrap{padding:0 23px}.topbar{padding:17px 0;flex-wrap:wrap;gap:12px}.brand{font-size:17px}nav{gap:14px;font-size:12px}.hero{padding:40px 0 27px}h1{font-size:40px;letter-spacing:-1px}.intro{font-size:20px;margin-top:19px}.role{font-size:14px}.hiring{display:block;margin-bottom:28px;padding:14px 17px}.hiring span{display:block;margin-top:4px}section{padding:27px 0 30px}h2{font-size:27px}.areas,.salary-grid,.costs{grid-template-columns:1fr;gap:0}.areas li:nth-child(2){border-top:1px solid var(--line)}.areas li{padding:15px 0}.salary-grid{gap:12px}.salary-box{padding:16px 18px}.apply-box{padding:18px 18px}.hero .contact-inline{gap:14px}footer{flex-wrap:wrap}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
 </head>
 <body>
-    <h1>Open Positions for Postdoc Researchers in Formal Methods and Quantum Computing</h1>
-    <p><strong>Announced in November 2024.</strong> We are looking for passionate researchers to tackle foundational and applied challenges in formal methods and quantum computing.</p>
-    <p>The <strong>Institute of Information Science, Academia Sinica</strong> in Taipei, Taiwan, invites applications for postdoctoral researcher positions under the supervision of Prof. Yu-Fang Chen. This role offers a unique opportunity to engage in fundamental research at the intersection of formal methods and quantum computing within Taiwan’s leading research institution.</p>
-    <p>We welcome candidates with diverse expertise and interests:</p>
-    <ul>
-        <li><strong>Formal Methods Focus: </strong> Those with a strong background in formal methods and a keen interest in quantum computing.</li>
-        <li><strong>Quantum Computing Focus: </strong> Those with a solid foundation in quantum computing who are eager to explore how formal methods can advance the field.</li>
-    </ul>
-    <p>The position offers significant opportunities for academic growth, collaboration, and exposure to cutting-edge real-world applications. The candidate will focus on developing formal techniques for analyzing and verifying quantum programs. The duration of the job can be up to five years.</p>
-
-    <h3>References:</h3>
-    <ul>
-        <li><a href="https://dl.acm.org/doi/10.1145/3591270">An Automata-Based Framework for Verification and Bug Hunting in Quantum Circuits (PLDI 2023) and (QPL 2023), invited to submit as a CACM research highlights article</a> - Basic Framework</li>
-        <li><a href="https://link.springer.com/chapter/10.1007/978-3-031-37709-9_7">AutoQ: An Automata-Based Quantum Circuit Verifier (CAV 2023)</a> - Tool + Symbolic extension</li>
-        <li><a href="https://arxiv.org/abs/2410.18540">Verifying Quantum Circuits with Level-Synchronized Tree Automata (POPL 2025)</a> - A Tree automata model specialized for quantum verification</li>
-        <li><a href="https://arxiv.org/abs/2411.09121">AutoQ 2.0: From Verification of Quantum Circuits to Verification of Quantum Programs (TACAS 2025)</a> - Quantum program</li>
-        <li><a href="https://link.springer.com/chapter/10.1007/978-3-031-38499-8_10">A Theory of Cartesian Arrays with Applications in Quantum Circuit Verification (CADE 2023)</a> - An attempt to develop SMT theory for quantum</li>
-        <li><a href="https://www-dev.fit.vutbr.cz/research/publication/c189135/.cs">Accelerating Quantum Circuit Simulation with Symbolic Execution and Loop Summarization (ICCAD 2024)</a> - MTBDD-based quantum circuit simulation + loop summarization</li>
-    </ul>
-    
-    <h2>Qualifications</h2>
-    <ul>
-        <li>Ph.D. in Computer Science, Mathematics, Physics, or a closely related field.</li>
-        <li>Proven research expertise in formal methods or physics.</li>
-        <li>A strong publication record in top-tier conferences or journals.</li>
-        <li>Effective communication skills in English, both written and oral.</li>
-    </ul>
-
-    <h2>Salary and Benefits</h2>
-    <ul>
-        <li><strong>Monthly Salary:</strong> Ranging from <strong>60,000 to 110,000 NTD per month, and 13.5 months per year</strong> (approximately <strong>25,110–46,0351 USD or 23,490-43,065 EUR per year</strong>), depending on qualifications and experience.</li>
-        <li><strong>Benefits:</strong> Comprehensive social benefits comparable to international standards, including health insurance and relocation support.</li>
-    </ul>
-
-    <h2>Living in Taiwan</h2>
-    <p>Taiwan offers an excellent quality of life, with a low cost of living compared to many other developed countries. Taipei is known for its convenience, safety, and vibrant mix of modernity and cultural heritage.</p>
-    <ul>
-        <li><strong>Housing:</strong>
-            <ul>
-                <li>A studio apartment close to Academia Sinica (30m²): ~NTD 15,000–20,000/month.</li>
-                <li>A two-bedroom apartment (40m²): ~NTD 25,000–35,000/month.</li>
-            </ul>
-        </li>
-        <li><strong>Cost of Living:</strong>
-            <ul>
-                <li>A meal at a local restaurant: ~NTD 80–150.</li>
-                <li>Public transportation (e.g., MRT, buses): ~NTD 20–50 per ride.</li>
-                <li>Utilities (electricity, water, internet) for an apartment: ~NTD 3,000–5,000/month.</li>
-                <li>Tax is between 3% to 6% of the total income for this salary level.</li>
-            </ul>
-        </li>
-        <li><strong>Lifestyle:</strong> Taipei offers world-class amenities, including excellent healthcare, a thriving cultural scene, and access to nature.</li>
-        <a href="https://livingcost.org/cost/taiwan/united-states" target="_blank">Cost Comparison: Taiwan vs United States</a>
-    </ul>
-
-    <h2>Practical Details</h2>
-    <ul>
-        <li><strong>Starting Date:</strong> Flexible, as early as possible.</li>
-        <li><strong>Location:</strong> Taipei, Taiwan. Academia Sinica.</li>
-    </ul>
-
-    <h2>Application Process</h2>
-    <p>To apply, please send the following materials to <strong>yfc@iis.sinica.edu.tw</strong> with the subject line: <strong>Postdoc Application – Formal Methods and Quantum Computing</strong>:</p>
-    <ol>
-        <li>A brief CV.</li>
-        <li>A short description of research interests (1–2 pages, informal descriptions are welcome).</li>
-        <li>A list of publications (a dblp or Google Scholar link suffices).</li>
-        <li>PDF copies of two representative papers.</li>
-        <li>Contact information for two or more references.</li>
-    </ol>
-    <p>Applications will be reviewed on a rolling basis. The position will remain open until filled. Early applications are encouraged.</p>
-
-    <h2>Further Inquiries</h2>
-    <p>For any questions regarding the position or the application process, feel free to contact us at <strong>yfc@iis.sinica.edu.tw</strong>.</p>
-    <p>We look forward to your application and the opportunity to work together on advancing the frontiers of formal methods and quantum computing!</p>
+<a class="skip" href="#main">Skip to content</a>
+<div class="wrap">
+<header class="topbar">
+<a class="brand" href="./">Yu-Fang Chen</a>
+<nav aria-label="Page navigation"><a href="./">Home</a><a href="#research">Research</a><a href="#opportunities">Positions</a><a href="#living">Living in Taiwan</a><a href="#apply">Apply</a></nav>
+</header>
+<main id="main">
+<div class="hero">
+<div class="eyebrow">Formal Methods &amp; Quantum Computing</div>
+<h1>Join Our Research Group</h1>
+<p class="role">Postdoctoral Researchers, Research Assistants, and PhD Students<br>Institute of Information Science, Academia Sinica, Taipei, Taiwan</p>
+<p class="intro">We are recruiting motivated researchers interested in advancing formal methods for classical and quantum computing.</p>
+<p>Our group combines foundational research with the development of practical verification tools. Our work has appeared at leading venues including POPL, PLDI, OOPSLA, CAV, and FM, and has received several distinguished and best paper awards.</p>
+<div class="contact-inline"><a class="button" href="#apply">How to apply</a><a href="./">Publications &amp; tools</a><a href="./#alumni">Selected alumni</a></div>
+</div>
+<div class="hiring"><strong>Open positions</strong><span>Flexible starting dates · Rolling applications until filled</span></div>
+<section id="research" aria-labelledby="research-heading">
+<h2 id="research-heading">Research Areas</h2>
+<ol class="areas">
+<li><span class="number" aria-hidden="true">01</span><div><h3>Quantum Software Verification</h3><p>We develop automated methods for verifying quantum programs and circuits, including symbolic representations of quantum states, specification languages, and quantum program logics.</p></div></li>
+<li><span class="number" aria-hidden="true">02</span><div><h3>Quantum Error Correction</h3><p>We develop formal methods and automated tools for quantum code distance computation, fault-tolerant circuit synthesis and verification, and logical error rate analysis.</p></div></li>
+<li><span class="number" aria-hidden="true">03</span><div><h3>Lean-Based Software Verification<span class="subnote">Emerging Research Direction</span></h3><p>We are building a new research direction on the use of Lean for the formal specification and verification of real-world software. We are particularly interested in systems software, proof automation, and the integration of formal verification into modern software development workflows. We welcome researchers who would like to help shape this direction from the ground up.</p></div></li>
+<li><span class="number" aria-hidden="true">04</span><div><h3>Automata Theory and Automated Reasoning</h3><p>We investigate fundamental algorithms and their applications in program analysis, SAT/SMT solving, and formal verification.</p></div></li>
+</ol>
+<p class="callout">A strong background in <strong>any one</strong> of these areas is sufficient. We welcome candidates interested in crossing disciplinary boundaries. Prior knowledge of quantum computing is not required for the classical software verification track.</p>
+<p class="section-note">For our publications, open-source tools, and selected alumni, please visit <a href="./">my homepage</a>.</p>
+</section>
+<section id="opportunities" aria-labelledby="opportunities-heading">
+<h2 id="opportunities-heading">Opportunities</h2>
+<div class="opportunities">
+<article><h3>Postdoctoral Researchers</h3><ul><li>PhD in computer science, mathematics, physics, or a related field.</li><li>Strong research and publication record, with effective English communication skills.</li><li>Opportunities to pursue independent research and develop international collaborations.</li><li>Appointments of up to five years, subject to renewal and funding availability.</li></ul></article>
+<article><h3>Research Assistants</h3><ul><li>Bachelor's or master's degree in a relevant field.</li><li>Strong programming, mathematical, or theoretical skills, and an interest in research and tool development.</li></ul></article>
+<article><h3>Prospective PhD Students</h3><p>Candidates interested in pursuing doctoral research in the areas above are encouraged to contact me to discuss possible research topics and suitable PhD programs.</p></article>
+</div>
+</section>
+<section id="salary" aria-labelledby="salary-heading">
+<h2 id="salary-heading">Salary and Benefits</h2>
+<div class="salary-grid">
+<article class="salary-box"><h3>Postdoctoral Researchers</h3><p class="salary">NT$65,000–110,000 <small style="font-size:12px;color:var(--muted);font-weight:500"> / month</small></p><p>Approximately, depending on qualifications and experience. 13.5 months per year, subject to applicable regulations.</p></article>
+<article class="salary-box"><h3>Research Assistants</h3><p class="salary">NT$38,388+ <small style="font-size:12px;color:var(--muted);font-weight:500"> / month</small></p><p>Starting from NT$38,388 for bachelor's degree holders and NT$44,968 for master's degree holders, with adjustments based on qualifications and experience.</p></article>
+</div>
+<p class="salary-note"><strong>Benefits:</strong> Health and labor insurance, year-end bonuses, and other benefits in accordance with Academia Sinica regulations.</p>
+<p class="salary-note"><strong>PhD students:</strong> Funding arrangements depend on the doctoral program and available research support.</p>
+</section>
+<section id="living" aria-labelledby="living-heading">
+<h2 id="living-heading">Living in Taiwan</h2>
+<p>Taipei offers a safe, convenient, and vibrant environment, with excellent public transportation, healthcare, affordable local food, and easy access to nature.</p>
+<p class="section-note">Estimated living costs near Academia Sinica</p>
+<dl class="costs">
+<div><dt>Private studio</dt><dd>NT$12,000–20,000/month</dd></div>
+<div><dt>Two-bedroom apartment</dt><dd>NT$25,000–35,000/month</dd></div>
+<div><dt>Local meals</dt><dd>NT$100–180</dd></div>
+<div><dt>Metro and buses</dt><dd>NT$15–65 per ride</dd></div>
+<div><dt>Utilities and internet</dt><dd>NT$3,000–5,000/month</dd></div>
+</dl>
+<p class="section-note">Costs are approximate and depend on location and usage. Income tax depends on individual circumstances and residency status.</p>
+<p>See Academia Sinica's <a href="https://www.ifs.sinica.edu.tw/">Information for International Scholars</a> and <a href="https://www.ifs.sinica.edu.tw/pages/3452">Friendly Landlord Network</a> for practical information about living in Taiwan.</p>
+</section>
+<section id="apply" aria-labelledby="apply-heading">
+<h2 id="apply-heading">How to Apply</h2>
+<div class="apply-box"><p>Please contact Yu-Fang Chen with a brief introduction, CV, and research interests. Links to publications or relevant software projects are welcome.</p><a class="email" href="mailto:yfc@iis.sinica.edu.tw">yfc@iis.sinica.edu.tw</a></div>
+<h3>Formal postdoctoral applications</h3>
+<ol class="apply-list">
+<li>A brief CV.</li>
+<li>A description of your research interests (1–2 pages; informal descriptions are welcome).</li>
+<li>A publication list (a DBLP or Google Scholar link is sufficient).</li>
+<li>PDFs of two representative papers.</li>
+<li>Contact information for at least two references.</li>
+</ol>
+<p><strong>Starting date:</strong> Flexible, as early as possible. Applications are reviewed on a rolling basis until positions are filled.</p>
+</section>
+</main>
+<footer><span>Yu-Fang Chen · Institute of Information Science, Academia Sinica</span><a href="./">Back to homepage</a></footer>
+</div>
 </body>
 </html>
