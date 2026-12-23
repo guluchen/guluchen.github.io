@@ -109,8 +109,11 @@ fn sector_distance(n: usize, h: &[Bits], logical: &[Bits], axis: Basis) -> Resul
     }
 }
 
-fn process(req: Request) -> Result<Value> {
-    let code = Code::read(&req)?;
+fn process(
+    req: Request,
+    joint: Option<(basic::joint::Search<'_>, basic::Memory)>,
+) -> Result<Value> {
+    let code = Code::read(&req, joint.is_some())?;
     let n = code.n;
     let logical = binary::logicals(&code.rows, n)?;
     let k = logical.x.len();
@@ -239,6 +242,18 @@ fn process(req: Request) -> Result<Value> {
             memory = Some(m.build(n, &circuit, wires, &code.rows, &logical, &mut dec)?);
         }
     }
+    let scheduled = if let Some((search, opts)) = joint {
+        let physical = mapping
+            .as_ref()
+            .map_err(|e| anyhow::anyhow!("Cannot schedule unmapped Boris checks: {e}"))?;
+        let vertices = physical.as_ref().map_or(wires, |p| &p.wires);
+        let mut report =
+            basic::joint::boris_memory(&code, &order, &flags, vertices, &circuit, opts, search)?;
+        memory = Some(report["memory"].take());
+        Some(report)
+    } else {
+        None
+    };
     let mapping = match mapping {
         Ok(physical) => json!(physical),
         Err(e) => json!({"ok":false, "reason":e.to_string()}),
@@ -248,6 +263,33 @@ fn process(req: Request) -> Result<Value> {
         "flag_source":if req.flags.is_some() {"provided"} else {"minimum"},
         "backprop":backprop,"verified":ok,"mapping":mapping,"readouts":readouts,
         "circuit":circuit, "memory":memory});
+    if let Some(mut report) = scheduled {
+        for key in [
+            "scheduling",
+            "decoder",
+            "wires",
+            "readouts_per_round",
+            "layers_per_round",
+        ] {
+            result[key] = report[key].take();
+        }
+        result["scheduling"]["pcm_rows"] = json!(code
+            .indices
+            .x
+            .iter()
+            .chain(&code.indices.z)
+            .collect::<Vec<_>>());
+        result["interval_verified"] = json!(ok);
+        result["verified"] = json!(ok && result["scheduling"]["single_fault_ok"] == true);
+        // A routed CNOT list cannot be represented by the virtual direct
+        // blocks. The timed physical layers are exported in scheduling.
+        if code
+            .routes()
+            .is_some_and(|rs| rs.iter().any(|r| !r.edges.is_empty()))
+        {
+            result["circuit"] = Value::Null;
+        }
+    }
     if let Some(info) = fallback {
         result["flag_source"] = json!("hardware-d-ext");
         result["fallback"] = info;
@@ -258,6 +300,7 @@ fn process(req: Request) -> Result<Value> {
 /// Build, verify and optionally decode a protocol request. This entry point
 /// is shared by the native CLI and the web worker.
 pub fn run(mut request: Value) -> Result<Value> {
+    let mut cache = basic::joint::Cache::default();
     if request["schema"] == "EasyQECC-memory-comparison-v1" {
         let rows = request["runs"]
             .as_array_mut()
@@ -270,21 +313,15 @@ pub fn run(mut request: Value) -> Result<Value> {
                 .context("Missing replay request")?
                 .take();
             ensure!(input.get("memory").is_some(), "Missing memory options");
-            let report = run_one(input.clone())?;
+            let report = run_one(input.clone(), &mut cache)?;
             runs.push(json!({"request":input, "report":report}));
         }
         return Ok(json!({"schema":"EasyQECC-memory-comparison-v1","runs":runs}));
     }
-    run_one(request)
+    run_one(request, &mut cache)
 }
 
-fn run_one(mut request: Value) -> Result<Value> {
-    if request
-        .get("protocol")
-        .is_some_and(|s| s == "basic-syndrome-extraction")
-    {
-        return basic::run(request);
-    }
+fn run_one(mut request: Value, cache: &mut basic::joint::Cache) -> Result<Value> {
     // A browser export bundles the original input with the results. Always
     // recompute from its input, even if the exported results were edited.
     if request
@@ -296,7 +333,34 @@ fn run_one(mut request: Value) -> Result<Value> {
             .context("This report has no replay request")?
             .take();
     }
-    process(serde_json::from_value(request).context("Invalid Boris FT protocol request")?)
+    let strategy = request
+        .get_mut("memory")
+        .and_then(Value::as_object_mut)
+        .and_then(|m| m.remove("scheduling"))
+        .map(serde_json::from_value)
+        .transpose()
+        .context("Invalid memory scheduling")?
+        .unwrap_or_default();
+    let search = basic::joint::Search { strategy, cache };
+    if request
+        .get("protocol")
+        .is_some_and(|s| s == "basic-syndrome-extraction")
+    {
+        return basic::run(request, search);
+    }
+    let joint = if strategy == basic::joint::Strategy::Fixed {
+        None
+    } else {
+        Some((
+            search,
+            serde_json::from_value(request["memory"].take())
+                .context("Invalid scheduled memory request")?,
+        ))
+    };
+    process(
+        serde_json::from_value(request).context("Invalid Boris FT protocol request")?,
+        joint,
+    )
 }
 
 #[cfg(target_arch = "wasm32")]

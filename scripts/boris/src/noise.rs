@@ -32,7 +32,7 @@ pub(crate) fn probability<'de, D: Deserializer<'de>>(d: D) -> Result<Option<f64>
     f64::deserialize(d).map(Some)
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct NoiseModel {
     probabilities: [f64; LOCATIONS.len()],
     uniform: Option<f64>,

@@ -8,8 +8,9 @@ to see automatic CNOT reordering when there are no free flag sites.
 [Open the interactive example](https://guluchen.github.io/EasyQECC/?example=boris) to inspect the
 [[9,1,3]] surface code on a 5 × 5 grid with diagonal edges. **Basic syndrome extraction**
 is the default for a new placement. For a direct CSS placement, choose **Boris FT protocol**
-under **Extraction protocol**. A placement with a multi-site measurement group
-uses Basic. Enabling bridges can still yield direct checks eligible for Boris.
+under **Extraction protocol**. In **Memory LER**, choose **Joint Multi-Round
+Scheduling** for the three-round search. Routed CSS trees can also run Boris
+in the scheduled memory comparison.
 
 [Try shared flags](https://guluchen.github.io/EasyQECC/?example=shared) to
 place Steane checks using seven data sites, three readouts and one flag.
@@ -56,7 +57,7 @@ Use one of these representations.
   order. The optional `n` must match the common width. Both sectors must have distance
   3 or 4 and at least one logical qubit must remain. The engine checks commutation, rank
   and both distances. It accepts dependent checks.
-* **Placement** — `layout` is a direct EasyQECC layout or a successful case containing one.
+* **Placement** — `layout` is an EasyQECC layout or a successful case containing one. Fixed Boris needs direct checks. Scheduled Boris also accepts CSS bridge trees.
   Supply `graph.vertices` in placement order and `graph.edges` as pairs of hardware IDs.
   Optional `graph.amo_groups` lists groups of mutually exclusive couplers, each represented
   by a list of ID pairs. The layout uses vertex **indices** for `data_of_qubit`,
@@ -256,6 +257,28 @@ readout for a different check. The qubit total includes each physical site once.
 φ = 0, three physical sites supply seven bridge bits and zero extra flag
 bits. Reserving extra flags selects the general placement path and can
 change routing, gate count and idle time.
+
+## Joint Multi-Round Scheduling
+
+Add `"scheduling":"joint"` to a Basic or Boris `memory` object with
+`"rounds":3` and final data decoding. Use `"repeat"` for the same search
+and decoder restricted to repeating one round. The two modes leave the
+placement and Boris interval order unchanged. They consider both bases for
+every schedule even if the request asks to sample only one. The search is
+bounded. It prioritizes single-fault safety, then the leading pair error
+weight of the worse basis. A periodic circuit wins a tie.
+
+Use `scheduling.rounds` for the timed physical gates, `memory.stim` for
+the sampled circuit and `memory.sample` for the measured three-round LER.
+`scheduling.single_fault_ok` covers physical memory readout in X and Z.
+The original Boris verification is retained as `interval_verified`.
+The detector-history decoder uses the actual acquisition order of each
+round. Its predictions beyond two faults are approximate. See
+`decoder.audit.pair_truncated` for limits on large tables. To decode an
+external detector sample, set `memory.predict` to one array of fired
+zero-based detector IDs per shot and read `memory.predictions`. Omit
+`memory.sample` to skip simulation. The following section describes the
+original fixed Boris mode.
 
 ## Boris readouts and configurable memory experiments
 

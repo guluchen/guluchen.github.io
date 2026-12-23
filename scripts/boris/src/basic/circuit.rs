@@ -6,45 +6,50 @@ use crate::noise::{Counts, Location, NoiseModel};
 use crate::schedule::Stim;
 use crate::Basis;
 use anyhow::{bail, ensure, Context, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq, Hash)]
 pub(super) struct Circuit {
     pub data: Vec<usize>,
     pub checks: Vec<Check>,
     #[serde(rename = "flagCount")]
     pub flags: usize,
-    gates: Vec<Gate>,
+    pub gates: Vec<Gate>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq, Hash)]
 pub(super) struct Check {
-    ancilla: usize,
-    support: Vec<Term>,
-    flags: Vec<Flag>,
+    // A primary bridge profile may measure products such as S2·S4.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    pub ancilla: usize,
+    pub support: Vec<Term>,
+    pub flags: Vec<Flag>,
 }
-#[derive(Deserialize)]
-struct Flag {
-    vertex: usize,
-    index: usize,
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq, Hash)]
+pub(super) struct Flag {
+    pub vertex: usize,
+    pub index: usize,
     #[serde(default)]
-    bridge: bool,
+    pub bridge: bool,
 }
-#[derive(Deserialize)]
-struct Term {
-    q: usize,
-    vertex: usize,
-    pauli: String,
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq, Hash)]
+pub(super) struct Term {
+    pub q: usize,
+    pub vertex: usize,
+    pub pauli: String,
 }
-#[derive(Deserialize)]
-struct Gate {
-    kind: String,
-    op: String,
-    check: usize,
-    qubits: Vec<usize>,
-    tick: Option<usize>,
-    bit: Option<usize>,
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq, Hash)]
+pub(super) struct Gate {
+    pub kind: String,
+    pub op: String,
+    pub check: usize,
+    pub qubits: Vec<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tick: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bit: Option<usize>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -283,20 +288,41 @@ impl Plan {
         checks: &[Bits],
         logicals: &[Bits],
     ) -> Acquisition {
-        let data: Vec<_> = (0..self.n).collect();
+        Self::emit_rounds(
+            &vec![self; rounds],
+            b,
+            rates,
+            combinations,
+            checks,
+            logicals,
+        )
+    }
+
+    // Different schedules can acquire the same check at different times.
+    // Always join rounds by the *semantic* record, never by the position
+    // of the measurement in either physical gate stream.
+    pub fn emit_rounds(
+        plans: &[&Plan],
+        b: Basis,
+        rates: NoiseModel,
+        combinations: &[Bits],
+        checks: &[Bits],
+        logicals: &[Bits],
+    ) -> Acquisition {
+        let data: Vec<_> = (0..plans[0].n).collect();
         let mut stim = Stim::<Operations>::new(rates, None);
         let x = b == Basis::X;
-        let m = self.rows.len();
+        let m = plans[0].rows.len();
         stim.reset(x, &data);
         stim.tick();
         let mut check_det = Vec::new();
         let mut flag_det = Vec::new();
         let mut final_det = Vec::new();
-        for r in 0..rounds {
-            self.faults.ops.replay(&mut stim);
-            let offset = r * self.record.len();
+        for (r, plan) in plans.iter().enumerate() {
+            plan.faults.ops.replay(&mut stim);
+            let offset = r * plan.record.len();
             flag_det.push(
-                self.record[m..]
+                plan.record[m..]
                     .iter()
                     .map(|&loc| stim.detector(&[offset + loc]))
                     .collect(),
@@ -308,27 +334,25 @@ impl Plan {
                         stim.detector(
                             &indices(comb)
                                 .iter()
-                                .map(|&i| self.record[i])
+                                .map(|&i| plan.record[i])
                                 .collect::<Vec<_>>(),
                         ),
                     );
                 }
             } else {
-                for &pos in &self.record[..m] {
-                    ids.push(stim.detector(&[offset + pos, offset + pos - self.record.len()]));
+                let prev = &plans[r - 1].record;
+                for (&pos, &old) in plan.record[..m].iter().zip(prev) {
+                    ids.push(stim.detector(&[offset + pos, offset - prev.len() + old]));
                 }
             }
             check_det.push(ids);
         }
+        let last = &plans[plans.len() - 1].record;
         let start = stim.measure(x, &data);
         let read = |v| indices(v).iter().map(|q| start + q).collect::<Vec<_>>();
         for (&mask, &comb) in checks.iter().zip(combinations) {
             let mut refs = read(mask);
-            refs.extend(
-                indices(comb)
-                    .iter()
-                    .map(|&i| start - self.record.len() + self.record[i]),
-            );
+            refs.extend(indices(comb).iter().map(|&i| start - last.len() + last[i]));
             final_det.push(stim.detector(&refs));
         }
         for (i, &l) in logicals.iter().enumerate() {

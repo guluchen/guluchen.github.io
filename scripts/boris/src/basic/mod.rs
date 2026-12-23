@@ -2,6 +2,7 @@
 mod circuit;
 mod css;
 mod faults;
+pub(super) mod joint;
 mod mixed;
 
 use crate::{
@@ -25,7 +26,7 @@ struct Request {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Memory {
+pub(super) struct Memory {
     basis: Basis,
     #[serde(default, deserialize_with = "crate::noise::probability")]
     p: Option<f64>,
@@ -34,6 +35,7 @@ struct Memory {
     rounds: usize,
     idle: Option<bool>,
     sample: Option<Sample>,
+    predict: Option<Vec<Vec<usize>>>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -196,13 +198,21 @@ fn simulate(
     )
 }
 
-pub(super) fn run(req: Value) -> Result<Value> {
+pub(super) fn run(req: Value, search: joint::Search<'_>) -> Result<Value> {
     let Request {
         protocol,
         circuit,
         memory,
     } = serde_json::from_value(req).context("Invalid Basic request")?;
+    if search.strategy != joint::Strategy::Fixed {
+        return joint::run(circuit, memory, search, false);
+    }
+    ensure!(
+        memory.predict.is_none(),
+        "Detector prediction requires joint or repeat scheduling"
+    );
     let Memory {
+        predict: _,
         basis,
         p,
         noise,

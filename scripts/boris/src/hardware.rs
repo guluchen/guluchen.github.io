@@ -81,6 +81,13 @@ impl Hardware {
 }
 
 #[derive(Deserialize, Clone)]
+pub(super) struct Route {
+    pub members: Vec<usize>,
+    pub edges: Vec<Edge>,
+    pub controls: Vec<usize>,
+}
+
+#[derive(Deserialize, Clone)]
 pub(super) struct Placement {
     pub n: usize,
     pub m: usize,
@@ -89,6 +96,7 @@ pub(super) struct Placement {
     pub data_of_qubit: Vec<usize>,
     pub ancilla_of_stab: Vec<usize>,
     pub flags_of_stab: Vec<Vec<usize>>,
+    pub bridge_of_stab: Option<Vec<Route>>,
     /// Absent on legacy inputs which used exclusive flags.
     pub distinct_ancilla: Option<bool>,
     pub data: Vec<u8>,
@@ -127,6 +135,42 @@ impl Placement {
                 "Distinct syndrome ancillas requested"
             );
         }
+        if let Some(routes) = &self.bridge_of_stab {
+            ensure!(routes.len() == self.m, "Incorrect number of bridge routes");
+            let mut occupied = HashSet::new();
+            for (i, r) in routes.iter().enumerate() {
+                let root = self.ancilla_of_stab[i];
+                ensure!(
+                    r.members.first() == Some(&root)
+                        && r.members.len() <= 3
+                        && r.edges.len() + 1 == r.members.len(),
+                    "Invalid bridge tree at S{}",
+                    i + 1
+                );
+                let mut tree = HashSet::from([root]);
+                for (&v, &(u, child)) in r.members[1..].iter().zip(&r.edges) {
+                    ensure!(
+                        v < size
+                            && data[v] == 0
+                            && child == v
+                            && tree.contains(&u)
+                            && tree.insert(v),
+                        "Invalid parent or child at S{}",
+                        i + 1
+                    );
+                }
+                ensure!(
+                    self.distinct_ancilla != Some(true) || tree.is_disjoint(&occupied),
+                    "Distinct measurement groups overlap"
+                );
+                ensure!(
+                    r.controls.iter().all(|u| tree.contains(u)),
+                    "Control outside its bridge tree"
+                );
+                busy.extend(&tree);
+                occupied.extend(tree);
+            }
+        }
         let mut claimed = HashSet::new();
         for row in &self.flags_of_stab {
             let mut local = HashSet::new();
@@ -153,19 +197,41 @@ impl Placement {
 
     pub fn activated_edges(&self, graph: &Hardware) -> Result<Vec<Edge>> {
         let mut active = BTreeSet::new();
+        let mut require = |a: usize, v: usize| -> Result<()> {
+            ensure!(
+                graph.adj[a].binary_search(&v).is_ok(),
+                "Missing coupling v{}–v{}",
+                graph.id_at(a),
+                graph.id_at(v)
+            );
+            active.insert(edge(a, v));
+            Ok(())
+        };
         for (i, &a) in self.ancilla_of_stab.iter().enumerate() {
             let support = self
                 .data_of_qubit
                 .iter()
                 .filter(|&&v| self.h_x[i][v] | self.h_z[i][v] != 0);
-            for &v in support.chain(&self.flags_of_stab[i]) {
+            if let Some(routes) = &self.bridge_of_stab {
+                let r = &routes[i];
+                for &(u, v) in &r.edges {
+                    require(u, v)?;
+                }
                 ensure!(
-                    graph.adj[a].binary_search(&v).is_ok(),
-                    "Missing coupling v{}–v{}",
-                    graph.id_at(a),
-                    graph.id_at(v)
+                    r.controls.len() == support.clone().count(),
+                    "Incorrect bridge control count at S{}",
+                    i + 1
                 );
-                active.insert(edge(a, v));
+                for (&u, &v) in r.controls.iter().zip(support) {
+                    require(u, v)?;
+                }
+            } else {
+                for &v in support {
+                    require(a, v)?;
+                }
+            }
+            for &v in &self.flags_of_stab[i] {
+                require(a, v)?;
             }
         }
         for group in &graph.groups {

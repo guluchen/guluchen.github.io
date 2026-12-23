@@ -1,5 +1,5 @@
-import { workerTask } from "./worker-task.js?v=20261223-noise1";
-import { hardware } from "./hardware.js?v=20261223-noise1";
+import { workerTask } from "./worker-task.js?v=20261223-joint1";
+import { hardware } from "./hardware.js?v=20261223-joint1";
 
 // Interval flags use one directly connected syndrome ancilla per check.
 // Rust revalidates the full placement, graph, CSS checks, rank and distances.
@@ -18,9 +18,13 @@ export function directLayout(layout) {
   return direct;
 }
 
-export function borisUnavailable(layout) {
-  const css = "Requires a direct CSS placement with X and Z checks.";
-  if (!directLayout(layout)) return css;
+export function borisUnavailable(layout, scheduling = "fixed") {
+  const scheduled = scheduling !== "fixed";
+  const css = scheduled ? "Requires a CSS placement with X and Z checks." :
+    "Requires a direct CSS placement with X and Z checks.";
+  if (scheduled && layout?.bridge_profile) return "Adaptive bridge profiles use Basic primary checks.";
+  if (scheduled ? !layout?.data_of_qubit : !directLayout(layout)) return css;
+  if (scheduled && layout.m > 128) return "Scheduled memory supports up to 128 checks.";
   let nx = 0, nz = 0;
   for (let i = 0; i < layout.m; i++) {
     const x = layout.h_x?.[i]?.some(Boolean);
@@ -42,12 +46,12 @@ export function borisUnavailable(layout) {
   return null;
 }
 
-export function supportsBoris({ layout }) {
-  return !borisUnavailable(layout);
+export function supportsBoris({ layout }, scheduling = "fixed") {
+  return !borisUnavailable(layout, scheduling);
 }
 
 export function request(input, signal) {
-  return workerTask(new URL("./boris-worker.js?v=20261223-noise1", import.meta.url),
+  return workerTask(new URL("./boris-worker.js?v=20261223-joint1", import.meta.url),
     input, { signal, label: "circuit engine" });
 }
 

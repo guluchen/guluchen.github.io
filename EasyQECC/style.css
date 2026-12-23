@@ -788,3 +788,69 @@ button.circuit-gate[aria-pressed="true"] {
   border-bottom: 1px solid #30404c;
   white-space: nowrap;
 }
+
+/* Three-round schedule controls and the physical tick inspector. */
+#memoryForm .schedule-field {
+  width: 100%;
+  min-width: 0;
+  flex: 1 1 100%;
+}
+#memoryForm .schedule-field label { display: block; width: 100%; }
+#memoryScheduling, #scheduleProtocol {
+  display: block;
+  box-sizing: border-box;
+  margin: .28rem 0;
+  max-width: 100%;
+  min-height: 2.65rem;
+  font-size: 1rem;
+}
+#memoryScheduling { width: 100%; }
+#memoryPanel #memorySchedulingHint { margin: 0; font-size: .85rem; line-height: 1.4; }
+#memoryScheduleDetails { border-top: 1px solid #30404c; }
+.schedule-controls, .schedule-rounds { display: flex; gap: .4rem; align-items: center; }
+.schedule-controls { flex-wrap: wrap; margin: .25rem 0 .6rem; }
+#scheduleProtocol { margin: 0; width: auto; min-width: 7rem; flex: 1 1 7rem; }
+.schedule-rounds { flex: 3 1 15rem; }
+#memoryPanel .schedule-rounds button {
+  flex: 1 1 auto;
+  font-size: .88rem;
+  padding: .3rem .45rem;
+  color: var(--ink);
+  min-height: 2.65rem;
+}
+#memoryPanel .schedule-rounds button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background-color: var(--accent);
+  color: var(--bg0);
+  font-weight: 700;
+}
+.schedule-scroll {
+  max-height: min(46vh, 24rem);
+  overflow: auto;
+  border: 1px solid #30404c;
+  border-radius: .25rem;
+  background: var(--bg0);
+  margin-bottom: .6rem;
+}
+.schedule-ticks { margin: 0; padding: 0; list-style: none; }
+.schedule-ticks li { display: flex; align-items: baseline; gap: .25rem; padding: .48rem .4rem; }
+.schedule-ticks li + li { border-top: 1px solid #30404c; }
+.schedule-ticks strong { flex: 0 0 2rem; color: var(--accent); font-size: .82rem; }
+.schedule-ticks li > div { display: flex; flex-wrap: wrap; gap: .35rem; min-width: 0; }
+.schedule-gate {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .33rem;
+  max-width: 100%;
+  padding: .3rem .4rem;
+  background: #20313e;
+  border-radius: .2rem;
+  color: #d4e2ee;
+  overflow-wrap: anywhere;
+  font: .79rem/1.35 ui-monospace, monospace;
+}
+.schedule-gate span:first-child { color: #afc3d2; }
+.schedule-gate b { color: #69d8d1; }
+.schedule-gate.bridge b { color: #95bdff; }
+.schedule-gate.flag b { color: #ffbf75; }
