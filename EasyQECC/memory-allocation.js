@@ -1,3 +1,5 @@
+import { node, svgNode, placementComparison } from "./placement-map.js?v=20261223-placement1";
+
 // Resource budgets are local to this memory experiment. The main placement,
 // including the reservations used by the inspector, stays untouched.
 const el = id => document.getElementById(id);
@@ -9,12 +11,13 @@ const fields = [
 
 export function allocationControls({ layout, graph, signal }) {
   const toggle = el("memoryAllocate");
+  const move = el("memoryRelocate");
   const mode = el("memoryScheduling");
   const limits = el("allocationLimits");
   const hint = el("allocationHint");
   const size = graph.vertices.length;
-  toggle.checked = false;
-  toggle.disabled = !!layout.bridge_profile;
+  move.checked = toggle.checked = false;
+  move.disabled = toggle.disabled = !!layout.bridge_profile;
   el("memoryMaxBridges").value = String(Math.max(0, ...(layout.bridge_of_stab || []).map(r => r.edges.length)));
   el("memoryMaxFlags").value = Math.max(0, ...layout.flags_of_stab.map(fs => fs.length));
   for (const name of ["memoryBridgeSites", "memoryFlagSites", "memoryMaxQubits"]) {
@@ -23,30 +26,56 @@ export function allocationControls({ layout, graph, signal }) {
     input.value = "";
   }
   el("memoryMaxQubits").placeholder = String(size);
-  el("memoryAllocationLimit").value = 4;
-  el("allocationPolicy").textContent = (layout.distinct_ancilla === false ?
+  const policy = layout.distinct_ancilla === false ?
     "Checks can share sites after readout and reset. A shared site counts once." :
-    "Each flag needs its own site. The original ancilla reuse policy still applies.") +
-    " Data and syndrome roots stay fixed. More candidates take longer.";
+    "Each flag needs its own site. The original ancilla reuse policy still applies.";
+  const count = el("memoryAllocationLimit");
+  const extra = el("memoryPlacementLimit");
+  count.value = 4;
+  extra.value = 2;
+  function describeLimits() {
+    let message = " Data and syndrome sites stay fixed.";
+    if (move.checked) {
+      const total = (1 + extra.valueAsNumber) * count.valueAsNumber;
+      message = extra.checkValidity() && count.checkValidity()
+        ? " Input + " + extra.value + " alternatives, up to " + total + " allocations per protocol. Larger limits take longer."
+        : " Choose 1–8 extra placements and 1–32 allocations per placement.";
+    }
+    el("allocationPolicy").textContent = policy + message;
+  }
   function sync() {
     if (mode.value === "fixed" || toggle.disabled) toggle.checked = false;
+    if (!toggle.checked) move.checked = false;
     limits.hidden = !toggle.checked;
+    limits.classList.toggle("moving", move.checked);
     for (const [, id] of fields) el(id).disabled = !toggle.checked;
+    el("placementBudget").hidden = extra.disabled = !move.checked;
+    el("allocationLimitLabel").textContent = move.checked ? "Allocations per placement" : "Allocations to try";
     hint.textContent = toggle.disabled ? "Adaptive bridge profiles keep the original primary circuit." :
+      move.checked ? "Compare new data and syndrome ancilla sites for the same PCM. The limits apply to every placement." :
       toggle.checked ? "Set upper limits for each protocol. The search can use fewer sites, including zero extra flags." :
-      mode.value === "fixed" ? "Enabling this switches to Joint scheduling." : "Use the placed routes and the protocol’s usual flag rules.";
+      mode.value === "fixed" ? "Either option enables Joint scheduling. Moving sites also enables bridge and flag allocation." :
+        "Use the placed routes and the protocol’s usual flag rules.";
+    describeLimits();
   }
-  toggle.addEventListener("change", () => {
+  for (const field of [count, extra]) field.addEventListener("input", describeLimits, { signal });
+  function update() {
     if (toggle.checked && mode.value === "fixed") mode.value = "joint";
     mode.dispatchEvent(new Event("change"));
+  }
+  toggle.addEventListener("change", update, { signal });
+  move.addEventListener("change", () => {
+    if (move.checked) toggle.checked = true;
+    update();
   }, { signal });
   sync();
   return {
     sync,
     read() {
       if (!toggle.checked || toggle.disabled || mode.value === "fixed") return undefined;
-      const values = {};
-      for (const [key, id] of fields) {
+      const values = move.checked ? { placement: "auto" } : {};
+      const enabled = move.checked ? [...fields, ["placement_limit", extra.id]] : fields;
+      for (const [key, id] of enabled) {
         const input = el(id);
         const label = input.closest("label").firstChild.textContent.trim();
         const n = Number(input.value);
@@ -59,19 +88,6 @@ export function allocationControls({ layout, graph, signal }) {
       return values;
     },
   };
-}
-
-function node(tag, text, cls) {
-  const element = document.createElement(tag);
-  if (text != null) element.textContent = text;
-  if (cls) element.className = cls;
-  return element;
-}
-
-function svgNode(tag, attrs) {
-  const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
-  for (const [key, value] of Object.entries(attrs)) element.setAttribute(key, value);
-  return element;
 }
 
 // Draw one check at a time. Physical indices in the witness are translated
@@ -125,12 +141,12 @@ function routeDiagram(layout, i, vertices) {
 }
 
 const labels = {
-  placed: "Reserved first", compact: "Compact", parallel: "Spread flags",
+  placed: "Reserved first", remapped: "Remapped", compact: "Compact", parallel: "Spread flags",
   "no-extra-flags": "No flags", rerouted: "Rerouted", "rerouted-bare": "Route, no flags",
   shared: "Reuse", "single-flag": "One flag", selective: "Selective",
 };
 
-export function showAllocation(groups, names, vertices, download) {
+export function showAllocation(groups, names, vertices, download, coords) {
   const details = el("allocationDetails");
   const view = el("allocationView");
   const cases = groups.map(g => g[0]).filter(c => c.report.allocation);
@@ -141,6 +157,9 @@ export function showAllocation(groups, names, vertices, download) {
     details.open = false;
     return;
   }
+  const moving = reports.some(r => r.allocation.placement);
+  details.querySelector("summary").textContent = moving ? "Placement, bridges & flags" : "Selected bridges & flags";
+  const placement = node("section", null, "placement-view");
   const controls = node("div", null, "allocation-selectors");
   const protocol = node("select");
   protocol.id = "allocationProtocol";
@@ -149,7 +168,10 @@ export function showAllocation(groups, names, vertices, download) {
   const check = node("select");
   check.id = "allocationCheck";
   check.setAttribute("aria-label", "Allocated check");
-  controls.append(protocol, check);
+  if (moving) {
+    controls.classList.add("placement-protocol");
+    controls.append(protocol);
+  } else controls.append(protocol, check);
   const info = node("p");
   const plot = node("div", null, "allocation-diagram");
   const legend = node("div", null, "allocation-legend");
@@ -164,11 +186,13 @@ export function showAllocation(groups, names, vertices, download) {
   const save = node("button", "Download selected placement", "cancel");
   save.type = "button";
   save.id = "allocationExport";
-  view.append(controls, info, plot, legend, connections, table, explain, save);
+  view.append(controls, placement);
+  if (moving) view.append(check);
+  view.append(info, plot, legend, connections, table, explain, save);
   const current = () => reports[protocol.selectedIndex];
 
+  let layout;
   function draw() {
-    const { layout } = current().allocation;
     const i = check.selectedIndex;
     const root = layout.ancilla_of_stab[i];
     const route = layout.bridge_of_stab?.[i];
@@ -186,14 +210,26 @@ export function showAllocation(groups, names, vertices, download) {
   }
   function refresh() {
     const r = current();
-    const { layout, candidates, chosen } = r.allocation;
-    check.replaceChildren(...layout.ancilla_of_stab.map((v,i) =>
-      new Option("S"+(i+1)+" · "+vertices[v], String(i))));
-    const first = layout.ancilla_of_stab.findIndex((_,i) =>
-      layout.flags_of_stab[i].length || layout.bridge_of_stab?.[i].edges.length);
-    check.selectedIndex = Math.max(0,first);
-    info.textContent = candidates[chosen].qubits + " qubits used · " + r.allocation.placed_qubits +
-      " reserved in the original placement. The diagram shows hardware IDs for this experiment only.";
+    const { candidates, chosen } = r.allocation;
+    const first = r.allocation.layout.ancilla_of_stab.findIndex((_,i) =>
+      r.allocation.layout.flags_of_stab[i].length || r.allocation.layout.bridge_of_stab?.[i].edges.length);
+    let row = Math.max(0, first);
+    function inspect(next) {
+      layout = next;
+      check.replaceChildren(...layout.ancilla_of_stab.map((v,i) =>
+        new Option("S"+(i+1)+" · "+vertices[v], String(i))));
+      check.selectedIndex = row;
+      if (moving) {
+        info.textContent = (layout === r.allocation.layout ? "Selected" : "Input") + " check · hardware IDs";
+      } else {
+        info.textContent = candidates[chosen].qubits + " qubits used · " + r.allocation.placed_qubits +
+          " reserved in the original placement. The diagram shows hardware IDs for this experiment only.";
+      }
+      draw();
+    }
+    check.onchange = () => { row = check.selectedIndex; draw(); };
+    if (r.allocation.placement) placementComparison(placement, cases[protocol.selectedIndex], coords, inspect);
+    else { placement.hidden = true; inspect(r.allocation.layout); }
     table.replaceChildren();
     const head = table.createTHead().insertRow();
     for (const text of ["Candidate","Qubits","B / F","1 fault","Pair score"]) head.append(node("th",text));
@@ -202,7 +238,8 @@ export function showAllocation(groups, names, vertices, download) {
       const row = body.insertRow();
       const selected = i === chosen;
       if (selected) row.classList.add("allocation-winner");
-      const label = node("th", (selected ? "✓ " : "") + (labels[c.source] || c.source));
+      const position = moving ? "P" + c.position + " · " : "";
+      const label = node("th", (selected ? "✓ " : "") + position + (labels[c.source] || c.source));
       label.scope = "row";
       const { X, Z } = c.score;
       const worst = Math.max(X.pair_mass, Z.pair_mass);
@@ -220,7 +257,6 @@ export function showAllocation(groups, names, vertices, download) {
       "Pair score is the larger X or Z fault-pair weight. Lower is better. Only the selected row is sampled for LER." +
       (clipped ? " * Partial pair sum. Complete sums take priority." : "") +
       (unverified ? " † Boris interval verification failed." : "");
-    draw();
   }
   save.addEventListener("click", () => {
     const r = current();
@@ -240,6 +276,5 @@ export function showAllocation(groups, names, vertices, download) {
     download("easyqecc-"+r.protocol.id+"-placement.json", JSON.stringify(data,null,2)+"\n", "application/json");
   });
   protocol.addEventListener("change",refresh);
-  check.addEventListener("change",draw);
   refresh();
 }

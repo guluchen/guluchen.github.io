@@ -25,7 +25,7 @@ export function boris_protocol(request) {
 function __wbg_get_imports() {
     const import0 = {
         __proto__: null,
-        __wbg_easyQeccAllocationProgress_c6a9fde7a88abf86: function() { return handleError(function (arg0, arg1) {
+        __wbg_easyQeccAllocationProgress_673dcd6959ab56c2: function() { return handleError(function (arg0, arg1) {
             globalThis.easyQeccAllocationProgress(arg0 >>> 0, arg1 >>> 0);
         }, arguments); },
         __wbindgen_generic_0000000000000001: function(arg0, arg1) {

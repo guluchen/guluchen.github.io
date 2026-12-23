@@ -1,12 +1,12 @@
-import { availableProtocols } from "./extraction-protocols.js?v=20261223-resources1";
-import { createBridgeView } from "./bridge-view.js?v=20261223-resources1";
-import { borisUnavailable } from "./boris-protocol.js?v=20261223-resources1";
-import { readoutsPerRound } from "./syndrome-circuit.js?v=20261223-resources1";
-import { showMemory } from "./memory-view.js?v=20261223-resources1";
+import { availableProtocols } from "./extraction-protocols.js?v=20261223-placement1";
+import { createBridgeView } from "./bridge-view.js?v=20261223-placement1";
+import { borisUnavailable } from "./boris-protocol.js?v=20261223-placement1";
+import { readoutsPerRound } from "./syndrome-circuit.js?v=20261223-placement1";
+import { showMemory } from "./memory-view.js?v=20261223-placement1";
 
 const PAGE_SIZE = 24;
 
-export function createSyndromeView(onGateChange, graphEl) {
+export function createSyndromeView(onGateChange, graphEl, graphCoords) {
   const el = id => document.getElementById(id);
   const panel = el("syndromeCircuit");
   const title = el("syndromeTitle");
@@ -366,7 +366,7 @@ export function createSyndromeView(onGateChange, graphEl) {
       protocol.show?.(result, context);
       savedOrders.set(protocol.id, orders);
       if (result?.circuit || result?.report) {
-        showMemory({ ...context, primary: overlay ? null : primary,
+        showMemory({ ...context, coords: graphCoords?.(graph), primary: overlay ? null : primary,
           orders: savedOrders.get("boris-ft"), boris: result.report });
       }
       panel.hidden = !primary && !protocol.show && protocolSelect.hidden;

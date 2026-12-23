@@ -1,14 +1,95 @@
-//! Bounded enumeration of physical readout trees. Data and readout roots
-//! never move. Every nonidentity PCM term gets one adjacent controller.
+//! Bounded enumeration of physical readout trees for given data sites.
+//! Every nonidentity PCM term gets one adjacent controller.
 use super::Limits;
 use crate::hardware::{Hardware, Placement, Route};
 use anyhow::{ensure, Result};
 use std::collections::BTreeSet;
 
 #[derive(Clone)]
-struct OptionRow {
+pub(super) struct OptionRow {
     route: Route,
     edges: BTreeSet<(usize, usize)>,
+}
+
+fn keep(rows: &mut Vec<OptionRow>, graph: &Hardware, data: &[usize], r: Route) -> bool {
+    if !rows.iter().any(|opt| opt.route == r) {
+        let edges = r
+            .edges
+            .iter()
+            .copied()
+            .chain(r.controls.iter().copied().zip(data.iter().copied()))
+            .map(|(a, b)| (a.min(b), a.max(b)))
+            .collect();
+        if graph.allows(&edges) {
+            rows.push(OptionRow { route: r, edges });
+        }
+    }
+    rows.len() >= 64
+}
+
+/// Accept an ordered tree and consider its physically legal term controls.
+/// This is common to fixed-root routing and movable-root search.
+pub(super) fn expand(
+    rows: &mut Vec<OptionRow>,
+    graph: &Hardware,
+    data: &[usize],
+    root: usize,
+    edges: &[(usize, usize)],
+) -> bool {
+    let members: Vec<_> = std::iter::once(root)
+        .chain(edges.iter().map(|e| e.1))
+        .collect();
+    let mut choices = vec![];
+    for &v in data {
+        let available: Vec<_> = members
+            .iter()
+            .copied()
+            .filter(|&u| graph.neighbors(u).binary_search(&v).is_ok())
+            .collect();
+        if available.is_empty() {
+            return false;
+        }
+        choices.push(available);
+    }
+    // Include controller variations on the very same tree. For high
+    // weight checks we sample a bounded set in both directions.
+    let n = choices.iter().fold(1, |a, r| (a * r.len()).min(16));
+    for k in 0..n {
+        let mut index = k / 2;
+        let controls: Vec<_> = choices
+            .iter()
+            .map(|row| {
+                let j = index % row.len();
+                index /= row.len();
+                if k % 2 == 0 {
+                    row[j]
+                } else {
+                    row[row.len() - 1 - j]
+                }
+            })
+            .collect();
+        // A leaf that never controls data only adds an unused bridge.
+        if edges
+            .iter()
+            .any(|&(_, v)| !controls.contains(&v) && !edges.iter().any(|&(a, _)| a == v))
+        {
+            continue;
+        }
+        if keep(
+            rows,
+            graph,
+            data,
+            Route {
+                members: members.clone(),
+                edges: edges.to_vec(),
+                controls,
+            },
+        ) {
+            return true;
+        }
+    }
+
+    false
 }
 
 fn row_options(layout: &Placement, graph: &Hardware, i: usize, cap: usize) -> Vec<OptionRow> {
@@ -25,24 +106,9 @@ fn row_options(layout: &Placement, graph: &Hardware, i: usize, cap: usize) -> Ve
             && (layout.distinct_ancilla != Some(true) || !layout.ancilla_of_stab.contains(&v))
     };
     let mut rows = Vec::<OptionRow>::new();
-    let mut keep = |r: Route| {
-        if !rows.iter().any(|opt| opt.route == r) {
-            let edges = r
-                .edges
-                .iter()
-                .copied()
-                .chain(r.controls.iter().copied().zip(data.iter().copied()))
-                .map(|(a, b)| (a.min(b), a.max(b)))
-                .collect();
-            if graph.allows(&edges) {
-                rows.push(OptionRow { route: r, edges });
-            }
-        }
-        rows.len() >= 64
-    };
     if let Some(routes) = &layout.bridge_of_stab {
         if routes[i].edges.len() <= cap {
-            keep(routes[i].clone());
+            keep(&mut rows, graph, &data, routes[i].clone());
         }
     }
     let mut probes = 0;
@@ -51,54 +117,7 @@ fn row_options(layout: &Placement, graph: &Hardware, i: usize, cap: usize) -> Ve
         if probes > 2048 {
             return true;
         }
-        let members: Vec<_> = std::iter::once(root)
-            .chain(edges.iter().map(|e| e.1))
-            .collect();
-        let mut choices = vec![];
-        for &v in &data {
-            let available: Vec<_> = members
-                .iter()
-                .copied()
-                .filter(|&u| graph.neighbors(u).binary_search(&v).is_ok())
-                .collect();
-            if available.is_empty() {
-                return false;
-            }
-            choices.push(available);
-        }
-        // Include controller variations on the very same tree. For high
-        // weight checks we sample a bounded set in both directions.
-        let n = choices.iter().fold(1, |a, r| (a * r.len()).min(16));
-        for k in 0..n {
-            let mut index = k / 2;
-            let controls: Vec<_> = choices
-                .iter()
-                .map(|row| {
-                    let j = index % row.len();
-                    index /= row.len();
-                    if k % 2 == 0 {
-                        row[j]
-                    } else {
-                        row[row.len() - 1 - j]
-                    }
-                })
-                .collect();
-            // A leaf that never controls data only adds an unused bridge.
-            if edges
-                .iter()
-                .any(|&(_, v)| !controls.contains(&v) && !edges.iter().any(|&(a, _)| a == v))
-            {
-                continue;
-            }
-            if keep(Route {
-                members: members.clone(),
-                edges: edges.to_vec(),
-                controls,
-            }) {
-                return true;
-            }
-        }
-        false
+        expand(&mut rows, graph, &data, root, edges)
     };
     if visit(&[]) || cap == 0 {
         return rows;
@@ -133,6 +152,8 @@ struct RouteSearch<'a> {
     options: &'a [Vec<OptionRow>],
     graph: &'a Hardware,
     distinct: bool,
+    // Fixed roots are already in occupied. New roots are charged with the tree.
+    fixed_roots: bool,
     occupied: Vec<usize>,
     remaining: usize,
     bridge_uses: Vec<usize>,
@@ -150,9 +171,9 @@ impl RouteSearch<'_> {
         };
         let options = &self.options[i];
         let mut order: Vec<_> = (0..options.len()).collect();
-        order.sort_by_key(|&j| {
+        order.sort_by_cached_key(|&j| {
             let r = &options[j].route;
-            let extra = &r.members[1..];
+            let extra = &r.members[usize::from(self.fixed_roots)..];
             let fresh = extra.iter().filter(|&&v| self.occupied[v] == 0).count();
             let conflict = extra.iter().map(|&v| self.occupied[v]).sum::<usize>();
             let count = r.edges.len();
@@ -170,7 +191,9 @@ impl RouteSearch<'_> {
                 // Rotate the first choice in a subset of rows, then use
                 // the least costly compatible completions of the others.
                 pass => {
-                    let offset = if (i + pass).is_multiple_of(2 + pass % 3) {
+                    let offset = if !self.fixed_roots {
+                        pass - 3
+                    } else if (i + pass).is_multiple_of(2 + pass % 3) {
                         1 + pass / 3
                     } else {
                         0
@@ -186,9 +209,13 @@ impl RouteSearch<'_> {
             }
             self.nodes -= 1;
             let opt = &options[j];
-            let extra = &opt.route.members[1..];
+            let extra = &opt.route.members[usize::from(self.fixed_roots)..];
+            let children = &opt.route.members[1..];
             let fresh = extra.iter().filter(|&&v| self.occupied[v] == 0).count();
-            let bridges = extra.iter().filter(|&&v| self.bridge_uses[v] == 0).count();
+            let bridges = children
+                .iter()
+                .filter(|&&v| self.bridge_uses[v] == 0)
+                .count();
             if bridges > self.bridge_left
                 || fresh > self.remaining
                 || (self.distinct && fresh != extra.len())
@@ -200,6 +227,8 @@ impl RouteSearch<'_> {
             if self.graph.allows(&self.active) {
                 for &v in extra {
                     self.occupied[v] += 1;
+                }
+                for &v in children {
                     self.bridge_uses[v] += 1;
                 }
                 self.remaining -= fresh;
@@ -210,6 +239,8 @@ impl RouteSearch<'_> {
                 }
                 for &v in extra {
                     self.occupied[v] -= 1;
+                }
+                for &v in children {
                     self.bridge_uses[v] -= 1;
                 }
                 self.remaining += fresh;
@@ -221,6 +252,48 @@ impl RouteSearch<'_> {
         }
         false
     }
+}
+
+/// Choose all roots and their trees together. Only the data sites are
+/// preoccupied. A site which is a root in one row and a bridge in another
+/// still consumes one bridge site and one physical site in the union.
+pub(super) fn choose_roots(
+    options: &[Vec<OptionRow>],
+    graph: &Hardware,
+    data: &[u8],
+    distinct: bool,
+    limits: Limits,
+    pass: usize,
+    clipped: &mut bool,
+) -> Option<Vec<Route>> {
+    let mut order: Vec<_> = (0..options.len()).collect();
+    order.sort_by_key(|&i| options[i].len());
+    let mut search = RouteSearch {
+        graph,
+        options,
+        distinct,
+        fixed_roots: false,
+        occupied: data.iter().map(|&v| v as usize).collect(),
+        remaining: limits
+            .max_qubits
+            .checked_sub(data.iter().filter(|&&v| v != 0).count())?,
+        bridge_left: limits.max_bridge_sites,
+        bridge_uses: vec![0; data.len()],
+        active: BTreeSet::new(),
+        assignment: vec![0; options.len()],
+        pass,
+        nodes: 1200,
+    };
+    let found = search.solve(&order);
+    *clipped |= !found && search.nodes == 0;
+    found.then(|| {
+        search
+            .assignment
+            .iter()
+            .enumerate()
+            .map(|(i, &j)| options[i][j].route.clone())
+            .collect()
+    })
 }
 
 pub(super) fn variants(
@@ -296,6 +369,7 @@ pub(super) fn variants(
             options: &choices,
             graph,
             distinct: layout.distinct_ancilla == Some(true),
+            fixed_roots: true,
             occupied: occupied.clone(),
             remaining: limits.max_qubits - pinned.len(),
             bridge_left: limits.max_bridge_sites,

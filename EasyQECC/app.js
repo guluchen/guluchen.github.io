@@ -1,8 +1,8 @@
 /* EasyQECC · in-browser or local server synthesis. */
-import { workerTask } from "./worker-task.js?v=20261223-resources1";
-import { resetNoiseControls } from "./memory-noise.js?v=20261223-resources1";
-import { syncMemoryAction } from "./memory-view.js?v=20261223-resources1";
-import { createSyndromeView } from "./syndrome-view.js?v=20261223-resources1";
+import { workerTask } from "./worker-task.js?v=20261223-placement1";
+import { resetNoiseControls } from "./memory-noise.js?v=20261223-placement1";
+import { syncMemoryAction } from "./memory-view.js?v=20261223-placement1";
+import { createSyndromeView } from "./syndrome-view.js?v=20261223-placement1";
 
 const COLORS = {
   bg: "#162028",
@@ -23,7 +23,7 @@ const COLORS = {
 
 const SESSION_KEY = "easyqecc-demo-live-v5";
 /** Bump when static catalog/assets change so Pages CDN cannot serve stale JSON. */
-const ASSET_V = "20261223-resources1";
+const ASSET_V = "20261223-placement1";
 const DEFAULT_PRESET_ID = "iqm-aphrodite-54";
 const DEFAULT_PLACE_CODE = "examples/matrices/surface-9-1-3.pcm";
 const AUTO_PCM = "qecchallenge:auto";
@@ -1059,7 +1059,8 @@ function drawGeomKey(g) {
 }
 
 const syndromeView = createSyndromeView(() => draw(),
-  g => graphToElText(g, g.el || state.graphEl[g.id]));
+  g => graphToElText(g, g.el || state.graphEl[g.id]),
+  g => resolveGraphCoords(g, g.el || state.graphEl[g.id]));
 
 function draw() {
   syndromeView.update(state.live.layout, state.live.graph);
@@ -1738,14 +1739,17 @@ function reportError(error) {
 }
 
 // All examples use the same graph reader, solver and protocol builders as Run.
-async function prepareExample(name, plainGrid = false) {
+async function prepareExample(name, plainGrid = false, reuse = false) {
   if (name === "bridge-933") return prepareTrihexExample();
   if (state.jobId) return;
   const shared = name === "shared";
   const flagDemo = name === "bridge-flags";
   const chain = flagDemo || name === "bridge-search";
-  const jointBridge = name === "joint-bridge" || name === "resources";
-  const joint = name === "joint" || jointBridge;
+  const relocate = name === "placement";
+  const resources = name === "resources" || relocate;
+  const gridPlacement = relocate && plainGrid;
+  const jointBridge = name === "joint-bridge" || (resources && !gridPlacement);
+  const joint = name === "joint" || jointBridge || gridPlacement;
   const compare = joint || name === "ler" || name === "boris";
   const id = jointBridge ? "iqm-aphrodite-54" : shared || chain ? "custom" :
     compare && plainGrid ? "grid-5x5" : "grid-5x5-diag";
@@ -1783,7 +1787,7 @@ async function prepareExample(name, plainGrid = false) {
   el("placeCode").value = shared ? "examples/matrices/steane-7-1-3.pcm" :
     name === "auto" ? AUTO_PCM : DEFAULT_PLACE_CODE;
   el("css").checked = !chain;
-  el("distinct").checked = !shared && !chain;
+  el("distinct").checked = !shared && !chain && !(gridPlacement && reuse);
   el("distanceMode").value = chain ? "cegar-classic" : "cegar-distqldpc";
   el("timeout").value = "90";
   el("fpa").value = jointBridge || shared || flagDemo ? "1" : "0";
@@ -1800,7 +1804,8 @@ async function prepareExample(name, plainGrid = false) {
       el("memoryPanel").open = true;
       el("memoryScheduling").value = joint ? "joint" : "fixed";
       el("memoryScheduling").dispatchEvent(new Event("change"));
-      if (el("memoryAllocate").checked !== (name === "resources")) el("memoryAllocate").click();
+      if (el("memoryAllocate").checked !== resources) el("memoryAllocate").click();
+      if (el("memoryRelocate").checked !== relocate) el("memoryRelocate").click();
       resetNoiseControls("memory");
       el("memoryShots").value = "10000";
       el("memoryRun").click();
@@ -1822,7 +1827,7 @@ async function prepareExample(name, plainGrid = false) {
 async function boot() {
   ensureCustomElDefault();
   const demo = new URLSearchParams(location.search).get("example");
-  const example = ["bridge-933", "bridge-search", "bridge-flags", "shared", "auto", "search", "boris", "ler", "joint", "joint-bridge", "resources"].includes(demo);
+  const example = ["bridge-933", "bridge-search", "bridge-flags", "shared", "auto", "search", "boris", "ler", "joint", "joint-bridge", "resources", "placement"].includes(demo);
   const saved = example ? null : restoreLiveSession();
   if (saved?.form) applyRestoredForm(saved.form);
   ensureCustomElDefault();
@@ -1840,11 +1845,12 @@ async function boot() {
     // Old links to the plain grid select that graph for a fresh placement.
     const plain = url.searchParams.get("graph") === "grid-5x5" ||
       url.searchParams.get("case") === "grid-5x5-place-surface-9-1-3";
-    for (const key of ["example", "case", "graph"]) url.searchParams.delete(key);
+    const reuse = demo === "placement" && url.searchParams.get("reuse") === "1";
+    for (const key of ["example", "case", "graph", "reuse"]) url.searchParams.delete(key);
     history.replaceState(null, "", url);
     syncRunControls();
     updateRunBadge();
-    await prepareExample(demo, plain);
+    await prepareExample(demo, plain, reuse);
     return;
   }
 

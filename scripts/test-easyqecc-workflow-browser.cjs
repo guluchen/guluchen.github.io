@@ -73,6 +73,14 @@ async function test() {
         examples.add(target.searchParams.get("example") || target.pathname.split("/").at(-2));
         assert.ok((await locate(".next button").count())>0);
         assert.ok(await locate("#detail").evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+        if (id === "memory") {
+          for (const name of ["joint","resources","placement"]) {
+            const link = locate("#"+name+"Launch");
+            assert.ok(await link.isVisible());
+            assert.equal(new URL(await link.getAttribute("href")).searchParams.get("example"), name === "joint" ? "joint-bridge" : name);
+          }
+          assert.match(await locate("#instructions").innerText(),/Optimize data & syndrome positions/);
+        }
         if (id === "example") {
           await locate("#commands summary").click();
           const text = await locate("#commands pre").innerText();

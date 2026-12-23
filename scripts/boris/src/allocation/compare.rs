@@ -9,6 +9,44 @@ struct Trial {
     rank: ([i64; 7], usize, usize),
 }
 
+impl Trial {
+    fn key(&self) -> (i64, bool, ([i64; 7], usize, usize)) {
+        (
+            self.rank.0[0],
+            self.summary["interval_verified"] == false,
+            self.rank,
+        )
+    }
+}
+
+fn changes(old: &[usize], new: &[usize]) -> usize {
+    old.iter().zip(new).filter(|(a, b)| a != b).count()
+}
+
+fn moves(old: &[usize], new: &[usize], graph: &Hardware) -> Vec<Value> {
+    old.iter()
+        .zip(new)
+        .enumerate()
+        .filter(|(_, (a, b))| a != b)
+        .map(|(index, (&a, &b))| json!({"index":index,"from":graph.id_at(a),"to":graph.id_at(b)}))
+        .collect()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn notify(_: usize, _: usize) {}
+
+#[cfg(target_arch = "wasm32")]
+fn notify(completed: usize, limit: usize) {
+    // Optional feedback. The host cannot influence the order or scores.
+    use wasm_bindgen::prelude::*;
+    #[wasm_bindgen]
+    extern "C" {
+        #[wasm_bindgen(catch, js_namespace=globalThis, js_name=easyQeccAllocationProgress)]
+        fn progress(completed: usize, limit: usize) -> std::result::Result<(), JsValue>;
+    }
+    let _ = progress(completed, limit);
+}
+
 fn evaluate(
     request: &Value,
     graph: &Hardware,
@@ -88,42 +126,70 @@ pub(super) fn optimize(
 ) -> Result<Selection> {
     let (graph, seed) = load(&request["graph"], &request["layout"])?;
     let limits = options.limits(&seed, &request["layout"])?;
-    let proposals = proposals::generate(&seed, &graph, limits, boris)?;
-    let mut trials = vec![];
+    let alternative_limit = options.alternatives()?;
+    let moving = alternative_limit != 0;
+    let search = if moving {
+        positions::alternatives(&seed, &graph, limits, alternative_limit)?
+    } else {
+        positions::SearchResult::default()
+    };
+    let mut placements = Vec::new();
+    let mut trials = Vec::<Trial>::new();
     let mut rejected = Vec::new();
     let mut duplicate = 0;
-    for proposal in proposals {
-        let label = proposal.label;
-        let trial = match evaluate(&request, &graph, proposal, boris, cache) {
-            Ok(v) => v,
-            Err(e) => {
-                rejected.push(json!({"source":label,"reason":format!("{e:#}")}));
+    let overall_limit = limits.limit * (1 + search.layouts.len());
+    for (index, base) in std::iter::once(&seed).chain(&search.layouts).enumerate() {
+        let start = trials.len();
+        let prior = rejected.len();
+        let candidates = match proposals::generate(base, &graph, limits, boris) {
+            Ok(p) => p,
+            Err(err) if moving => {
+                rejected
+                    .push(json!({"position":index,"source":"routing","reason":format!("{err:#}")}));
+                vec![]
+            }
+            Err(err) => return Err(err),
+        };
+        for proposal in candidates {
+            let label = proposal.label;
+            let mut trial = match evaluate(&request, &graph, proposal, boris, cache) {
+                Ok(t) => t,
+                Err(e) => {
+                    let mut failure = json!({"source":label,"reason":format!("{e:#}")});
+                    if moving {
+                        failure["position"] = json!(index);
+                    }
+                    rejected.push(failure);
+                    continue;
+                }
+            };
+            if trials[start..].iter().any(|prev| {
+                prev.physical == trial.physical && prev.summary["score"] == trial.summary["score"]
+            }) {
+                duplicate += 1;
                 continue;
             }
-        };
-        // Several budgets can synthesize the same Boris circuit. Do not
-        // count a duplicate binding as a new physical alternative.
-        if trials.iter().any(|t: &Trial| {
-            t.physical == trial.physical && t.summary["score"] == trial.summary["score"]
-        }) {
-            duplicate += 1;
-            continue;
-        }
-        trials.push(trial);
-        #[cfg(target_arch = "wasm32")]
-        {
-            // Optional worker feedback. Native and headless replays do not
-            // need a host callback, and it cannot influence ranking.
-            use wasm_bindgen::prelude::*;
-            #[wasm_bindgen]
-            extern "C" {
-                #[wasm_bindgen(catch, js_namespace=globalThis, js_name=easyQeccAllocationProgress)]
-                fn notify(completed: usize, limit: usize) -> std::result::Result<(), JsValue>;
+            if moving {
+                positions::verify(&seed, &trial.physical)?;
+                trial.summary["position"] = json!(index);
+                if index != 0 && label == "placed" {
+                    trial.summary["source"] = json!("remapped");
+                }
             }
-            let _ = notify(trials.len(), limits.limit);
+            trials.push(trial);
+            notify(trials.len(), overall_limit);
+            if trials.len() - start >= limits.limit {
+                break;
+            }
         }
-        if trials.len() >= limits.limit {
-            break;
+        if moving {
+            let best = (start..trials.len()).min_by_key(|&i| trials[i].key());
+            placements.push(json!({
+                "data_of_qubit":base.data_of_qubit,"ancilla_of_stab":base.ancilla_of_stab,
+                "moved_data":changes(&seed.data_of_qubit,&base.data_of_qubit),
+                "moved_ancillas":changes(&seed.ancilla_of_stab,&base.ancilla_of_stab),
+                "rated":trials.len()-start,"best":best,"rejected":rejected.len()-prior,
+            }));
         }
     }
     if trials.is_empty() {
@@ -131,6 +197,9 @@ pub(super) fn optimize(
             .first()
             .and_then(|v| v["reason"].as_str())
             .unwrap_or("No admissible candidate");
+        if moving {
+            bail!("No allocation found within the bounded placement search and budgets. First attempt: {reason}");
+        }
         bail!("No allocation found within the requested budgets. {reason}");
     }
     // Prefer safety across both views, then a verified interval circuit.
@@ -138,7 +207,7 @@ pub(super) fn optimize(
     let best = trials
         .iter()
         .enumerate()
-        .min_by_key(|(_, t)| (t.rank.0[0], t.summary["interval_verified"] == false, t.rank))
+        .min_by_key(|(_, t)| t.key())
         .unwrap()
         .0;
     let summaries: Vec<_> = trials.iter().map(|t| &t.summary).collect();
@@ -155,12 +224,21 @@ pub(super) fn optimize(
                 .all(|r| r.edges.len() <= limits.max_bridges),
         "Physical bridge limit exceeded"
     );
-    let summary = json!({
+    let mut summary = json!({
         "limits":limits,"strategy":"auto","bounded":true,
         "placed_qubits":qubit_count(&seed), "changed":chosen!=&seed,
         "chosen":best, "layout":chosen, "active_couplers":chosen.activated_edges(&graph)?,
         "candidates":summaries, "duplicates":duplicate, "rejected":rejected,
     });
+    if moving {
+        summary["placement"] = json!({
+            "mode":"auto","limit":alternative_limit,"positions":placements,
+            "selected":best_stats["position"],
+            "examined":search.examined,"shortlist_pool":search.feasible,"cutoff":search.clipped,
+            "data_moves":moves(&seed.data_of_qubit,&chosen.data_of_qubit,&graph),
+            "ancilla_moves":moves(&seed.ancilla_of_stab,&chosen.ancilla_of_stab,&graph),
+        });
+    }
     let winner = trials.swap_remove(best);
     Ok(Selection {
         key,

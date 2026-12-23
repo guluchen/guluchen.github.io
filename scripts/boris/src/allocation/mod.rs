@@ -3,6 +3,7 @@
 mod compare;
 use compare::optimize;
 pub(crate) mod flags;
+mod positions;
 mod primary;
 mod proposals;
 mod routes;
@@ -30,9 +31,18 @@ pub(crate) struct Binding {
     preference: Preference,
 }
 
+#[derive(Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum PositionMode {
+    Auto,
+    Fixed,
+}
+
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Options {
+    placement: Option<PositionMode>,
+    placement_limit: Option<usize>,
     max_bridges: Option<usize>,
     max_flags: Option<usize>,
     max_bridge_sites: Option<usize>,
@@ -52,6 +62,27 @@ struct Limits {
 }
 
 impl Options {
+    /// Number of alternative data/root assignments, in addition to the
+    /// original. No placement request preserves the legacy allocation report.
+    fn alternatives(&self) -> Result<usize> {
+        if let Some(n) = self.placement_limit {
+            ensure!(
+                self.placement != Some(PositionMode::Fixed),
+                "Fixed placement cannot use a placement limit"
+            );
+            ensure!(
+                (1..=8).contains(&n),
+                "Use a placement limit between 1 and 8"
+            );
+            return Ok(n);
+        }
+        Ok(if self.placement == Some(PositionMode::Auto) {
+            2
+        } else {
+            0
+        })
+    }
+
     fn limits(&self, layout: &Placement, doc: &Value) -> Result<Limits> {
         let used = layout
             .bridge_of_stab
