@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=20261223-noise1" />
+  <link rel="stylesheet" href="style.css?v=20261223-joint1" />
   <meta http-equiv="Cache-Control" content="no-cache" />
 </head>
 <body>
@@ -260,6 +260,15 @@
           <p id="memoryStale" hidden>Using the last placement. Press Run in Hardware to apply your changes.</p>
           <p id="memoryDescription"></p>
           <form id="memoryForm" novalidate>
+            <div class="schedule-field">
+              <label for="memoryScheduling">Scheduling</label>
+              <select id="memoryScheduling" aria-describedby="memorySchedulingHint">
+                <option value="fixed">Original fixed schedule</option>
+                <option value="repeat">Best repeating round</option>
+                <option value="joint">Joint Multi-Round Scheduling</option>
+              </select>
+              <p id="memorySchedulingHint"></p>
+            </div>
             <div id="memoryNoiseControls" class="noise-controls" role="group" aria-label="Memory error probabilities"></div>
             <label>Shots per basis<input type="number" id="memoryShots" min="1" max="4294967295" step="1" value="10000" inputmode="numeric" required></label>
             <button type="submit" id="memoryRun" class="run">Run LER</button>
@@ -272,6 +281,10 @@
               <tbody id="memoryRows"></tbody>
             </table>
             <p id="memoryNote"></p>
+            <details id="memoryScheduleDetails" hidden>
+              <summary>Round schedules &amp; single-fault checks</summary>
+              <div id="memoryScheduleView"></div>
+            </details>
             <details id="memoryDetails">
               <summary>Counts, 95% intervals &amp; Stim files</summary>
               <table id="memorySites" aria-label="Operations per shot over three rounds, including data preparation and readout" hidden></table>
@@ -399,6 +412,7 @@
         </details>
         <details>
           <summary>Memory experiment · Monte Carlo and Stim</summary>
+          <p class="mode-hint">For a three-round comparison, <button type="button" class="example-link" id="borisJointLink">open Joint Multi-Round Scheduling</button>.</p>
           <div id="borisNoiseControls" class="noise-controls" role="group" aria-label="Boris error probabilities"></div>
           <div class="adaptive-inputs">
             <div>
@@ -474,6 +488,6 @@
     </aside>
   </main>
 
-  <script type="module" src="app.js?v=20261223-noise1"></script>
+  <script type="module" src="app.js?v=20261223-joint1"></script>
 </body>
 </html>

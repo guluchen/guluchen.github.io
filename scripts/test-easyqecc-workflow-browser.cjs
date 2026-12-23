@@ -119,6 +119,8 @@ async function test() {
     await page.goto(offline.href);
     await locate('[data-id="memory"]').click();
     assert.equal(await locate("#launch").getAttribute("href"),"https://guluchen.github.io/EasyQECC/?example=ler");
+    assert.equal(await locate("#jointLaunch").getAttribute("href"),"https://guluchen.github.io/EasyQECC/?example=joint-bridge");
+    assert.ok(await locate("#jointLaunch").isVisible());
     assert.deepEqual(errors,[]);
     console.log("19 steps, 8 routes, both languages, connector positions, linked examples, reload and offline passed in",mobile?"mobile WebKit":"Chromium");
   } finally {

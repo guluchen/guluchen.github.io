@@ -88,6 +88,8 @@
     .step[data-id=run] { justify-content:center; border-radius:60px }
     .step[data-id=layout] { border-radius:20px 7px; justify-content:center }
     .step[data-id=basic], .step[data-id=boris] { justify-content:center }
+    #jointLaunch[hidden] { display:none }
+    #jointLaunch:not([hidden]) { margin-bottom:0.4rem }
     .step:is([data-id=bridge],[data-id=direct]) { justify-content:center }
     #commands { margin:0 0 15px; color:var(--muted); font-size:13px }
     #commands summary { color:var(--green); padding:8px 0; cursor:pointer }
@@ -267,6 +269,7 @@ easyqecc-circuit basic \
 easyqecc-circuit memory \
   --request memory.json &gt; replay.json</pre>
           </details>
+          <a class="go" id="jointLaunch" hidden target="_blank" rel="noopener"></a>
           <a class="go" id="launch" href="https://guluchen.github.io/EasyQECC/" target="_blank" rel="noopener"></a>
           <div class="next"></div>
         </div>
@@ -281,7 +284,7 @@ easyqecc-circuit memory \
     <noscript>
       <h2>完整流程</h2>
       <p>選擇硬體 → 指定 PCM、Auto PCM 或合成新碼 → 選直連或 Bridge → 設定 CSS、Distinct ancillas、φ、時間和合成距離條件 → Run。</p>
-      <p>成功 → Basic（含 Bridge）或符合條件的 Boris FT（直接連線、CSS 且 X 和 Z 距離皆為 3 或 4）→ 解碼、Memory LER 或匯出。勾選 Bridge 後若實際用了多顆 ancilla 組成量測群組，請用 Basic。</p>
+      <p>成功 → Basic 或 Boris FT → 解碼、Memory LER 或匯出。符合 CSS 且 X 和 Z 距離皆為 3 或 4 的 Bridge 樹狀配置，可在 Memory LER 選 Joint 或 Repeat 比較兩種協定。</p>
       <p>取消勾選 Distinct ancillas 即可在不同檢查間重設並共用 flag。選 Try another → 修改設定 → Run 即可換方案。逾時代表仍未知。請啟用 JavaScript 查看分支圖與使用範例。</p>
     </noscript>
     <section id="printDetails"></section>
@@ -404,12 +407,12 @@ easyqecc-circuit memory \
           "放置或合成都能勾選 Use bridge qubits。每列最多加 1 或 2 顆，含讀出點共 2 或 3 顆。",
           "每列可直連或使用連通群組。B 是 Bridge 讀值，F 是讀出點旁額外的 flag。φ = 0 仍會量 B。",
           "用 10 點範例試 φ = 0、1、2。每次依序按 Run 和 Run LER，就能比較 Basic 每輪的 F、B 讀值數和 X、Z 錯誤率。",
-          "若所有列最後都直接連接，符合 CSS 與距離條件時仍可選 Boris FT。"],
+          "符合 CSS 與距離條件的樹狀配置，可在 Memory LER 選 Joint 或 Repeat，比較 Basic 與 Boris FT。"],
           ["Allow Bridge","Up to 1 or 2 extra sites","Reach data through bridges",
           "In placement or synthesis, enable Use bridge qubits. Allow one or two extra sites per check, up to three including the root.",
           "Each check can be direct or use a connected group. B labels a bridge and F an extra flag. Bridges return bits even at φ = 0.",
           "In the 10-site example, try φ = 0, 1 and 2. Press Run and Run LER each time to compare extra flag bits, bridge bits and X and Z error rates.",
-          "If all checks end up direct, eligible CSS layouts can still use Boris FT."]),
+          "For eligible CSS trees, choose Joint or Repeat under Memory LER to compare Basic and Boris FT."]),
         distance:tr(["距離檢查","只在合成時設定","設定合成時的距離條件",
           "合成任務預設目標是 d ≥ 3。原生伺服器可對 CSS 使用 DistQLDPC，瀏覽器以本機 CEGAR 處理。",
           "也可以切換 classic CEGAR、local CEGAR 或 eager。Strict 額外禁止權重不超過 2 的 stabilizer。",
@@ -463,12 +466,12 @@ easyqecc-circuit memory \
         layout:tr(["檢視配置","View circuit","確認實際配置與後續功能",
           "按 View circuit 看硬體圖與 Parity checks。Bridge 也可按 View placement 和 Fit placement。",
           "檢查 S 編號、每列的 data、讀出點與 flag。用左右鍵切換閘，硬體圖會標示涉及的 qubits。",
-          "預設為 Basic。Boris FT 需直接 CSS 配置並通過距離等檢查。可用的功能取決於實際電路。",
+          "預設為 Basic。直連 CSS 可在電路檢視器選 Boris FT。符合條件的 Bridge 可在 Memory LER 選 Joint 或 Repeat。",
           "確認使用的實體點數與每輪量測數。共用的 flag 只佔一個位置，仍會保留每次讀出的 bit。"],
           ["Placement","View circuit","Inspect the actual layout",
           "Choose View circuit to see the graph and Parity checks. Bridge also offers View placement and Fit placement.",
           "Select a stabilizer and check its data, readout and flag sites. The arrow buttons step through gates and highlight the active sites.",
-          "Basic is the default. Boris FT needs a direct CSS layout and further distance checks. The actual circuit determines eligibility.",
+          "The inspector offers Boris for direct CSS checks. Eligible routed checks can use Boris under Memory LER with Joint or Repeat.",
           "Compare sites and measurements. A shared flag uses one physical site and preserves a separate bit for each readout."]),
         basic:tr(["Basic syndrome extraction","直連、混合碼及 Bridge","檢視基本量測電路",
           "選取 stabilizer，逐閘查看準備、耦合、量測與 flag。Basic 依序執行各列，重用前會重新準備 qubit。",
@@ -480,13 +483,13 @@ easyqecc-circuit memory \
           "On routed placements, lookup and memory use the bridge gates. Supported [[9,3,3]] profiles let you switch between the primary circuit and follow-up checks.",
           "Open Memory LER directly, or inspect single-error corrections in Lookup table decoder.",
           "A successful Basic placement alone gives no fault-tolerance guarantee."]),
-        boris:tr(["Boris FT protocol","直連 CSS · dX、dZ 各為 3 或 4","建構及驗證 Boris FT",
-          "選 Boris FT protocol。所有列須直連，X 和 Z 檢查皆存在，兩個方向的距離各為 3 或 4，至少有一個邏輯 qubit。",
+        boris:tr(["Boris FT protocol","CSS · dX、dZ 各為 3 或 4","建構及驗證 Boris FT",
+          "直連可選 Boris FT protocol。樹狀 Bridge 請開 Memory LER 選 Joint 或 Repeat。兩者都需要 X、Z 距離各為 3 或 4 的 CSS 碼。",
           "檢查 d_code、d_ext、d_fext 和單一故障結果。Boris 可使用預留位置，也可找額外空位。共用的 qubit 分批量測與重設。",
           "若 flag 不夠，會在固定配置下搜尋各方向 d_ext 最大的可用順序，再分配可放的 flags。CNOT order 可手動修改。",
           "† 表示電路可執行但未達容錯目標。建構中按 Stop and use Basic 可回到基本電路。"],
-          ["Boris FT protocol","Direct CSS · dX, dZ each 3 or 4","Build and verify Boris FT",
-          "Select Boris FT protocol. All checks must be direct, with both X and Z checks, each sector distance 3 or 4 and at least one logical qubit.",
+          ["Boris FT protocol","CSS · dX, dZ each 3 or 4","Build and verify Boris FT",
+          "Select Boris FT for direct checks. For bridge trees use Joint or Repeat under Memory LER. Both require a CSS code with sector distances 3 or 4.",
           "Inspect d_code, d_ext, d_fext and single faults. Boris can use reserved and extra free sites. Shared qubits are measured and reset between batches.",
           "When flags do not fit, the builder seeks maximum d_ext per sector on this layout, then fits available flags. Use CNOT order to edit.",
           "† marks a physical circuit below its FT target. During a build, Stop and use Basic returns to the original circuit."]),
@@ -502,13 +505,13 @@ easyqecc-circuit memory \
           "Adaptive decoding assumes one incoming Pauli error or one circuit fault on clean data. Retry decoder reloads a missing profile."]),
         memory:tr(["Memory LER","三輪 + 讀出","比較三輪記憶實驗",
           "展開 Memory LER 設定錯誤率和 shots，再按 Run LER。1Q 閘預設 10⁻⁵，2Q 閘、閒置、重設、量測各為 10⁻³。勾 Uniform p 可統一設定。",
-          "每次從準備開始，量三輪後讀出資料。X 和 Z 分開統計，LER 是邏輯錯誤次數除以該基底全部 shots。",
-          "有 Bridge 時使用 Basic。Extra flag sites 是實體位置數，bits/round 是每輪量測筆數。符合直連條件時可比較 Boris。",
+          "Scheduling 選 Joint Multi-Round Scheduling，會聯合搜尋三輪。選 Best repeating round 可用相同解碼器比較固定重複。",
+          "展開 Round schedules 檢查每輪閘序與單一故障結果。符合條件的 Bridge 也能比較 Boris。LER 是三輪加資料讀出後，各基底邏輯錯誤次數除以 shots。",
           "自適應 Bridge 只重複主電路，未計入追加量測。按 Stop 會保留已完成 X、Z 兩組的方案。"],
           ["Memory LER","3 rounds + readout","Compare memory experiments",
           "Open Memory LER to set rates and shots, then press Run LER. Defaults are 10⁻⁵ per 1Q gate and 10⁻³ per 2Q gate, idle, reset or readout. Uniform p links all rates.",
-          "Each trial includes preparation, three rounds and data readout. X and Z are separate. LER divides logical failures by all shots for that basis.",
-          "Basic counts bridge and extra flag bits separately. Sites count physical qubits and bits/round counts measurements. Eligible direct layouts also compare Boris.",
+          "Choose Joint Multi-Round Scheduling to search three rounds together. Best repeating round uses the same history decoder for a fixed-round comparison.",
+          "Expand Round schedules for physical gates and single-fault checks. Eligible bridge trees can include Boris. LER counts logical failures per shot after all three rounds and data readout.",
           "Adaptive Bridge repeats the primary circuit only. Stop retains each completed X/Z pair."]),
         ft:tr(["Boris 解碼","Decode rounds","解碼多輪讀出",
           "在 Boris FT 按 Open decoder，選錯誤方向。X 錯誤對應 Z memory，Z 錯誤對應 X memory。",
@@ -546,6 +549,7 @@ easyqecc-circuit memory \
         "bridge-flags":tr("試用 10 點 Bridge 與 flag 範例","Try bridges and flags on 10 sites"),
         "bridge-search":tr("載入 8 點合成範例","Load the 8-site example"), search:tr("載入 k = 1 搜尋設定","Load a k = 1 search"),
         shared:tr("試用 11 顆 qubit 共用範例","Try shared flags on 11 qubits"),
+        "joint-bridge":tr("試用 Joint 排程與 Bridge","Try Joint scheduling with bridges"),
         boris:tr("開啟 Boris FT 範例","Open the Boris FT example"), ler:tr("開啟 LER 比較範例","Compare memory LER")
       };
     }
@@ -673,6 +677,10 @@ easyqecc-circuit memory \
         ft:"circuit",memory:"memory",save:"memory",blocked:"again",again:"again",run:"again"})[id] || "graph";
       $("#diagram").innerHTML = '<svg viewBox="0 0 300 104">'+diagrams[art]+'</svg>';
       const example = targets[id];
+      const joint = $("#jointLaunch");
+      joint.hidden = !["memory","bridge","boris"].includes(id);
+      joint.href = link("?example=joint-bridge");
+      joint.textContent = examples()["joint-bridge"]+" ↗";
       const launch = $("#launch");
       launch.href=link(example === "pcm" ? "pcm/" : example ? "?example="+example : "");
       launch.textContent=examples()[example]+" ↗";

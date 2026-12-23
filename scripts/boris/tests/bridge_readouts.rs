@@ -111,3 +111,18 @@ fn high_measurement_indices_stay_distinct_in_mixed_history() {
     assert_eq!(noisy["decoder"], renamed["decoder"]);
     assert_eq!(noisy["memory"]["sample"], renamed["memory"]["sample"]);
 }
+
+#[test]
+fn scheduler_keeps_the_full_history_when_a_single_round_has_more_than_128_bits() {
+    let mut req = repeated(true);
+    req["memory"]["scheduling"] = json!("joint");
+    req["memory"]["predict"] = json!([[1], [129], [131]]);
+    let report = run(req).unwrap();
+    let mem = &report["memory"];
+    assert!(mem["detectors"].as_u64().unwrap() > 400);
+    assert_eq!(mem["predictions"].as_array().unwrap().len(), 3);
+    assert_eq!(mem["sample"]["pass"], 64);
+    for round in mem["flag_det"].as_array().unwrap() {
+        assert_eq!(round.as_array().unwrap().len(), 132);
+    }
+}

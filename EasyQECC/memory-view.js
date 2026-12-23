@@ -1,7 +1,9 @@
-import { basicId, borisId, compareMemory, resources, wilson } from "./memory-experiment.js?v=20261223-noise1";
-import { supportsBoris } from "./boris-protocol.js?v=20261223-noise1";
-import { extractionCircuit, readoutsPerRound } from "./basic-circuit.js?v=20261223-noise1";
-import { readNoiseControls, showNoiseControls } from "./memory-noise.js?v=20261223-noise1";
+import { basicId, borisId, compareMemory, resources, wilson } from "./memory-experiment.js?v=20261223-joint1";
+import { supportsBoris } from "./boris-protocol.js?v=20261223-joint1";
+import { extractionCircuit, readoutsPerRound } from "./basic-circuit.js?v=20261223-joint1";
+import { readNoiseControls, showNoiseControls } from "./memory-noise.js?v=20261223-joint1";
+
+import { roundLabels, showSchedule } from "./memory-schedule.js?v=20261223-joint1";
 
 const el = id => document.getElementById(id);
 const names = { [basicId]: "Basic", [borisId]: "Boris FT" };
@@ -47,7 +49,7 @@ export function syncMemoryAction() {
     waiting || saved ? "View LER" : "Run LER";
 }
 
-function render(experiment, paired, bridgeEnabled) {
+function render(experiment, paired, bridgeEnabled, vertices) {
   const { runs, unavailable } = experiment;
   const warnings = Object.entries(unavailable)
     .filter(([id]) => paired || id !== borisId)
@@ -55,6 +57,16 @@ function render(experiment, paired, bridgeEnabled) {
   const groups = [basicId, borisId].map(id => runs.filter(r => r.report.protocol.id === id))
     .filter(group => group.length);
   const selected = runs.find(r => r.report.protocol.id === borisId)?.report;
+  const scheduled = runs.some(r => r.report.scheduling);
+  for (const group of groups) {
+    const { protocol, scheduling } = group[0].report;
+    if (scheduling && !scheduling.single_fault_ok) {
+      warnings.push(`${names[protocol.id]} has single-fault failures. See round schedules for counts.`);
+    }
+  }
+  if (selected?.interval_verified === false && !selected.fallback) {
+    warnings.push("Boris interval verification failed. Treat these rates as diagnostic.");
+  }
   if (selected?.fallback && !selected.verified) {
     warnings.push("† Boris misses the FT target. Rates below use the physically available circuit.");
   }
@@ -62,6 +74,7 @@ function render(experiment, paired, bridgeEnabled) {
     "Basic LER complete · X and Z memory" : "");
   el("memoryStatus").classList.toggle("done", !warnings.length && groups.length === 1 && !paired);
   el("memoryStatus").classList.toggle("warning", warnings.length > 0);
+  showSchedule(groups, names, vertices);
   if (!groups.length) return;
   const reports = groups.map(g => g[0].report);
   const basic = reports.find(r => r.protocol.id === basicId);
@@ -100,15 +113,23 @@ function render(experiment, paired, bridgeEnabled) {
       detail.append(element("strong", title), save,
         element("span", `${count(logical)} logical · ${count(pass)} pass · ${count(rejected)} rejected`),
         element("span", `95% Wilson interval ${lo} – ${hi}`));
+      if (scheduled) {
+        detail.append(element("span", `${count(sample.extended_lookups)} extended lookups · ${count(sample.identity_fallbacks)} identity fallbacks`));
+      }
       counts.append(detail);
     }
     body.append(line(`${basis} LER`, rates));
   }
   const used = groups.map(([{report, request}]) => resources(report, request));
   const routed = bridgeEnabled || used.some(r => r.bridgeBits);
+  if (scheduled) {
+    body.append(line("Round order", reports.map(r => roundLabels(r.scheduling).join(" → "))),
+      line("Selected", reports.map(r => r.scheduling.selected === "repeat" ? "Repeat" : "Joint")),
+      line("Single faults", reports.map(r => r.scheduling.single_fault_ok ? "Pass" : "Fails")));
+  }
   body.append(line("Qubits", used.map(r => r.qubits)));
   if (routed) {
-    const phi = reports.map(r => r.protocol.id === basicId ?
+    const phi = reports.map(r => r.protocol.id === basicId || r.scheduling ?
       [...new Set(r.readouts_per_round.flags_per_check)].join(", ") : "By order");
     body.append(line("Extra flags/check (φ)", phi),
       line("Extra flag sites", used.map(r => r.flags)),
@@ -118,7 +139,7 @@ function render(experiment, paired, bridgeEnabled) {
   } else {
     body.append(line("Flag sites", used.map(r => r.flags)));
   }
-  body.append(line("Layers/round", used.map(r => r.layers)));
+  body.append(line("Layers/round", used.map(r => Array.isArray(r.layers) ? r.layers.join(" / ") : r.layers)));
   const { sample } = reports[0].memory;
   const note = [`LER = logical failures / ${count(sample.shots)} shots per basis, over all 3 rounds.`];
   if (routed) {
@@ -133,9 +154,12 @@ function render(experiment, paired, bridgeEnabled) {
   }
   if (boris?.extra) note.push(`Boris uses ${boris.extra} extra flag site${boris.extra === 1 ? "" : "s"} beyond the placement reservations.`);
   else if (boris?.flags) note.push("All Boris flags fit the reserved sites.");
-  if (groups.length > 1) note.push("Basic runs checks in series. Boris groups compatible checks and resets shared sites between batches. Idle exposure differs.");
+  if (scheduled) {
+    note.push("Each protocol uses one schedule for X and Z. The search prioritizes single faults, then fault pairs. It cannot guarantee a lower LER.");
+  }
+  if (!scheduled && groups.length > 1) note.push("Basic runs checks in series. Boris groups compatible checks and resets shared sites between batches. Idle exposure differs.");
   if (basic && !basic.css) note.push("Mixed checks use the measured history and final readout. X and Z may probe different logical observables.");
-  else note.push("CSS decoding uses two matching syndromes and a final data correction.");
+  else if (!scheduled) note.push("CSS decoding uses two matching syndromes and a final data correction.");
   if (runs.some(r => r.report.memory.sample.rejected)) note.push("Rejected shots are included in the denominator and listed separately below.");
   el("memoryNote").textContent = note.join(" ");
   el("memoryResults").hidden = false;
@@ -150,15 +174,32 @@ export function showMemory(context) {
   let task;
   let result;
   let pending;
-  const paired = supportsBoris(context);
+  const mode = el("memoryScheduling");
+  const vertices = context.graph.vertices;
+  let paired;
   const bridgeEnabled = !!layout.bridge_of_stab;
   const routed = layout.bridge_of_stab?.some(r => r.members.length > 1);
-  const title = paired ? "Compare Basic and Boris FT on this placement" :
-    routed ? "Basic uses this placement’s bridge and flag measurements" : "Basic syndrome extraction on this placement";
-  const note = layout.bridge_profile ? " Only the primary circuit repeats. Adaptive probes are excluded." :
-    paired && orders ? " Boris uses your applied order." : "";
-  el("memoryDescription").textContent =
-    title + ". Both X and Z memory use noisy preparation, gates, idle qubits and final readout." + note;
+  function describe() {
+    paired = supportsBoris(context, mode.value);
+    const title = paired ? "Compare Basic and Boris FT on this placement" :
+      routed ? "Basic uses this placement’s bridge and flag measurements" : "Basic syndrome extraction on this placement";
+    const note = layout.bridge_profile ? " Only the primary circuit is used. Adaptive probes are excluded." :
+      paired && orders ? " Boris uses your applied order." : "";
+    el("memoryDescription").textContent =
+      title + ". Both X and Z memory use noisy preparation, gates, idle qubits and final readout." + note;
+    const hint = {
+      fixed: "Use the original extraction circuit and decoder for all three rounds.",
+      repeat: "Choose one schedule to repeat three times. Decode the full detector history.",
+      joint: "Search all three rounds together. Keep a repeated round if it scores best. Decode the full detector history.",
+    }[mode.value];
+    const bridge = routed && supportsBoris(context, "joint") ?
+      mode.value === "fixed" ? " Choose Joint or Repeat to include Boris with bridges." :
+        " Both protocols use the physical bridge routes." : "";
+    const eligibility = !paired && mode.value !== "fixed" ?
+      " Boris requires CSS checks with both sector distances 3 or 4 and a compatible layout." : "";
+    el("memorySchedulingHint").textContent = hint + bridge + eligibility;
+  }
+  describe();
   const counts = el("bridgeCounts");
   counts.hidden = !bridgeEnabled;
   const circuit = context.primary ?? extractionCircuit(layout);
@@ -183,6 +224,7 @@ export function showMemory(context) {
     el("memoryStop").hidden = el("memoryResults").hidden = true;
     el("memoryDetails").open = false;
     el("memoryCounts").replaceChildren();
+    showSchedule([], names, vertices);
     el("memorySites").replaceChildren();
     el("memoryRows").replaceChildren();
     el("memoryHead").replaceChildren();
@@ -197,6 +239,14 @@ export function showMemory(context) {
     counts.textContent = "";
   }, { once: true });
   form.addEventListener("input", clear, { signal });
+  mode.addEventListener("change", () => { clear(); describe(); }, { signal });
+  el("borisJointLink")?.addEventListener("click", () => {
+    mode.value = "joint";
+    mode.dispatchEvent(new Event("change"));
+    panel.open = true;
+    panel.scrollIntoView({ block: "start" });
+    mode.focus({ preventScroll: true });
+  }, { signal });
   el("memoryStop").addEventListener("click", () => {
     if (!result?.runs.length || !pending) {
       clear();
@@ -209,7 +259,7 @@ export function showMemory(context) {
     pending = null;
     el("memoryRun").disabled = false;
     el("memoryStop").hidden = true;
-    render(result, paired, bridgeEnabled);
+    render(result, paired, bridgeEnabled, vertices);
     status.textContent = "Stopped. Kept the completed X and Z results.";
     status.classList.remove("warning");
   }, { signal });
@@ -224,21 +274,22 @@ export function showMemory(context) {
     const active = task.signal;
     el("memoryRun").disabled = true;
     el("memoryStop").hidden = false;
-    status.textContent = "Sampling X and Z memory…";
+    status.textContent = mode.value === "fixed" ? "Sampling X and Z memory…" :
+      "Searching schedules and sampling X and Z memory…";
     syncMemoryAction();
     try {
-      const options = { ...readNoiseControls("memory"), shots };
+      const options = { ...readNoiseControls("memory"), shots, scheduling: mode.value };
       const output = await compareMemory(context, options, active, undefined, (partial, id) => {
         if (active.aborted) return;
         pending = id;
         result = partial;
-        render(result, paired, bridgeEnabled);
+        render(result, paired, bridgeEnabled, vertices);
         status.textContent = `${names[partial.runs[0].report.protocol.id]} finished. Waiting for ${names[id]}… Stop to keep these results.`;
       });
       if (active.aborted) return;
       pending = null;
       result = output;
-      render(output, paired, bridgeEnabled);
+      render(output, paired, bridgeEnabled, vertices);
     } catch (error) {
       if (active.aborted) return;
       status.textContent = error.message || String(error);

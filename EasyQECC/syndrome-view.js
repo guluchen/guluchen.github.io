@@ -1,8 +1,8 @@
-import { availableProtocols } from "./extraction-protocols.js?v=20261223-noise1";
-import { createBridgeView } from "./bridge-view.js?v=20261223-noise1";
-import { borisUnavailable } from "./boris-protocol.js?v=20261223-noise1";
-import { readoutsPerRound } from "./syndrome-circuit.js?v=20261223-noise1";
-import { showMemory } from "./memory-view.js?v=20261223-noise1";
+import { availableProtocols } from "./extraction-protocols.js?v=20261223-joint1";
+import { createBridgeView } from "./bridge-view.js?v=20261223-joint1";
+import { borisUnavailable } from "./boris-protocol.js?v=20261223-joint1";
+import { readoutsPerRound } from "./syndrome-circuit.js?v=20261223-joint1";
+import { showMemory } from "./memory-view.js?v=20261223-joint1";
 
 const PAGE_SIZE = 24;
 
@@ -297,7 +297,9 @@ export function createSyndromeView(onGateChange, graphEl) {
     if (layout?.bridge_profile) {
       parts.push("Adaptive decoder available. Memory LER repeats only the primary circuit.");
     } else if (layout?.bridge_of_stab?.some(r => r.members.length > 1)) {
-      parts.push("Basic uses the bridge gates and flag readouts for LER. Boris FT requires direct CSS checks.");
+      parts.push("Basic uses the bridge gates and flag readouts for LER." +
+        (borisUnavailable(layout, "joint") ? " Boris FT needs eligible CSS checks." :
+          " Choose Joint or Repeat in Memory LER to include Boris FT with bridges."));
     } else if (layout && available.length === 1) {
       const reason = borisUnavailable(layout);
       parts.push(reason?.startsWith("This PCM") ? reason : `Boris FT unavailable. ${reason}`);

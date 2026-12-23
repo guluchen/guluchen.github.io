@@ -82,6 +82,10 @@ pub(super) struct Site {
 
 pub(super) struct Faults {
     pub ops: Operations,
+    // Conjugate the prepared ancilla stabilizers through the circuit, too.
+    // If one flips a record then this schedule can leave checks entangled
+    // even when both incoming data Pauli frames look correct.
+    pub deterministic_resets: bool,
     // Nonidentity Pauli outcomes have equal probability within each site.
     pub sites: Vec<Site>,
     pub x: Vec<Effect>,
@@ -111,6 +115,7 @@ impl Faults {
             }
         }
         let mut sites = vec![];
+        let mut deterministic_resets = true;
         for (name, qs, noise) in ops.0.iter().rev() {
             let mut add_site = |outcomes| {
                 sites.push(Site {
@@ -157,6 +162,13 @@ impl Faults {
                     for &q in qs.iter().rev() {
                         match gate {
                             "R" | "RX" => {
+                                let stab = if gate == "R" { &z[q] } else { &x[q] };
+                                deterministic_resets &= stab.s == 0
+                                    && stab.f.is_empty()
+                                    && ((stab.x == 0 && stab.z == 0)
+                                        || rows
+                                            .iter()
+                                            .any(|row| row.x == stab.x && row.z == stab.z));
                                 x[q] = Effect::default();
                                 z[q] = Effect::default();
                             }
@@ -207,7 +219,13 @@ impl Faults {
             );
         }
         sites.reverse();
-        Ok(Self { ops, sites, x, z })
+        Ok(Self {
+            ops,
+            sites,
+            x,
+            z,
+            deterministic_resets,
+        })
     }
 }
 

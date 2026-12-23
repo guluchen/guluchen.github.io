@@ -1,4 +1,4 @@
-export { extractionCircuit, readoutsPerRound, scheduledCircuit } from "./basic-circuit.js?v=20261223-noise1";
+export { extractionCircuit, readoutsPerRound, scheduledCircuit } from "./basic-circuit.js?v=20261223-joint1";
 
 function parity(bits) {
   let result = 0n;

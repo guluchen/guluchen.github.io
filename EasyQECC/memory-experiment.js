@@ -1,6 +1,6 @@
-import { extractionCircuit, readoutsPerRound } from "./basic-circuit.js?v=20261223-noise1";
-import { borisGraph, borisUnavailable, directLayout, request } from "./boris-protocol.js?v=20261223-noise1";
-import { noiseOptions, matchesNoise } from "./memory-noise.js?v=20261223-noise1";
+import { extractionCircuit, readoutsPerRound } from "./basic-circuit.js?v=20261223-joint1";
+import { borisGraph, borisUnavailable, directLayout, request } from "./boris-protocol.js?v=20261223-joint1";
+import { noiseOptions, matchesNoise } from "./memory-noise.js?v=20261223-joint1";
 
 export const basicId = "basic-syndrome-extraction";
 export const borisId = "boris-ft";
@@ -9,7 +9,9 @@ export const borisId = "boris-ft";
 // from the original placement. The Boris overlay can reserve additional wires.
 export async function compareMemory(context, settings, signal, run = request, onPartial) {
   const { layout, graph, graphEl, orders, boris } = context;
-  const { shots } = settings;
+  const { shots, scheduling = "fixed" } = settings;
+  if (!["fixed", "repeat", "joint"].includes(scheduling)) throw new Error("Unknown scheduling mode.");
+  const scheduled = scheduling !== "fixed";
   const physical = noiseOptions(settings);
   if (!Number.isSafeInteger(shots) || shots < 1 || shots >= 2 ** 32) {
     throw new Error("Use a positive whole number of shots below 2³².");
@@ -17,7 +19,7 @@ export async function compareMemory(context, settings, signal, run = request, on
   const circuit = extractionCircuit(layout);
   if (!circuit) throw new Error("This placement has no Basic circuit.");
   const unavailable = {};
-  const reason = borisUnavailable(layout);
+  const reason = borisUnavailable(layout, scheduling);
   if (reason) unavailable[borisId] = reason;
   const readouts = readoutsPerRound(circuit);
   async function experiment(id) {
@@ -28,23 +30,38 @@ export async function compareMemory(context, settings, signal, run = request, on
       if (id === basicId) {
         input = { protocol: basicId, circuit };
       } else {
-        const setup = { layout: directLayout(layout), graph: borisGraph(graph, graphEl()), orders };
-        const checked = boris ?? await run(setup, signal);
-        if (!checked.mapping.ok) throw new Error(checked.mapping.reason || "No physical flag placement.");
-        if (!checked.verified && !checked.fallback) throw new Error("Fault verification failed.");
-        // A reduced-distance result is still a physical circuit. Replay the
-        // original request to keep its selected order and distance evidence.
-        input = checked.fallback
+        const setup = { layout: scheduled ? layout : directLayout(layout), graph: borisGraph(graph, graphEl()), orders };
+        // Routed Boris is compiled by the physical scheduler. A preliminary
+        // fixed Boris call would reject its tree before the search starts.
+        const checked = boris ?? (scheduled ? null : await run(setup, signal));
+        if (checked && !checked.mapping.ok) throw new Error(checked.mapping.reason || "No physical flag placement.");
+        if (checked && !scheduled && !checked.verified && !checked.fallback) throw new Error("Fault verification failed.");
+        input = !checked ? setup : checked.fallback
           ? { ...setup, orders: checked.fallback.requested_orders }
           : { ...setup, orders: checked.orders, flags: checked.flags };
       }
-      for (const basis of ["X", "Z"]) {
+      const requests = ["X", "Z"].map(basis => {
+        const sample = { shots, seed: 0, final: "decode" };
+        const memory = { basis, rounds: 3, ...physical, idle: true, sample };
+        if (scheduled) memory.scheduling = scheduling;
+        else sample.agree = 2;
+        return { ...input, memory };
+      });
+      // Both bases share one optimization within the worker and remain
+      // independently replayable. Preserve the original fixed-mode requests.
+      const pair = scheduled ? await run({ schema: "EasyQECC-memory-comparison-v1",
+        runs: requests.map(request => ({ request })) }, signal) : null;
+      for (const [i, request] of requests.entries()) {
         signal.throwIfAborted();
-        const memory = { basis, rounds: 3, ...physical, idle: true, sample: { shots, agree: 2, seed: 0, final: "decode" } };
-        const request = { ...input, memory };
-        const report = await run(request, signal);
+        const { basis } = request.memory;
+        const report = scheduled ? pair?.runs?.[i]?.report : await run(request, signal);
         signal.throwIfAborted();
-        if (id === borisId && ((!report.verified && !report.fallback) || !report.mapping?.ok)) {
+        if (scheduled && (report?.scheduling?.strategy !== scheduling ||
+            report.scheduling.rounds?.length !== 3 || report.decoder?.kind !== "detector-history" ||
+            (i && JSON.stringify(report.scheduling) !== JSON.stringify(runs[0].report.scheduling)))) {
+          throw new Error("Missing or inconsistent three-round schedule. Reload and try again.");
+        }
+        if (id === borisId && ((!scheduled && !report.verified && !report.fallback) || !report.mapping?.ok)) {
           throw new Error(report.mapping?.reason || "Could not verify the physical circuit.");
         }
         const result = report.memory;
@@ -94,10 +111,15 @@ export async function compareMemory(context, settings, signal, run = request, on
 }
 
 export function resources(report, request) {
-  if (report.protocol.id === basicId) {
+  if (report.protocol.id === basicId || report.scheduling) {
     const usage = report.readouts_per_round ?? readoutsPerRound(request.circuit);
-    return { qubits: report.wires.length, flags: usage.flag_sites, flagBits: usage.flag_bits.length,
+    const stats = { qubits: report.wires.length, flags: usage.flag_sites, flagBits: usage.flag_bits.length,
       bridges: usage.bridge_sites, bridgeBits: usage.bridge_bits.length, layers: report.layers_per_round };
+    if (report.protocol.id === borisId) {
+      const reserved = new Set(request.layout.flags_of_stab.flat());
+      stats.extra = [...new Set(report.mapping.flags_of_stab.flat())].filter(v => !reserved.has(v)).length;
+    }
+    return stats;
   }
   const { X, Z } = report.circuit;
   const reserved = new Set(request.layout.flags_of_stab.flat());

@@ -145,3 +145,51 @@ fn replay_discards_results_and_validates_gate_stream() {
     bad["memory"]["sample"]["final"] = json!("check");
     assert!(run(bad).is_err());
 }
+
+#[test]
+fn schedules_reject_bad_entangling_order_and_invalid_replay_options() {
+    let mut req = experiment(&["XX.", "ZZ."], "X", false);
+    req["memory"] =
+        json!({"basis":"X","scheduling":"joint","rounds":3,"p":0.0,"sample":{"shots":16}});
+    let valid = run(req.clone()).unwrap();
+    assert_eq!(valid["memory"]["sample"]["pass"], 16);
+    // Both checks commute but interleaving the shared data gates in
+    // opposite orders induces an uncancelled ancilla CNOT.
+    let mut bad = req.clone();
+    let gates = req["circuit"]["gates"].as_array().unwrap();
+    bad["circuit"]["gates"] = json!([0, 4, 1, 6, 2, 5, 3, 7].map(|i| gates[i].clone()));
+    assert!(run(bad).unwrap_err().to_string().contains("entangles"));
+    for (key, value) in [
+        ("rounds", json!(2)),
+        ("scheduling", json!("other")),
+        ("predict", json!([[999]])),
+        ("sample", json!({"shots":0})),
+        ("sample", json!({"shots":10,"final":"check"})),
+    ] {
+        let mut wrong = req.clone();
+        wrong["memory"][key] = value;
+        assert!(run(wrong).is_err());
+    }
+}
+
+#[test]
+fn schedule_replay_keeps_shot_seed_independent_of_search_and_pins_fixed_mode() {
+    let mut req = experiment(&["XZ..", ".ZX."], "X", true);
+    let original = run(req.clone()).unwrap();
+    req["memory"]["scheduling"] = json!("fixed");
+    assert_eq!(run(req.clone()).unwrap(), original);
+    req["memory"]["scheduling"] = json!("joint");
+    req["memory"]["sample"] = json!({"shots":100,"seed":73});
+    req["memory"]["predict"] = json!([[], [0], [1, 1]]);
+    let report = run(req.clone()).unwrap();
+    assert_eq!(
+        report["memory"]["predictions"][0],
+        report["memory"]["predictions"][2]
+    );
+    assert_eq!(report, run(req.clone()).unwrap());
+    req["memory"]["sample"] = json!({"shots":50,"seed":502});
+    let other = run(req).unwrap();
+    assert_eq!(other["scheduling"], report["scheduling"]);
+    assert_eq!(other["memory"]["stim"], report["memory"]["stim"]);
+    assert_eq!(other["memory"]["sample"]["shots"], 50);
+}

@@ -2,7 +2,7 @@
 //! A mathematical flag set can exist even when hardware has no free site.
 use super::binary::{bit, Bits};
 use super::flags::Flag;
-use super::hardware::{Hardware, Placement};
+use super::hardware::{Hardware, Placement, Route};
 use super::{Request, Sectors};
 use anyhow::{bail, ensure, Context, Result};
 use serde::Serialize;
@@ -12,7 +12,7 @@ use std::collections::HashSet;
 #[derive(Serialize)]
 pub(super) struct Mapping {
     ok: bool,
-    wires: Vec<usize>,
+    pub wires: Vec<usize>,
     physical_ids: Vec<u32>,
     flags_of_stab: Vec<Vec<usize>>,
     active_couplers: Vec<(usize, usize)>,
@@ -51,7 +51,11 @@ fn bounds(n: usize, mx: usize, mz: usize) -> Result<()> {
 }
 
 impl Code {
-    pub fn read(req: &Request) -> Result<Self> {
+    pub fn routes(&self) -> Option<&[Route]> {
+        self.device.as_ref()?.1.bridge_of_stab.as_deref()
+    }
+
+    pub fn read(req: &Request, scheduled: bool) -> Result<Self> {
         let Some(document) = &req.layout else {
             ensure!(req.graph.is_none(), "Hardware requires a layout");
             let (x, z) = (&req.h_x, &req.h_z);
@@ -107,28 +111,18 @@ impl Code {
                 .context("A placement requires its hardware graph")?,
         )?;
         layout.validate(&graph)?;
-        // Bridge-enabled solvers can return an entirely direct witness. Check
-        // each physical control before treating that case as a direct layout.
-        if let Some(routes) = value.get("bridge_of_stab").filter(|v| !v.is_null()) {
-            let routes = routes.as_array().context("Expected bridge routes")?;
+        if let Some(routes) = &layout.bridge_of_stab {
+            let limit = document
+                .pointer("/params/bridge_qubits")
+                .map(|n| n.as_u64().context("Invalid bridge budget"))
+                .transpose()?
+                .unwrap_or(2);
             ensure!(
-                routes.len() == layout.m,
-                "Incorrect number of bridge routes"
+                limit <= 2 && routes.iter().all(|r| r.edges.len() <= limit as usize),
+                "Bridge budget exceeded"
             );
-            for (i, route) in routes.iter().enumerate() {
-                let root = layout.ancilla_of_stab[i];
-                let terms = layout
-                    .data_of_qubit
-                    .iter()
-                    .filter(|&&v| layout.h_x[i][v] != 0 || layout.h_z[i][v] != 0)
-                    .count();
-                ensure!(
-                    route["members"] == serde_json::json!([root])
-                        && route["edges"] == serde_json::json!([])
-                        && route["controls"] == serde_json::json!(vec![root; terms]),
-                    "Boris FT protocol requires direct single-ancilla checks"
-                );
-            }
+            ensure!(scheduled || routes.iter().all(|r| r.edges.is_empty()),
+                "Boris FT protocol requires direct single-ancilla checks without joint or repeat scheduling");
         }
         let mut rows = Sectors::<Vec<Bits>>::default();
         let mut indices = Sectors::<Vec<usize>>::default();
@@ -191,6 +185,11 @@ impl Code {
                     graph.id_at(a));
                 wires.push(a);
                 taken[a] = true;
+                if let Some(routes) = self.routes() {
+                    for &v in &routes[i].members {
+                        taken[v] = true;
+                    }
+                }
             }
         }
         // In serial mode all reservations remain available to other checks.
@@ -264,6 +263,13 @@ impl Code {
         for i in flag_rows {
             wires.push(placed.flags_of_stab[i][next[i]]);
             next[i] += 1;
+        }
+        // Keep the original virtual order for data, roots and interval flags.
+        // Bridge readouts get independent record bits, even on reused sites.
+        if let Some(routes) = self.routes() {
+            for &i in self.indices.x.iter().chain(&self.indices.z) {
+                wires.extend_from_slice(&routes[i].members[1..]);
+            }
         }
         let ids = wires.iter().map(|&v| graph.id_at(v)).collect::<Vec<_>>();
         let active = placed.activated_edges(graph)?;

@@ -371,3 +371,31 @@ impl Memory {
         Ok(memory)
     }
 }
+
+/// Return the physical preparation, CNOT and readout ticks in virtual
+/// check order. Used to keep the original direct Boris circuit in the pool.
+pub(super) fn check_ticks(blocks: &Sectors<Block>) -> Vec<Vec<usize>> {
+    let mut ticks = vec![vec![]; blocks.x.ancillas.len() + blocks.z.ancillas.len()];
+    let mut offset = 0;
+    let mut tick = 1;
+    for block in [&blocks.x, &blocks.z] {
+        for batch in &block.batches {
+            for &i in &batch.checks {
+                ticks[offset + i].push(tick);
+            }
+            tick += 1;
+            for layer in &block.layers[batch.start..batch.end] {
+                for &(_, _, i) in layer {
+                    ticks[offset + i].push(tick);
+                }
+                tick += 1;
+            }
+            for &i in &batch.checks {
+                ticks[offset + i].push(tick);
+            }
+            tick += 1;
+        }
+        offset += block.ancillas.len();
+    }
+    ticks
+}
