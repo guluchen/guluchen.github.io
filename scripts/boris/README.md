@@ -262,8 +262,8 @@ change routing, gate count and idle time.
 
 Add `"scheduling":"joint"` to a Basic or Boris `memory` object with
 `"rounds":3` and final data decoding. Use `"repeat"` for the same search
-and decoder restricted to repeating one round. The two modes leave the
-placement and Boris interval order unchanged. They consider both bases for
+and decoder restricted to repeating one round. By default both modes keep
+the placement and Boris interval order unchanged. They consider both bases for
 every schedule even if the request asks to sample only one. The search is
 bounded. It prioritizes single-fault safety, then the leading pair error
 weight of the worse basis. A periodic circuit wins a tie.
@@ -277,8 +277,27 @@ round. Its predictions beyond two faults are approximate. See
 `decoder.audit.pair_truncated` for limits on large tables. To decode an
 external detector sample, set `memory.predict` to one array of fired
 zero-based detector IDs per shot and read `memory.predictions`. Omit
-`memory.sample` to skip simulation. The following section describes the
-original fixed Boris mode.
+`memory.sample` to skip simulation.
+
+### Optional bridge and flag allocation
+
+For a scheduled physical experiment, include `graph` and `layout` in the
+request, plus `"allocation":{}` in `memory`. Basic takes this physical input
+in place of `circuit`. Per-check limits are `max_bridges` (0–2 extra tree
+members) and `max_flags` (0–128 extra flags). Use `max_bridge_sites`,
+`max_flag_sites` and `max_qubits` to cap distinct physical sites. A reused
+site can produce multiple readout bits. `limit` bounds the number of rated
+allocations from 1 to 32, with a default of 4. These settings apply to
+one protocol at a time. The same selected layout is used for X and Z.
+
+The allocator preserves data placement, readout roots and the PCM, verifies
+all required edges and enforces the sharing policy. It tries different
+bridge trees, data controllers and flag sites before sampling. Boris retains
+explicit orders and intervals. With automatic intervals it can choose a
+`d_ext` fallback when flags are scarce. Inspect `report.allocation` for the
+chosen layout and scores. Check `interval_verified` and
+`scheduling.single_fault_ok` separately. The search is bounded and cannot
+guarantee the lowest LER. Adaptive bridge profiles keep fixed resources.
 
 ## Boris readouts and configurable memory experiments
 

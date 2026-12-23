@@ -52,7 +52,7 @@ impl<D: Mask> Block<D> {
     }
 }
 
-#[derive(Default, Clone, Copy, Serialize)]
+#[derive(Default, Clone, Copy, Serialize, serde::Deserialize)]
 pub(super) struct Cost {
     pub single_outcomes: usize,
     pub single_failures: usize,

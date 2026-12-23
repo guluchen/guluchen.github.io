@@ -1,5 +1,5 @@
-import { workerTask } from "./worker-task.js?v=20261223-joint1";
-import { hardware } from "./hardware.js?v=20261223-joint1";
+import { workerTask } from "./worker-task.js?v=20261223-resources1";
+import { hardware } from "./hardware.js?v=20261223-resources1";
 
 // Interval flags use one directly connected syndrome ancilla per check.
 // Rust revalidates the full placement, graph, CSS checks, rank and distances.
@@ -50,9 +50,9 @@ export function supportsBoris({ layout }, scheduling = "fixed") {
   return !borisUnavailable(layout, scheduling);
 }
 
-export function request(input, signal) {
-  return workerTask(new URL("./boris-worker.js?v=20261223-joint1", import.meta.url),
-    input, { signal, label: "circuit engine" });
+export function request(input, signal, onEvent) {
+  return workerTask(new URL("./boris-worker.js?v=20261223-resources1", import.meta.url),
+    input, { signal, onEvent, label: "circuit engine" });
 }
 
 // Adapt the Rust layer schedule to the existing circuit inspector. Check

@@ -854,3 +854,83 @@ button.circuit-gate[aria-pressed="true"] {
 .schedule-gate b { color: #69d8d1; }
 .schedule-gate.bridge b { color: #95bdff; }
 .schedule-gate.flag b { color: #ffbf75; }
+
+/* Per-experiment resource limits and selected physical routes. */
+#allocationControls {
+  box-sizing: border-box;
+  flex: 1 1 100%;
+  min-width: 0;
+  padding: .65rem 0 .5rem;
+  border-top: 1px solid #30404c;
+}
+#memoryForm .allocation-toggle {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  width: auto;
+  min-height: 2rem;
+  color: var(--ink);
+  cursor: pointer;
+  font-weight: 600;
+}
+#memoryForm .allocation-toggle input {
+  min-height: 0;
+  flex: 0 0 auto;
+  margin: 0;
+  width: 1.18rem;
+  height: 1.18rem;
+  accent-color: var(--accent);
+}
+#memoryForm #allocationControls p { margin: .28rem 0 .05rem; font-size: .85rem; }
+.allocation-grid, .allocation-selectors {
+  display: grid;
+  gap: .52rem .7rem;
+  grid-template-columns: repeat(2, minmax(0,1fr));
+  margin: .6rem 0;
+}
+#memoryForm .allocation-grid label { width: auto; min-width: 0; font-size: .85rem; }
+#memoryForm .allocation-grid input, #memoryForm .allocation-grid select, .allocation-selectors select {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  margin: .25rem 0 0;
+  min-height: 2.65rem;
+  font-size: 1rem;
+}
+#memoryForm .allocation-grid input::placeholder { color: #98aebf; font-size: .88rem; }
+#allocationDetails { border-top: 1px solid #30404c; }
+#allocationView { min-width: 0; font-size: .87rem; }
+.allocation-diagram {
+  background: var(--bg0);
+  border: 1px solid #30404c;
+  border-radius: .3rem;
+  max-height: 22rem;
+  overflow: auto;
+}
+.allocation-diagram svg { display: block; width: 100%; max-width: 30rem; margin: 0 auto; }
+#allocationView .root { color: #c9afff; }
+#allocationView .data { color: #6bddd3; }
+#allocationView .bridge { color: #92bdff; }
+#allocationView .flag { color: #ffbc75; }
+#allocationView path { stroke: currentColor; stroke-width: 1.6; fill: none; }
+#allocationView rect { fill: #172633; stroke: currentColor; stroke-width: 1.3; }
+#allocationView text { fill: currentColor; font-family: ui-monospace, monospace; font-weight: 600; }
+.allocation-legend { display: flex; gap: .25rem .8rem; flex-wrap: wrap; margin: .47rem 0; }
+.allocation-legend span { font-size: .82rem; display: flex; align-items: center; gap: .28rem; }
+.allocation-legend span::before { content: ""; display: block; width: .5rem; height: .5rem; background: currentColor; border-radius: 50%; }
+#memoryPanel #allocationCandidates { width: 100%; table-layout: fixed; font-variant-numeric: tabular-nums; }
+#memoryPanel #allocationCandidates :is(th, td) {
+  padding-inline: .12rem;
+  overflow-wrap: anywhere;
+  font-size: clamp(.75rem, 3.2vw, .86rem);
+}
+#memoryPanel #allocationCandidates th:first-child { width: 30%; }
+#memoryPanel #allocationCandidates th:last-child { width: 22%; }
+#memoryPanel #allocationCandidates .allocation-winner > * { color: var(--accent); font-weight: 600; background-color: #1b353b; }
+#allocationExport { width: 100%; margin-bottom: .65rem; }
+@media (max-width: 360px) {
+  #memoryPanel .allocation-grid input, #memoryPanel .allocation-grid select { padding-inline: .3rem; }
+  #memoryForm .allocation-grid input::placeholder { font-size: .76rem; }
+  #memoryPanel #allocationCandidates th, #memoryPanel #allocationCandidates td { font-size: .75rem; }
+}

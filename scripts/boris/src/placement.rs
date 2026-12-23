@@ -1,5 +1,6 @@
 //! Input validation and physical binding for a *fixed* CSS placement.
 //! A mathematical flag set can exist even when hardware has no free site.
+use super::allocation::Binding;
 use super::binary::{bit, Bits};
 use super::flags::Flag;
 use super::hardware::{Hardware, Placement, Route};
@@ -27,6 +28,7 @@ pub(super) struct Code {
     pub rows: Sectors<Vec<Bits>>,
     pub indices: Sectors<Vec<usize>>,
     device: Option<(Hardware, Placement)>,
+    pub binding: Option<Binding>,
 }
 
 fn row(v: &[u8], n: usize) -> Result<Bits> {
@@ -80,6 +82,7 @@ impl Code {
                     z: (x.len()..x.len() + z.len()).collect(),
                 },
                 device: None,
+                binding: None,
             });
         };
         ensure!(
@@ -165,6 +168,7 @@ impl Code {
             rows,
             indices,
             device: Some((graph, layout)),
+            binding: None,
         })
     }
 
@@ -209,56 +213,60 @@ impl Code {
         for &i in &flag_rows {
             need[i] += 1;
         }
-        let mut missing = vec![];
-        for (i, fs) in placed.flags_of_stab.iter_mut().enumerate() {
-            fs.truncate(need[i]);
-            let a = layout.ancilla_of_stab[i];
-            let available = graph
-                .neighbors(a)
-                .iter()
-                .filter(|&&v| !taken[v] && !fs.contains(&v))
-                .count();
-            ensure!(
-                available + fs.len() >= need[i],
-                "S{} needs {} flag sites next to v{}. Only {} available",
-                i + 1,
-                need[i],
-                graph.id_at(a),
-                available + fs.len()
-            );
-            for _ in fs.len()..need[i] {
-                missing.push(i);
-            }
-        }
-        missing.sort_by_key(|&i| graph.neighbors(placed.ancilla_of_stab[i]).len());
-        if shared {
-            ensure!(
-                assign_shared(&mut placed, graph, &taken, &missing, 0),
-                "No serial flag assignment satisfies the coupling constraints"
-            );
+        if let Some(binding) = self.binding {
+            super::allocation::flags::place(&mut placed, graph, &need, binding, true)?;
         } else {
-            let mut owner = vec![None; taken.len()];
-            for &i in &missing {
+            let mut missing = vec![];
+            for (i, fs) in placed.flags_of_stab.iter_mut().enumerate() {
+                fs.truncate(need[i]);
+                let a = layout.ancilla_of_stab[i];
+                let available = graph
+                    .neighbors(a)
+                    .iter()
+                    .filter(|&&v| !taken[v] && !fs.contains(&v))
+                    .count();
                 ensure!(
-                    augment(i, &placed, graph, &mut owner, &mut taken.clone()),
-                    "There are not enough distinct neighbors for all requested flags"
+                    available + fs.len() >= need[i],
+                    "S{} needs {} flag sites next to v{}. Only {} available",
+                    i + 1,
+                    need[i],
+                    graph.id_at(a),
+                    available + fs.len()
                 );
-            }
-            // Matching solves the ordinary graph case. If simultaneous optional
-            // edges conflict, search the remaining admissible assignments.
-            let reserved = placed.flags_of_stab.clone();
-            for (v, i) in owner.into_iter().enumerate() {
-                if let Some(i) = i {
-                    placed.flags_of_stab[i].push(v);
+                for _ in fs.len()..need[i] {
+                    missing.push(i);
                 }
             }
-            if placed.activated_edges(graph).is_err() {
-                placed.flags_of_stab = reserved;
-                ensure!(assign(&mut placed, graph, &mut taken, &missing),
+            missing.sort_by_key(|&i| graph.neighbors(placed.ancilla_of_stab[i]).len());
+            if shared {
+                ensure!(
+                    assign_shared(&mut placed, graph, &taken, &missing, 0),
+                    "No serial flag assignment satisfies the coupling constraints"
+                );
+            } else {
+                let mut owner = vec![None; taken.len()];
+                for &i in &missing {
+                    ensure!(
+                        augment(i, &placed, graph, &mut owner, &mut taken.clone()),
+                        "There are not enough distinct neighbors for all requested flags"
+                    );
+                }
+                // Matching solves the ordinary graph case. If simultaneous optional
+                // edges conflict, search the remaining admissible assignments.
+                let reserved = placed.flags_of_stab.clone();
+                for (v, i) in owner.into_iter().enumerate() {
+                    if let Some(i) = i {
+                        placed.flags_of_stab[i].push(v);
+                    }
+                }
+                if placed.activated_edges(graph).is_err() {
+                    placed.flags_of_stab = reserved;
+                    ensure!(assign(&mut placed, graph, &mut taken, &missing),
                     "No joint assignment of exclusive flag neighbors satisfies the coupling constraints");
+                }
             }
+            placed.validate(graph)?;
         }
-        placed.validate(graph)?;
         let mut next = vec![0; layout.m];
         for i in flag_rows {
             wires.push(placed.flags_of_stab[i][next[i]]);

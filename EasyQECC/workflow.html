@@ -88,8 +88,8 @@
     .step[data-id=run] { justify-content:center; border-radius:60px }
     .step[data-id=layout] { border-radius:20px 7px; justify-content:center }
     .step[data-id=basic], .step[data-id=boris] { justify-content:center }
-    #jointLaunch[hidden] { display:none }
-    #jointLaunch:not([hidden]) { margin-bottom:0.4rem }
+    #jointLaunch[hidden], #resourcesLaunch[hidden] { display:none }
+    #jointLaunch:not([hidden]), #resourcesLaunch:not([hidden]) { margin-bottom:0.4rem }
     .step:is([data-id=bridge],[data-id=direct]) { justify-content:center }
     #commands { margin:0 0 15px; color:var(--muted); font-size:13px }
     #commands summary { color:var(--green); padding:8px 0; cursor:pointer }
@@ -269,6 +269,7 @@ easyqecc-circuit basic \
 easyqecc-circuit memory \
   --request memory.json &gt; replay.json</pre>
           </details>
+          <a class="go" id="resourcesLaunch" hidden target="_blank" rel="noopener"></a>
           <a class="go" id="jointLaunch" hidden target="_blank" rel="noopener"></a>
           <a class="go" id="launch" href="https://guluchen.github.io/EasyQECC/" target="_blank" rel="noopener"></a>
           <div class="next"></div>
@@ -505,12 +506,12 @@ easyqecc-circuit memory \
           "Adaptive decoding assumes one incoming Pauli error or one circuit fault on clean data. Retry decoder reloads a missing profile."]),
         memory:tr(["Memory LER","三輪 + 讀出","比較三輪記憶實驗",
           "展開 Memory LER 設定錯誤率和 shots，再按 Run LER。1Q 閘預設 10⁻⁵，2Q 閘、閒置、重設、量測各為 10⁻³。勾 Uniform p 可統一設定。",
-          "Scheduling 選 Joint Multi-Round Scheduling，會聯合搜尋三輪。選 Best repeating round 可用相同解碼器比較固定重複。",
+          "Scheduling 選 Joint Multi-Round Scheduling，會聯合搜尋三輪。選 Best repeating round 可用相同解碼器比較固定重複。勾選 Optimize bridge & flag allocation 可限制每個 check、各類實體位置及總 qubit 數。搜尋會固定 data 與讀出 ancilla，點開 Selected bridges & flags 可查看選中的接線。",
           "展開 Round schedules 檢查每輪閘序與單一故障結果。符合條件的 Bridge 也能比較 Boris。LER 是三輪加資料讀出後，各基底邏輯錯誤次數除以 shots。",
           "自適應 Bridge 只重複主電路，未計入追加量測。按 Stop 會保留已完成 X、Z 兩組的方案。"],
           ["Memory LER","3 rounds + readout","Compare memory experiments",
           "Open Memory LER to set rates and shots, then press Run LER. Defaults are 10⁻⁵ per 1Q gate and 10⁻³ per 2Q gate, idle, reset or readout. Uniform p links all rates.",
-          "Choose Joint Multi-Round Scheduling to search three rounds together. Best repeating round uses the same history decoder for a fixed-round comparison.",
+          "Choose Joint Multi-Round Scheduling to search three rounds together. Best repeating round uses the same history decoder for a fixed-round comparison. Enable Optimize bridge & flag allocation to set per-check limits, site budgets and a total qubit cap. Data and readout roots stay fixed. Inspect the selected wiring in Selected bridges & flags.",
           "Expand Round schedules for physical gates and single-fault checks. Eligible bridge trees can include Boris. LER counts logical failures per shot after all three rounds and data readout.",
           "Adaptive Bridge repeats the primary circuit only. Stop retains each completed X/Z pair."]),
         ft:tr(["Boris 解碼","Decode rounds","解碼多輪讀出",
@@ -549,6 +550,7 @@ easyqecc-circuit memory \
         "bridge-flags":tr("試用 10 點 Bridge 與 flag 範例","Try bridges and flags on 10 sites"),
         "bridge-search":tr("載入 8 點合成範例","Load the 8-site example"), search:tr("載入 k = 1 搜尋設定","Load a k = 1 search"),
         shared:tr("試用 11 顆 qubit 共用範例","Try shared flags on 11 qubits"),
+        resources:tr("試用 Bridge 與 Flag 自動配置","Try automatic bridge and flag allocation"),
         "joint-bridge":tr("試用 Joint 排程與 Bridge","Try Joint scheduling with bridges"),
         boris:tr("開啟 Boris FT 範例","Open the Boris FT example"), ler:tr("開啟 LER 比較範例","Compare memory LER")
       };
@@ -681,6 +683,10 @@ easyqecc-circuit memory \
       joint.hidden = !["memory","bridge","boris"].includes(id);
       joint.href = link("?example=joint-bridge");
       joint.textContent = examples()["joint-bridge"]+" ↗";
+      const resources = $("#resourcesLaunch");
+      resources.hidden = joint.hidden;
+      resources.href = link("?example=resources");
+      resources.textContent = examples().resources+" ↗";
       const launch = $("#launch");
       launch.href=link(example === "pcm" ? "pcm/" : example ? "?example="+example : "");
       launch.textContent=examples()[example]+" ↗";

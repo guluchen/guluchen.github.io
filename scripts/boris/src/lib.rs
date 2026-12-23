@@ -4,7 +4,9 @@
 //! A distance calculation, event verification and a physical mapping are
 //! different results. The report retains each even when another fails.
 
+mod allocation;
 mod basic;
+pub use allocation::primary_circuit;
 mod binary;
 mod decoder;
 mod events;
@@ -112,8 +114,10 @@ fn sector_distance(n: usize, h: &[Bits], logical: &[Bits], axis: Basis) -> Resul
 fn process(
     req: Request,
     joint: Option<(basic::joint::Search<'_>, basic::Memory)>,
+    binding: Option<allocation::Binding>,
 ) -> Result<Value> {
-    let code = Code::read(&req, joint.is_some())?;
+    let mut code = Code::read(&req, joint.is_some())?;
+    code.binding = binding;
     let n = code.n;
     let logical = binary::logicals(&code.rows, n)?;
     let k = logical.x.len();
@@ -172,11 +176,23 @@ fn process(
     };
     let plans = if let Some(reason) = reason {
         let bare = synth(&order, Some(&empty))?;
-        let (x, bx) = orders::maximize(n, &order.x, &code.rows.z, &logical.z, dx, bare.x.d_ext);
-        let (z, bz) = orders::maximize(n, &order.z, &code.rows.x, &logical.x, dz, bare.z.d_ext);
-        fallback = Some(json!({"objective":"max-d-ext","reason":reason,
+        // In allocation mode preserve an explicitly applied interaction order.
+        let pinned = binding.is_some() && req.orders.is_some();
+        let (x, bx) = if pinned {
+            (order.x.clone(), bare.x.d_ext)
+        } else {
+            orders::maximize(n, &order.x, &code.rows.z, &logical.z, dx, bare.x.d_ext)
+        };
+        let (z, bz) = if pinned {
+            (order.z.clone(), bare.z.d_ext)
+        } else {
+            orders::maximize(n, &order.z, &code.rows.x, &logical.x, dz, bare.z.d_ext)
+        };
+        fallback = Some(
+            json!({"objective":if pinned {"fixed-order"}else{"max-d-ext"},"reason":reason,
             "requested_orders":order,"original_d_ext":{"X":bare.x.d_ext,"Z":bare.z.d_ext},
-            "max_d_ext":{"X":bx,"Z":bz}}));
+            "max_d_ext":{"X":bx,"Z":bz}}),
+        );
         order = Sectors { x, z };
         let feasible = flags::fit(&code, &order, &logical, (dx, dz), (bx, bz));
         let p = synth(&order, Some(&feasible))?;
@@ -300,7 +316,7 @@ fn process(
 /// Build, verify and optionally decode a protocol request. This entry point
 /// is shared by the native CLI and the web worker.
 pub fn run(mut request: Value) -> Result<Value> {
-    let mut cache = basic::joint::Cache::default();
+    let mut cache = allocation::Cache::default();
     if request["schema"] == "EasyQECC-memory-comparison-v1" {
         let rows = request["runs"]
             .as_array_mut()
@@ -313,26 +329,19 @@ pub fn run(mut request: Value) -> Result<Value> {
                 .context("Missing replay request")?
                 .take();
             ensure!(input.get("memory").is_some(), "Missing memory options");
-            let report = run_one(input.clone(), &mut cache)?;
+            let report = cache.run(input.clone())?;
             runs.push(json!({"request":input, "report":report}));
         }
         return Ok(json!({"schema":"EasyQECC-memory-comparison-v1","runs":runs}));
     }
-    run_one(request, &mut cache)
+    cache.run(request)
 }
 
-fn run_one(mut request: Value, cache: &mut basic::joint::Cache) -> Result<Value> {
-    // A browser export bundles the original input with the results. Always
-    // recompute from its input, even if the exported results were edited.
-    if request
-        .get("schema")
-        .is_some_and(|s| s == "EasyQECC-Boris-v1")
-    {
-        request = request
-            .get_mut("request")
-            .context("This report has no replay request")?
-            .take();
-    }
+fn run_inner(
+    mut request: Value,
+    cache: &mut basic::joint::Cache,
+    binding: Option<allocation::Binding>,
+) -> Result<Value> {
     let strategy = request
         .get_mut("memory")
         .and_then(Value::as_object_mut)
@@ -360,6 +369,7 @@ fn run_one(mut request: Value, cache: &mut basic::joint::Cache) -> Result<Value>
     process(
         serde_json::from_value(request).context("Invalid Boris FT protocol request")?,
         joint,
+        binding,
     )
 }
 
