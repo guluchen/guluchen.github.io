@@ -115,7 +115,7 @@ export async function findBestPcm(graph, request, { assetVersion, solve, report,
   if (request.bridge_qubits) {
     // A shared connected group need not satisfy the direct-center degree,
     // Tanner planarity, or pairwise common-neighbor bounds.
-    const { findBridgePcm } = await import("./bridge-auto.js?v=20261223-joint1");
+    const { findBridgePcm } = await import("./bridge-auto.js?v=20261223-resources1");
     return findBridgePcm(graph, request, {
       assetVersion, report, createSolver, auto: request.matrix === AUTO_PCM,
       planar: await hasPrecomputedPlanarity(request),

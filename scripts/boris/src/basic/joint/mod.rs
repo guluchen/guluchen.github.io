@@ -5,6 +5,7 @@ mod history;
 mod pool;
 mod sample;
 mod select;
+pub(crate) use select::allocation_key;
 
 use super::{Circuit, Memory, Plan, Readout};
 use crate::{

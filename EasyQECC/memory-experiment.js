@@ -1,17 +1,20 @@
-import { extractionCircuit, readoutsPerRound } from "./basic-circuit.js?v=20261223-joint1";
-import { borisGraph, borisUnavailable, directLayout, request } from "./boris-protocol.js?v=20261223-joint1";
-import { noiseOptions, matchesNoise } from "./memory-noise.js?v=20261223-joint1";
+import { extractionCircuit, readoutsPerRound } from "./basic-circuit.js?v=20261223-resources1";
+import { borisGraph, borisUnavailable, directLayout, request } from "./boris-protocol.js?v=20261223-resources1";
+import { noiseOptions, matchesNoise } from "./memory-noise.js?v=20261223-resources1";
 
 export const basicId = "basic-syndrome-extraction";
 export const borisId = "boris-ft";
 
 // Both protocols use the same error model for each operation. Build
 // from the original placement. The Boris overlay can reserve additional wires.
-export async function compareMemory(context, settings, signal, run = request, onPartial) {
+export async function compareMemory(context, settings, signal, run = request, onPartial, onProgress) {
   const { layout, graph, graphEl, orders, boris } = context;
-  const { shots, scheduling = "fixed" } = settings;
+  const { shots, scheduling = "fixed", allocation } = settings;
   if (!["fixed", "repeat", "joint"].includes(scheduling)) throw new Error("Unknown scheduling mode.");
   const scheduled = scheduling !== "fixed";
+  if (allocation && (!scheduled || layout?.bridge_profile)) {
+    throw new Error("Choose Joint or Repeat on a placement without an adaptive profile.");
+  }
   const physical = noiseOptions(settings);
   if (!Number.isSafeInteger(shots) || shots < 1 || shots >= 2 ** 32) {
     throw new Error("Use a positive whole number of shots below 2³².");
@@ -28,12 +31,15 @@ export async function compareMemory(context, settings, signal, run = request, on
       signal.throwIfAborted();
       let input;
       if (id === basicId) {
-        input = { protocol: basicId, circuit };
+        input = allocation ? { protocol: basicId, graph: borisGraph(graph, graphEl()), layout } :
+          { protocol: basicId, circuit };
       } else {
         const setup = { layout: scheduled ? layout : directLayout(layout), graph: borisGraph(graph, graphEl()), orders };
         // Routed Boris is compiled by the physical scheduler. A preliminary
         // fixed Boris call would reject its tree before the search starts.
-        const checked = boris ?? (scheduled ? null : await run(setup, signal));
+        // The original Boris overlay has already spent its flag budget.
+        // Rebind intervals from the original placement when allocating.
+        const checked = allocation ? null : boris ?? (scheduled ? null : await run(setup, signal));
         if (checked && !checked.mapping.ok) throw new Error(checked.mapping.reason || "No physical flag placement.");
         if (checked && !scheduled && !checked.verified && !checked.fallback) throw new Error("Fault verification failed.");
         input = !checked ? setup : checked.fallback
@@ -43,6 +49,7 @@ export async function compareMemory(context, settings, signal, run = request, on
       const requests = ["X", "Z"].map(basis => {
         const sample = { shots, seed: 0, final: "decode" };
         const memory = { basis, rounds: 3, ...physical, idle: true, sample };
+        if (allocation) memory.allocation = allocation;
         if (scheduled) memory.scheduling = scheduling;
         else sample.agree = 2;
         return { ...input, memory };
@@ -50,7 +57,9 @@ export async function compareMemory(context, settings, signal, run = request, on
       // Both bases share one optimization within the worker and remain
       // independently replayable. Preserve the original fixed-mode requests.
       const pair = scheduled ? await run({ schema: "EasyQECC-memory-comparison-v1",
-        runs: requests.map(request => ({ request })) }, signal) : null;
+        runs: requests.map(request => ({ request })) }, signal, event => {
+          if (!signal.aborted && event.type === "allocation") onProgress?.(id, event);
+        }) : null;
       for (const [i, request] of requests.entries()) {
         signal.throwIfAborted();
         const { basis } = request.memory;
@@ -71,12 +80,28 @@ export async function compareMemory(context, settings, signal, run = request, on
             s.undecided || s.pass + s.logical + s.rejected !== shots) {
           throw new Error("Incomplete memory result. Reload the site and try again.");
         }
+        if (allocation) {
+          const a = report.allocation;
+          const best = a?.candidates?.[a.chosen];
+          if (!a || !best || best.qubits !== report.wires.length ||
+              best.qubits > a.limits.max_qubits || best.bridge_sites > a.limits.max_bridge_sites ||
+              best.flag_sites > a.limits.max_flag_sites || a.candidates.length > a.limits.limit ||
+              a.layout.flags_of_stab.some(row => row.length > a.limits.max_flags) ||
+              a.layout.bridge_of_stab?.some(r => r.edges.length > a.limits.max_bridges) ||
+              ["data_of_qubit", "ancilla_of_stab", "h_x", "h_z"].some(key =>
+                JSON.stringify(layout[key]) !== JSON.stringify(a.layout[key])) ||
+              (i && JSON.stringify(a) !== JSON.stringify(runs[0].report.allocation))) {
+            throw new Error("Invalid physical allocation. Reload and try again.");
+          }
+        }
         if (id === basicId) {
           const actual = report.readouts_per_round;
-          if (!actual || Object.keys(readouts).some(key =>
-              JSON.stringify(actual[key]) !== JSON.stringify(readouts[key])) ||
+          const selected = allocation ? extractionCircuit(report.allocation.layout) : circuit;
+          const expected = allocation ? readoutsPerRound(selected) : readouts;
+          if (!actual || Object.keys(expected).some(key =>
+              JSON.stringify(actual[key]) !== JSON.stringify(expected[key])) ||
               result.flag_det?.length !== 3 ||
-              result.flag_det.some(row => row.length !== circuit.flagCount)) {
+              result.flag_det.some(row => row.length !== selected.flagCount)) {
             throw new Error("Basic readouts differ from the circuit. Reload the site and try again.");
           }
         }

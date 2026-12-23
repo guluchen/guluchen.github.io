@@ -1,9 +1,9 @@
-import { basicId, borisId, compareMemory, resources, wilson } from "./memory-experiment.js?v=20261223-joint1";
-import { supportsBoris } from "./boris-protocol.js?v=20261223-joint1";
-import { extractionCircuit, readoutsPerRound } from "./basic-circuit.js?v=20261223-joint1";
-import { readNoiseControls, showNoiseControls } from "./memory-noise.js?v=20261223-joint1";
-
-import { roundLabels, showSchedule } from "./memory-schedule.js?v=20261223-joint1";
+import { basicId, borisId, compareMemory, resources, wilson } from "./memory-experiment.js?v=20261223-resources1";
+import { supportsBoris } from "./boris-protocol.js?v=20261223-resources1";
+import { extractionCircuit, readoutsPerRound } from "./basic-circuit.js?v=20261223-resources1";
+import { readNoiseControls, showNoiseControls } from "./memory-noise.js?v=20261223-resources1";
+import { roundLabels, showSchedule } from "./memory-schedule.js?v=20261223-resources1";
+import { allocationControls, showAllocation } from "./memory-allocation.js?v=20261223-resources1";
 
 const el = id => document.getElementById(id);
 const names = { [basicId]: "Basic", [borisId]: "Boris FT" };
@@ -75,6 +75,7 @@ function render(experiment, paired, bridgeEnabled, vertices) {
   el("memoryStatus").classList.toggle("done", !warnings.length && groups.length === 1 && !paired);
   el("memoryStatus").classList.toggle("warning", warnings.length > 0);
   showSchedule(groups, names, vertices);
+  showAllocation(groups, names, vertices, download);
   if (!groups.length) return;
   const reports = groups.map(g => g[0].report);
   const basic = reports.find(r => r.protocol.id === basicId);
@@ -121,11 +122,15 @@ function render(experiment, paired, bridgeEnabled, vertices) {
     body.append(line(`${basis} LER`, rates));
   }
   const used = groups.map(([{report, request}]) => resources(report, request));
-  const routed = bridgeEnabled || used.some(r => r.bridgeBits);
+  const allocated = reports.every(r => r.allocation);
+  const routed = allocated || bridgeEnabled || used.some(r => r.bridgeBits);
   if (scheduled) {
     body.append(line("Round order", reports.map(r => roundLabels(r.scheduling).join(" → "))),
       line("Selected", reports.map(r => r.scheduling.selected === "repeat" ? "Repeat" : "Joint")),
       line("Single faults", reports.map(r => r.scheduling.single_fault_ok ? "Pass" : "Fails")));
+  }
+  if (allocated) {
+    body.append(line("Allocations rated", reports.map(r => r.allocation.candidates.length)));
   }
   body.append(line("Qubits", used.map(r => r.qubits)));
   if (routed) {
@@ -147,10 +152,14 @@ function render(experiment, paired, bridgeEnabled, vertices) {
       ? "Each bridge returns a separate bit. A site can play different roles across checks and counts once in the qubit total."
       : "All checks use direct links, so no bridge bits are measured.");
   }
+  if (allocated) {
+    note.push("Each protocol chooses its own allocation within the limits. See Selected bridges & flags for physical IDs.");
+  }
   const boris = used.find(r => r.extra !== undefined);
   if (selected?.fallback) {
     const { X, Z } = selected.sectors;
-    note.push(`Best d_ext (X/Z) ${X.d_ext}/${Z.d_ext} on this placement. With flags, d_fext is ${X.d_fext}/${Z.d_fext}.`);
+    const label = selected.fallback.objective === "fixed-order" ? "Applied order" : "Best";
+    note.push(`${label} d_ext (X/Z) ${X.d_ext}/${Z.d_ext} on this placement. The selected d_fext is ${X.d_fext}/${Z.d_fext}.`);
   }
   if (boris?.extra) note.push(`Boris uses ${boris.extra} extra flag site${boris.extra === 1 ? "" : "s"} beyond the placement reservations.`);
   else if (boris?.flags) note.push("All Boris flags fit the reserved sites.");
@@ -176,10 +185,13 @@ export function showMemory(context) {
   let pending;
   const mode = el("memoryScheduling");
   const vertices = context.graph.vertices;
+  const allocation = allocationControls(context);
   let paired;
   const bridgeEnabled = !!layout.bridge_of_stab;
   const routed = layout.bridge_of_stab?.some(r => r.members.length > 1);
   function describe() {
+    allocation.sync();
+    el("bridgeCounts").hidden = !bridgeEnabled || el("memoryAllocate").checked;
     paired = supportsBoris(context, mode.value);
     const title = paired ? "Compare Basic and Boris FT on this placement" :
       routed ? "Basic uses this placement’s bridge and flag measurements" : "Basic syndrome extraction on this placement";
@@ -225,6 +237,7 @@ export function showMemory(context) {
     el("memoryDetails").open = false;
     el("memoryCounts").replaceChildren();
     showSchedule([], names, vertices);
+    showAllocation([], names, vertices, download);
     el("memorySites").replaceChildren();
     el("memoryRows").replaceChildren();
     el("memoryHead").replaceChildren();
@@ -278,13 +291,21 @@ export function showMemory(context) {
       "Searching schedules and sampling X and Z memory…";
     syncMemoryAction();
     try {
-      const options = { ...readNoiseControls("memory"), shots, scheduling: mode.value };
+      const options = { ...readNoiseControls("memory"), shots, scheduling: mode.value, allocation: allocation.read() };
+      const completed = new Map();
+      if (options.allocation) status.textContent = "Comparing physical allocations and schedules…";
       const output = await compareMemory(context, options, active, undefined, (partial, id) => {
         if (active.aborted) return;
         pending = id;
         result = partial;
         render(result, paired, bridgeEnabled, vertices);
         status.textContent = `${names[partial.runs[0].report.protocol.id]} finished. Waiting for ${names[id]}… Stop to keep these results.`;
+      }, (id, event) => {
+        if (active.aborted || (pending && pending !== id)) return;
+        completed.set(id, names[id] + " " + event.completed + "/" + event.limit);
+        const progress = pending ? completed.get(pending) : [...completed.values()].join(" · ");
+        status.textContent = (pending ? "One result ready. " : "") +
+          "Allocations rated · " + progress + " (up to the selected limit).";
       });
       if (active.aborted) return;
       pending = null;

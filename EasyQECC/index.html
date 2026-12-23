@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=20261223-joint1" />
+  <link rel="stylesheet" href="style.css?v=20261223-resources1" />
   <meta http-equiv="Cache-Control" content="no-cache" />
 </head>
 <body>
@@ -269,6 +269,26 @@
               </select>
               <p id="memorySchedulingHint"></p>
             </div>
+            <div id="allocationControls">
+              <label class="allocation-toggle"><input type="checkbox" id="memoryAllocate" aria-controls="allocationLimits">
+                Optimize bridge &amp; flag allocation</label>
+              <p id="allocationHint"></p>
+              <div id="allocationLimits" hidden>
+                <div class="allocation-grid">
+                  <label>Bridges / check
+                    <select id="memoryMaxBridges" aria-label="Maximum extra bridges per check">
+                      <option value="0">0</option><option value="1">1</option><option value="2">2</option>
+                    </select>
+                  </label>
+                  <label>Flags / check<input type="number" id="memoryMaxFlags" min="0" max="128" step="1" inputmode="numeric" required></label>
+                  <label>Bridge sites<input type="number" id="memoryBridgeSites" min="0" step="1" inputmode="numeric" placeholder="No extra cap"></label>
+                  <label>Flag sites<input type="number" id="memoryFlagSites" min="0" step="1" inputmode="numeric" placeholder="No extra cap"></label>
+                  <label>Total qubits<input type="number" id="memoryMaxQubits" min="1" step="1" inputmode="numeric"></label>
+                  <label>Allocations to try<input type="number" id="memoryAllocationLimit" min="1" max="32" value="4" step="1" inputmode="numeric" required></label>
+                </div>
+                <p id="allocationPolicy"></p>
+              </div>
+            </div>
             <div id="memoryNoiseControls" class="noise-controls" role="group" aria-label="Memory error probabilities"></div>
             <label>Shots per basis<input type="number" id="memoryShots" min="1" max="4294967295" step="1" value="10000" inputmode="numeric" required></label>
             <button type="submit" id="memoryRun" class="run">Run LER</button>
@@ -281,6 +301,10 @@
               <tbody id="memoryRows"></tbody>
             </table>
             <p id="memoryNote"></p>
+            <details id="allocationDetails" hidden>
+              <summary>Selected bridges &amp; flags</summary>
+              <div id="allocationView"></div>
+            </details>
             <details id="memoryScheduleDetails" hidden>
               <summary>Round schedules &amp; single-fault checks</summary>
               <div id="memoryScheduleView"></div>
@@ -488,6 +512,6 @@
     </aside>
   </main>
 
-  <script type="module" src="app.js?v=20261223-joint1"></script>
+  <script type="module" src="app.js?v=20261223-resources1"></script>
 </body>
 </html>

@@ -1,4 +1,4 @@
-import { decoderRows } from "./syndrome-circuit.js?v=20261223-joint1";
+import { decoderRows } from "./syndrome-circuit.js?v=20261223-resources1";
 
 // Propagating a fault through the remaining gates can be expensive.
 // Keep lookup generation isolated from navigation and placement.

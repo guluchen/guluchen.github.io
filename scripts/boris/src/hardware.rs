@@ -3,12 +3,12 @@
 //! in the supplied order. An optional group allows at most one edge.
 
 use anyhow::{ensure, Context, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 #[derive(Deserialize)]
 pub(super) struct GraphSpec {
-    vertices: Vec<u32>,
+    pub vertices: Vec<u32>,
     edges: Vec<[u32; 2]>,
     #[serde(default)]
     amo_groups: Vec<Vec<[u32; 2]>>,
@@ -75,29 +75,39 @@ impl Hardware {
     pub fn id_at(&self, i: usize) -> u32 {
         self.ids[i]
     }
+    pub fn allows(&self, edges: &BTreeSet<Edge>) -> bool {
+        self.groups
+            .iter()
+            .all(|g| edges.intersection(g).nth(1).is_none())
+    }
+
     pub fn neighbors(&self, i: usize) -> &[usize] {
         &self.adj[i]
     }
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Serialize, Clone, PartialEq, Eq)]
 pub(super) struct Route {
     pub members: Vec<usize>,
     pub edges: Vec<Edge>,
     pub controls: Vec<usize>,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Serialize, Clone, PartialEq, Eq)]
 pub(super) struct Placement {
     pub n: usize,
     pub m: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub k: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub rank: Option<usize>,
     pub data_of_qubit: Vec<usize>,
     pub ancilla_of_stab: Vec<usize>,
     pub flags_of_stab: Vec<Vec<usize>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub bridge_of_stab: Option<Vec<Route>>,
     /// Absent on legacy inputs which used exclusive flags.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub distinct_ancilla: Option<bool>,
     pub data: Vec<u8>,
     pub h_x: Vec<Vec<u8>>,

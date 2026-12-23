@@ -1,8 +1,8 @@
 /* EasyQECC · in-browser or local server synthesis. */
-import { workerTask } from "./worker-task.js?v=20261223-joint1";
-import { resetNoiseControls } from "./memory-noise.js?v=20261223-joint1";
-import { syncMemoryAction } from "./memory-view.js?v=20261223-joint1";
-import { createSyndromeView } from "./syndrome-view.js?v=20261223-joint1";
+import { workerTask } from "./worker-task.js?v=20261223-resources1";
+import { resetNoiseControls } from "./memory-noise.js?v=20261223-resources1";
+import { syncMemoryAction } from "./memory-view.js?v=20261223-resources1";
+import { createSyndromeView } from "./syndrome-view.js?v=20261223-resources1";
 
 const COLORS = {
   bg: "#162028",
@@ -23,7 +23,7 @@ const COLORS = {
 
 const SESSION_KEY = "easyqecc-demo-live-v5";
 /** Bump when static catalog/assets change so Pages CDN cannot serve stale JSON. */
-const ASSET_V = "20261223-joint1";
+const ASSET_V = "20261223-resources1";
 const DEFAULT_PRESET_ID = "iqm-aphrodite-54";
 const DEFAULT_PLACE_CODE = "examples/matrices/surface-9-1-3.pcm";
 const AUTO_PCM = "qecchallenge:auto";
@@ -1744,7 +1744,7 @@ async function prepareExample(name, plainGrid = false) {
   const shared = name === "shared";
   const flagDemo = name === "bridge-flags";
   const chain = flagDemo || name === "bridge-search";
-  const jointBridge = name === "joint-bridge";
+  const jointBridge = name === "joint-bridge" || name === "resources";
   const joint = name === "joint" || jointBridge;
   const compare = joint || name === "ler" || name === "boris";
   const id = jointBridge ? "iqm-aphrodite-54" : shared || chain ? "custom" :
@@ -1800,6 +1800,7 @@ async function prepareExample(name, plainGrid = false) {
       el("memoryPanel").open = true;
       el("memoryScheduling").value = joint ? "joint" : "fixed";
       el("memoryScheduling").dispatchEvent(new Event("change"));
+      if (el("memoryAllocate").checked !== (name === "resources")) el("memoryAllocate").click();
       resetNoiseControls("memory");
       el("memoryShots").value = "10000";
       el("memoryRun").click();
@@ -1821,7 +1822,7 @@ async function prepareExample(name, plainGrid = false) {
 async function boot() {
   ensureCustomElDefault();
   const demo = new URLSearchParams(location.search).get("example");
-  const example = ["bridge-933", "bridge-search", "bridge-flags", "shared", "auto", "search", "boris", "ler", "joint", "joint-bridge"].includes(demo);
+  const example = ["bridge-933", "bridge-search", "bridge-flags", "shared", "auto", "search", "boris", "ler", "joint", "joint-bridge", "resources"].includes(demo);
   const saved = example ? null : restoreLiveSession();
   if (saved?.form) applyRestoredForm(saved.form);
   ensureCustomElDefault();

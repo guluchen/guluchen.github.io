@@ -1,6 +1,6 @@
 // The sector lookup here uses flag bits and the opposite CSS syndrome.
 // It is separate from the Basic decoder's single-fault diagnostic table.
-import { matchesNoise, readNoiseControls, showNoiseControls } from "./memory-noise.js?v=20261223-joint1";
+import { matchesNoise, readNoiseControls, showNoiseControls } from "./memory-noise.js?v=20261223-resources1";
 
 const el = id => document.getElementById(id);
 const bits = (raised, n) => Array.from({ length: n }, (_, i) => raised.includes(i) ? "1" : "0").join("");

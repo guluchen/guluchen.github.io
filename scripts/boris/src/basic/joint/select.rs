@@ -9,7 +9,7 @@ use crate::noise::NoiseModel;
 use serde::Serialize;
 use serde_json::{json, Value};
 
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, Serialize, serde::Deserialize)]
 struct Score {
     ids: [usize; 3],
     layers: [usize; 3],
@@ -40,6 +40,22 @@ impl Score {
             self.ids,
         )
     }
+}
+
+/// Reuse the schedule objective across physical allocations. A truncated
+/// pair sum must not beat a complete sum merely because it omits terms.
+pub(crate) fn allocation_key(chosen: &Value) -> anyhow::Result<[i64; 7]> {
+    let score: Score = serde_json::from_value(chosen.clone())?;
+    let [a, b, c, d, e, f] = score.key().0;
+    Ok([
+        a,
+        b,
+        c,
+        d,
+        i64::from(score.x.pair_truncated || score.z.pair_truncated),
+        e,
+        f,
+    ])
 }
 
 type Summary<D> = [[Block<D>; 3]; 2];
