@@ -13,7 +13,7 @@
       location.replace("../" + location.search + location.hash);
     }
   </script>
-  <script type="module" src="./app.js?v=lut1"></script>
+  <script type="module" src="./app.js?v=lutbp1"></script>
 </head>
 <body>
   <header class="mast"><div class="wrap top">
@@ -143,6 +143,7 @@
             <label>Decoder<select id="decoder" name="decoder">
               <option value="bp">BP + OSD-0</option><option value="osd">OSD-0 · channel priors</option>
               <option value="lut">LUT · up to 2 events</option>
+              <option value="lut-bp">LUT → BP + OSD-0</option>
               <option value="flag" hidden disabled>Flag-Bridge LUT</option>
             </select></label>
             <small id="decoderInfo"></small>
@@ -274,7 +275,8 @@
       <p>The PCM, data sites and syndrome roots stay fixed. Plan a circuit, then scroll through the actual gate layers. Basic and Boris offer three-round schedules. The routed protocols follow the contacts selected by SAT. Only compatible choices are available.</p>
       <h3>3 &nbsp; Analysis</h3>
       <p>Estimate the probability that any logical observable is wrong after final data readout. Compare decoders on the same shots by keeping the seed and noise fixed. Circuit distance uses a separate external result for each annotated circuit.</p>
-      <p><b>LUT</b> uses the detector record across the entire circuit. It adds the probabilities of zero, one or two model events for each possible logical correction. A miss leaves the logical frame unchanged and still counts toward the error rate. Adaptive Flag-Bridge uses its own lookup table.</p>
+      <p><b>LUT</b> uses the full detector record. It adds probabilities for zero, one or two model events for each possible logical correction. A missing pattern receives no correction.</p>
+      <p><b>LUT → BP + OSD-0</b> keeps every lookup hit and uses BP + OSD-0 only for missing patterns. Both modes score every shot. Adaptive Flag-Bridge uses its own lookup table.</p>
       <p>Changing a constraint clears dependent results. Returning to a completed step keeps everything until you edit it. Export before leaving the page to keep a copy.</p>
       <a class="text-link" href="../">Open the previous tools in Classic <span data-icon="arrow"></span></a>
     </div>

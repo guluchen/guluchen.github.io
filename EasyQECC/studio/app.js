@@ -2,16 +2,16 @@ import { workerTask } from "../worker-task.js?v=20261223-placement1";
 import { defaults } from "../memory-noise.js?v=20261223-placement1";
 import { kinds, title, codeLabel, methods, candidates, graphInfo, noResult } from "./pcm.js?v=mixed1";
 import { makePlan, protocols } from "./planner.js?v=mixed1";
-import { physicalRates, acceptDistance } from "./analysis.js?v=lut1";
+import { physicalRates, acceptDistance } from "./analysis.js?v=lutbp1";
 import { $, all, el, icon, icons, routeIcon, show, enableGroup, download, saveJSON, basename, pill, options, number } from "./ui.js";
 import { network } from "./graph.js?v=range1";
-import { summary, matrix, references, circuitView, showAnalysis } from "./views.js?v=lut1";
+import { summary, matrix, references, circuitView, showAnalysis } from "./views.js?v=lutbp1";
 import { importPlacement } from "./project.js?v=mixed1";
 import { sizeRange, rangeProblem, searchSizes, attemptLabels, bridgeExample, solverAttempt, searchDefaults } from "./size-search.js?v=griddefaults1";
 
 const site=document.documentElement.dataset, catalogue=site.catalog==="true";
 const solveURL=new URL("../"+site.worker+"?v=griddefaults1",import.meta.url);
-const analysisURL=new URL("./analysis-worker.js?v=lut1",import.meta.url);
+const analysisURL=new URL("./analysis-worker.js?v=lutbp1",import.meta.url);
 const forms=["","synthesis","extraction","analysis"];
 const titles=["","PCM & placement","Syndrome extraction","Analysis"];
 const descriptions=["","Design a parity-check matrix for a hardware graph or place an existing code.",
@@ -453,6 +453,7 @@ function noiseInputs() {
     bp:"Min-sum belief propagation for up to 20 iterations, followed by order-zero decoding if needed.",
     osd:"Order-zero decoding based on prior error probabilities, without belief propagation.",
     lut:"Lookup table weighted by your noise model. Uses up to two detector error events. A miss applies no correction.",
+    "lut-bp":"Try the same two-event LUT first. Only patterns missing from the table go to BP + OSD-0.",
   }[$("decoder").value];
   $("noiseInfo").textContent={
     split:"Enter probabilities per operation. Readout also applies to final data measurements.",

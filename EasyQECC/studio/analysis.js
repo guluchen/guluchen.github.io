@@ -1,5 +1,5 @@
 import { defaults } from "../memory-noise.js?v=20261223-placement1";
-import { score } from "./decode.js?v=lut1";
+import { score } from "./decode.js?v=lutbp1";
 import { errorModel, memory, stimText } from "./memory.js";
 import { runFlagCycle } from "./flag-bridge.js";
 

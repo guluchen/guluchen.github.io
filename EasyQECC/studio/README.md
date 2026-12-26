@@ -33,13 +33,18 @@ For the 5 × 5 Mixed example, S1 uses Tangled and S2–S6 use Bridge. A single d
 
 ## Compare lookup decoding with BP and OSD
 
-After **Plan circuit**, select **Analysis → Decoder → LUT · up to 2 events** and press **Estimate LER**. Keep the circuit, rates, shot count and seed fixed to compare decoders on the same detector samples. Analysis shows the hit rate for each readout basis, the number of misses and how many of those misses failed.
+After **Plan circuit**, open **Analysis → Decoder** and press **Estimate LER** with one of the following options. Keep the circuit, rates, shot count and seed fixed to compare decoders on the same detector samples.
+
+- **LUT · up to 2 events** predicts no logical flip when the table has no matching entry.
+- **LUT → BP + OSD-0** sends only missing patterns to the same decoder as **BP + OSD-0**. Every lookup hit stands, including a prediction of zero flips.
+
+The hybrid result includes **LUT alone** on the same shots. **Fixed** counts failures that became successes. **New errors** counts successes that became failures. The exported `run.lut` records these counts as `rescued` and `added_failures`. The hybrid failure count equals `lut_only_failures - rescued + added_failures`. The simulator uses the true logical outcome only to score the predictions.
 
 The table maps the full detector record to a predicted logical flip mask. It uses whichever detectors the circuit defines, including bridge and flag readings, differences between Tangled readings, syndrome changes and final data parities. It never sees the sampled logical outcome. Each basis gets its own table.
 
 The hypotheses are no events, one event, or two distinct independent terms in the circuit's detector error model. Terms with identical effects are merged first. For probabilities p and q, the relative weights are 1, p/(1−p), and p/(1−p) × q/(1−q). Sum weights for identical detector and logical masks, then choose the logical mask with the most weight. Numerical ties favor the smallest mask, with L0 as the low bit. Larger models use a single-event index to construct the same rows on demand.
 
-A miss predicts no logical flip. All shots count toward LER. A hit can also fail if the most likely logical mask is wrong. The two-event cutoff does not guarantee correction of two physical faults. This is a fixed-circuit decoder. Adaptive Flag-Bridge keeps its separate lookup and experiment boundaries.
+All shots count toward LER. A hit can also fail if the most likely logical mask is wrong. The two-event cutoff does not guarantee correction of two physical faults. These choices apply to fixed circuits. Adaptive Flag-Bridge keeps its separate lookup and experiment boundaries.
 
 ## Try the five-qubit code
 
