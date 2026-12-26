@@ -1,6 +1,6 @@
 import { $, button, el, icon, metric, note, number, pill, rate, show, svg } from "./ui.js";
 import { codeLabel, kinds, title } from "./pcm.js?v=mixed1";
-import { decoders } from "./decode.js?v=lut1";
+import { decoders } from "./decode.js?v=lutbp1";
 import { papers } from "./planner.js?v=mixed1";
 
 export function summary(candidates,index,report,select) {
@@ -240,9 +240,16 @@ function memoryResults(plan,analysis,distances) {
         el("small","","95% CI  "+run.interval.map(rate).join(" – ")));
       if (run.lut) {
         const {hits,misses,miss_failures:failed}=run.lut;
-        const coverage=el("small","lut-coverage","LUT hit rate "+rate(hits/run.shots),
-          el("br",""),number(misses)+(misses===1 ? " miss" : " misses"));
-        if (misses) coverage.append(el("br",""),number(failed)+" failed on a miss");
+        const coverage=el("small","lut-coverage","LUT hit rate "+rate(hits/run.shots));
+        if (run.lut.miss_policy==="bp_osd0") {
+          coverage.append(el("br",""),number(misses)+" sent to BP",
+            el("br",""),"LUT alone "+rate(run.lut.lut_only_failures/run.shots));
+          if (misses) coverage.append(el("br",""),number(run.lut.rescued)+" fixed",
+            el("br",""),number(run.lut.added_failures)+(run.lut.added_failures===1 ? " new error" : " new errors"));
+        } else {
+          coverage.append(el("br",""),number(misses)+(misses===1 ? " miss" : " misses"));
+          if (misses) coverage.append(el("br",""),number(failed)+" failed on a miss");
+        }
         panel.append(coverage);
       }
     } else panel.append(el("small","","Awaiting estimate"));
@@ -253,6 +260,9 @@ function memoryResults(plan,analysis,distances) {
     results.append(note(decoders[analysis.decoder]+" · "+number(analysis.shots)+" shots per basis · Seed\u00a0"+analysis.seed));
     if (analysis.decoder==="lut" && analysis.runs.some(r=>r.lut.misses)) {
       results.append(note("A miss means the detector pattern was absent from the table. Those shots are scored without correction."));
+    }
+    if (analysis.decoder==="lut-bp") {
+      results.append(note("Only LUT misses go to BP + OSD-0. Fixed and new errors compare with LUT alone on the same shots."));
     }
   } else results.append(note("Run an estimate for this circuit and noise model. Each basis is sampled separately."));
   const view=plan.probes;
