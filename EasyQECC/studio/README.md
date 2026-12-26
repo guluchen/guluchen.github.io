@@ -31,6 +31,16 @@ In each of three rounds, Direct checks use a single syndrome ancilla and Bridge 
 
 For the 5 × 5 Mixed example, S1 uses Tangled and S2–S6 use Bridge. A single decoder uses the syndrome history, bridge readouts and differences between Tangled readings together. Placement exports preserve `pcmMethod`. The default **Circuit** and **Analysis** exports include `plan.checkGroups`. Each group lists the route kind, zero-based PCM row indices and number of readings per check per round. The existing plan IDs `basic`, `routed` and `geher` still identify the Basic, CX and CZ schedules.
 
+## Compare lookup decoding with BP and OSD
+
+After **Plan circuit**, select **Analysis → Decoder → LUT · up to 2 events** and press **Estimate LER**. Keep the circuit, rates, shot count and seed fixed to compare decoders on the same detector samples. Analysis shows the hit rate for each readout basis, the number of misses and how many of those misses failed.
+
+The table maps the full detector record to a predicted logical flip mask. It uses whichever detectors the circuit defines, including bridge and flag readings, differences between Tangled readings, syndrome changes and final data parities. It never sees the sampled logical outcome. Each basis gets its own table.
+
+The hypotheses are no events, one event, or two distinct independent terms in the circuit's detector error model. Terms with identical effects are merged first. For probabilities p and q, the relative weights are 1, p/(1−p), and p/(1−p) × q/(1−q). Sum weights for identical detector and logical masks, then choose the logical mask with the most weight. Numerical ties favor the smallest mask, with L0 as the low bit. Larger models use a single-event index to construct the same rows on demand.
+
+A miss predicts no logical flip. All shots count toward LER. A hit can also fail if the most likely logical mask is wrong. The two-event cutoff does not guarantee correction of two physical faults. This is a fixed-circuit decoder. Adaptive Flag-Bridge keeps its separate lookup and experiment boundaries.
+
 ## Try the five-qubit code
 
 **Run 5-qubit demo** starts a live SAT search. The preset gives the solver a 5 × 5 grid, a minimum of five data qubits, k ≥ 1 and d ≥ 3. It allows one bridge per check and shares ancillas between checks. CSS checks are optional. There are zero extra flags and the search budget is ten seconds per size. SAT chooses the matrix, data sites and measurement routes.
