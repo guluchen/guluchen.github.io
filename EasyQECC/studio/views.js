@@ -1,7 +1,8 @@
 import { $, button, el, icon, metric, note, number, pill, rate, show, svg } from "./ui.js";
 import { codeLabel, kinds, title, sharingUsage } from "./pcm.js?v=sharing1";
 import { decoders } from "./decode.js?v=lutbp1";
-import { papers } from "./planner.js?v=mixed1";
+import { papers } from "./planner.js?v=timing1";
+import { labels, nativeGate } from "./noise.js?v=timing1";
 
 export function summary(candidates,index,report,select) {
   const {p}=candidates[index];
@@ -232,7 +233,7 @@ function adaptiveResults(analysis) {
 function memoryResults(plan,analysis,distances) {
   const results=$("lerResults");
   const label=plan.id==="geher" ? "Two readings" : "Three rounds";
-  results.replaceChildren(el("p","meta",plan.name+" · "+label+" · Final data readout"));
+  results.replaceChildren(el("p","meta","Plan · "+plan.name+" · "+label+" · Final data readout"));
   if (plan.checkGroups) {
     const counts=plan.checkGroups.map(g=>g.rows.length+" "+title(g.kind));
     results.append(el("p","meta",counts.join(" · ")+(counts.length>1 ? " · Decoded together" : " checks")));
@@ -289,19 +290,51 @@ function memoryResults(plan,analysis,distances) {
   }));
 }
 
+function noiseDescription(noise) {
+  const t=noise.timing;
+  if (t) {
+    const ops=Object.values(t.durations_ns).join(" / ");
+    const extra=Object.entries(t.overrides_ns).map(([op,ns])=>op+" "+ns+" ns");
+    return ["Custom · T "+t.coherence_us+" µs", "1Q / 2Q / reset / readout · "+ops+" ns",...extra].join(" · ");
+  }
+  if (nativeGate(noise)) return labels[noise.model]+" · Simulated with "+nativeGate(noise)+" · p = "+noise.p;
+  return noise.model==="noiseless" ? "Noiseless" : "Custom · Idle "+noise.idle;
+}
+
+function timingLine(report) {
+  const {runs,noise,adaptive}=report;
+  const prefix=adaptive?"Mean per cycle":"Per shot";
+  function display(k,scale=1) {
+    const values=runs.map(r=>Number((r.timing[k]/scale).toPrecision(5)));
+    return values[0]===values[1] || adaptive?values[0]:"A "+values[0]+" / B "+values[1];
+  }
+  const items=[prefix,display("layers")+" physical layers"];
+  if (noise.timing) items.push(display("elapsed_ns",1000)+" µs");
+  if (noise.model==="si1000") items.push(display("measurement_reset_layers")+" layers with reset or readout",
+    display("resonator_idle_locations")+" extra noise locations");
+  return items.join(" · ");
+}
+
 export function showAnalysis(plan,analysis,history,distances,restoreSettings) {
   if (plan.id==="flag-bridge") adaptiveResults(analysis);
   else memoryResults(plan,analysis,distances);
+  if (analysis) {
+    const info=el("div","experiment-noise",el("strong","",noiseDescription(analysis.noise)));
+    if (analysis.runs[0].timing) info.append(el("small","",timingLine(analysis)));
+    $("lerResults").append(info);
+  }
   $("saveReport").disabled=!analysis;
   show("history",history.length>0);
-  const head=el("div","panel-head",el("h2","","Previous estimates"),pill("Same circuit"));
+  const head=el("div","panel-head",el("h2","","Previous estimates"),pill("Same plan"));
   const log=el("div","history-list");
   for(const item of history) {
-    const {report, settings}=item;
+    const {report}=item;
     const btn=button("Restore","mini",()=>restoreSettings(item));
     log.append(el("div","estimate",
-      el("div","",el("strong","",report.adaptive ? "Flag-Bridge LUT" : decoders[report.decoder]),el("small","",settings.model+" · "+number(report.shots)+" shots · Seed "+report.seed),
-        el("small","",Object.entries(report.noise).map(([k,v],i) => ["1Q","2Q","Idle","Reset","Read"][i]+" "+v).join(" · "))),
+      el("div","",el("strong","",report.adaptive ? "Flag-Bridge LUT" : decoders[report.decoder]),el("small","",noiseDescription(report.noise)),
+        ...(report.noise.model==="custom"?[el("small","",["1Q "+report.noise.single_qubit,"2Q "+report.noise.two_qubit,
+          "Reset "+report.noise.reset,"Read "+report.noise.measurement].join(" · "))]:[]),
+        el("small","",number(report.shots)+(report.adaptive?" cycles":" shots")+" · Seed "+report.seed)),
       el("div","",...report.runs.map((r,i) => el("strong","monospace",(report.adaptive ? "" : i ? "B " : "A ")+rate(r.rate)))),btn));
   }
   $("history").replaceChildren(head,log);

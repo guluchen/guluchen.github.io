@@ -3,6 +3,7 @@
 // data error nor the second flag string is given to the physical decoder.
 import { bit, high, parity, pauliWord } from "./readout.js";
 import { random, wilson } from "./decode.js";
+import { noiseLayers, timingStats, waits } from "./noise.js?v=timing1";
 
 export function flagEligibility(p) {
   const m = p.pcm.length;
@@ -25,22 +26,20 @@ function single(x,z) { return [x,z,x^z]; }
 
 // Reverse propagate one measured group. Each effect is the residual Pauli
 // on data followed by a root flip and the bridge/flag flips in route order.
-function sites(p,row,layers) {
+function sites(p,row,source,noise,stats) {
+  const layers=[...noiseLayers(source,noise)];
   const route=p.routes[row], out=route.sites.concat(route.flags);
   const x=[],z=[],live=new Set(p.data),sites=[];
   p.data.forEach((q,j) => { x[q]=bit(2*j); z[q]=bit(2*j+1); });
   const waiting=layers.map(layer=>{
-    const active=new Set();
-    for(const {op,q,target} of layer) {
-      active.add(q);
+    for(const {op,q} of layer) {
       if(op==="R") live.add(q);
       if(op==="M") live.delete(q);
-      if(target!=null) active.add(target);
     }
-    return [...live].filter(q=>!active.has(q)).sort((a,b)=>a-b);
+    return waits(layer,live,noise,stats);
   });
   for(let i=layers.length-1;i>=0;i--) {
-    for(const q of waiting[i]) sites.push(["idle",single(x[q],z[q])]);
+    for(const {q,key,rate} of waiting[i]) sites.push([key,single(x[q],z[q]),rate]);
     for(const g of [...layers[i]].reverse()) {
       const {op,q,target:t}=g;
       if(op==="M") {
@@ -51,10 +50,11 @@ function sites(p,row,layers) {
       } else if(op==="R") {
         sites.push(["reset",[x[q]]]);
         x[q]=z[q]=0n;
-      } else if(op==="CX") {
+      } else if(op==="CX" || op==="CZ") {
         const a=[0n,...single(x[q],z[q])], b=[0n,...single(x[t],z[t])];
         sites.push(["two_qubit",a.flatMap(u=>b.map(v=>u^v)).slice(1)]);
-        x[q]^=x[t]; z[t]^=z[q];
+        if(op==="CX") { x[q]^=x[t]; z[t]^=z[q]; }
+        else { x[q]^=z[t]; x[t]^=z[q]; }
       } else {
         sites.push(["single_qubit",single(x[q],z[q])]);
         if(op==="H") [x[q],z[q]]=[z[q],x[q]];
@@ -71,7 +71,7 @@ function sites(p,row,layers) {
   return sites.reverse();
 }
 
-function adaptiveModel(p,layers) {
+function adaptiveModel(p,layers,noise) {
   const why=flagEligibility(p);
   if(why) throw Error(why);
   const m=p.pcm.length;
@@ -93,8 +93,9 @@ function adaptiveModel(p,layers) {
   const flagKey=(i,f)=>f ? (BigInt(i+1)<<width | f)<<BigInt(m) : 0n;
   const groups=p.pcm.map(()=>[]);
   for(const layer of layers) groups[layer[0].row].push(layer);
-  return {m,order,reduce,syndrome,flagKey,checks,singles,mask:bit(2*p.n)-1n,shift:BigInt(2*p.n),
-    groups:groups.map((l,i)=>sites(p,i,l))};
+  const timing=groups.map(()=>timingStats(noise));
+  return {m,order,reduce,syndrome,flagKey,checks,singles,timing,mask:bit(2*p.n)-1n,shift:BigInt(2*p.n),
+    groups:groups.map((l,i)=>sites(p,i,l,noise,timing[i]))};
 }
 
 function lookup(c, noise) {
@@ -114,8 +115,7 @@ function lookup(c, noise) {
   let later=(1<<c.m)-1;
   for(const i of c.order) {
     later^=1<<i;
-    for(const [k,effects] of c.groups[i]) {
-      const p=noise[k];
+    for(const [k,effects,p=noise[k]] of c.groups[i]) {
       if(!p) continue;
       for(const f of effects) {
         const error=f&c.mask, mark=f>>c.shift;
@@ -141,7 +141,7 @@ function lookup(c, noise) {
 }
 
 export function buildFlagDecoder(p,plan,noise) {
-  const code=adaptiveModel(p,plan.rounds[0]);
+  const code=adaptiveModel(p,plan.rounds[0],noise);
   return { code, ...lookup(code,noise) };
 }
 
@@ -164,10 +164,11 @@ export function runFlagCycle(p,plan,{shots,seed,noise},progress) {
   const { code:c, table, audit }=buildFlagDecoder(p,plan,noise);
   const exit=idealExit(c), rng=random(seed);
   let failures=0, triggered=0, misses=0, flags=0, visits=0;
+  const use=Array(c.m).fill(0);
   function sampleGroup(i,count) {
+    use[i]+=count;
     const mask=Array(count).fill(0n);
-    for(const [name,effects] of c.groups[i]) {
-      const rate=noise[name];
+    for(const [name,effects,rate=noise[name]] of c.groups[i]) {
       if(!rate) continue;
       const log=Math.log1p(-rate);
       for(let j=-1; ; ) {
@@ -214,5 +215,10 @@ export function runFlagCycle(p,plan,{shots,seed,noise},progress) {
     for(const e of data) if(e && c.reduce(e^exit[c.syndrome(e)])) failures++;
     progress?.(0,first+size);
   }
-  return {audit,triggered,misses,flags,groups:visits/shots,shots,seed,failures,rate:failures/shots,interval:wilson(failures,shots)};
+  // The realized cycle duration includes only visited groups, including
+  // conditional second sweeps. No clean-up gates are charged to the ideal exit.
+  const timing=timingStats(noise);
+  for (const k of Object.keys(timing)) timing[k]=c.timing.reduce((s,g,i)=>s+g[k]*use[i],0)/shots;
+  return {audit,triggered,misses,flags,groups:visits/shots,shots,seed,failures,rate:failures/shots,
+    interval:wilson(failures,shots),...(noise.model ? {timing} : {})};
 }

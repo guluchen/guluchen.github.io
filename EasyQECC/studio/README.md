@@ -35,6 +35,61 @@ In each of three rounds, Direct checks use a single syndrome ancilla and Bridge 
 
 For the 5 × 5 Mixed example, S1 uses Tangled and S2–S6 use Bridge. A single decoder uses the syndrome history, bridge readouts and differences between Tangled readings together. Placement exports preserve `pcmMethod`. The default **Circuit** and **Analysis** exports include `plan.checkGroups`. Each group lists the route kind, zero-based PCM row indices and number of readings per check per round. The existing plan IDs `basic`, `routed` and `geher` still identify the Basic, CX and CZ schedules.
 
+## Noise models
+
+In **Analysis**, select a noise model before estimating LER. Editing it clears the current estimate and any attached distance results. **Previous estimates → Restore** recovers the settings and LER of a prior run on this plan. The compiled Stim files and the local decoders use the same noise locations.
+
+| Model | 1Q | 2Q | Reset | Readout | Idle per unused live qubit |
+| --- | ---: | ---: | ---: | ---: | --- |
+| SD6 | p | p on CX | p | p | p |
+| SI1000 | p/10 | p on CZ | 2p | 5p | p/10 plus the resonator rule below |
+| Custom | 0.00001 | 0.001 | 0.001 | 0.001 | Timed or fixed by the user |
+| Noiseless | 0 | 0 | 0 | 0 | 0 |
+
+The default is SD6 with p = 0.001. The presets follow [Gidney et al., Tables 1 and 2](https://arxiv.org/pdf/2108.10457#page=4). SD6 uses CX and SI1000 uses CZ. Both prepare and measure in Z. Analysis adds the needed basis changes as noisy single-qubit gates, keeping the original extraction order and couplers. This can increase physical depth. Gates and waits use uniform Pauli depolarization. Reset and readout use bit flips after initialization and before measurement.
+
+In SI1000, a layer with one or more resets or measurements adds one independent 2p depolarizing channel to each other live qubit, even one doing a gate. An idle qubit can get both channels. The probability of either channel is shown separately. The simulator accepts each physical probability from 0 through 0.5, so SI1000 accepts p up to 0.1.
+
+### Set Custom idle noise
+
+1. Leave **Auto idle from timing** on and enter one effective coherence time T in µs. The initial value is 100 µs.
+2. Set the 1Q, 2Q, reset and readout durations in ns. The example values are 20, 40, 500 and 500 ns. Set the corresponding gate and readout error probabilities as decimals. These are independent inputs.
+3. Expand **Individual gate times** to override H, S, S†, H_YZ, CX, CY or CZ. Blank fields inherit the group duration. Zero duration leaves the specified gate error in place.
+4. Check the full-wait probabilities, then press **Estimate LER**. Turn off auto idle to enter one fixed idle probability per unused live wire per layer.
+
+Parallel pulses start together. Each layer lasts as long as its longest operation. A live qubit that finishes early waits for the remainder. An unused live qubit waits for the full layer. Wires released by measurement and helpers awaiting initialization incur no waiting noise. A Pauli frame update takes no physical time. Adaptive Flag-Bridge reports averages over the paths actually taken.
+
+For a wait of t ns, the simulator applies a one-qubit depolarizing channel with probability `1 − exp(−t / (1000 × T))`. This uses the single-time-constant approximation from [Surf-Stitch §5.1](https://par.nsf.gov/servlets/purl/10383202#page=9). At T = 100 µs, a 500 ns wait gives 0.4988%. A 40 ns gate next to that readout leaves 460 ns of waiting, giving 0.4589% in addition to its gate error. Use calibrated times when available. The approximation omits separate T1 and T2 dynamics, leakage and correlated faults.
+
+Custom uses the gates in the plan. The Gehér CZ protocol retains its depolarizing reset, readout flip and post-measurement depolarization. For compatibility with old CX reports, fixed idle includes a reserved frame-only tick when present. The timed mode and named presets give virtual frames no separate time step.
+
+**Report** includes `report.noise` and `report.runs[].timing`. Timed runs record `elapsed_ns` for the experiment and `idle_qubit_ns` summed over qubits. **Open placement** restores the noise settings from a report or a project saved in Analysis, checks placement and asks for a fresh circuit. A saved circuit can also be reused directly in the terminal.
+
+### Repeat an analysis locally
+
+Use the same checkout as [Run a search locally](#run-a-search-locally). Download **Circuit JSON** or **Report** from Studio. Use a trusted local export. The runner checks placement and physical gate conflicts, recomputes readouts and starts a fresh estimate. It carries over the saved shots, seed and decoder unless overridden. An explicit model selects its defaults. With no model argument it reuses saved noise, falling back to SD6 at p = 0.001.
+
+```sh
+node EasyQECC/studio/analyze.mjs circuit.json --model si1000 --p 0.001 --shots 100000 > si.json
+node EasyQECC/studio/analyze.mjs report.json --noise custom.json > timed.json
+node EasyQECC/studio/analyze.mjs report.json --model noiseless > clean.json
+```
+
+For `--noise`, supply a downloaded report or a JSON file with the settings below. To use a fixed probability, replace the entire `timing` field with `"idle": 0.0002`.
+
+```json
+{
+  "model": "custom",
+  "single_qubit": 0.00001, "two_qubit": 0.001,
+  "reset": 0.001, "measurement": 0.001,
+  "timing": {
+    "coherence_us": 100,
+    "durations_ns": {"single_qubit": 20, "two_qubit": 40, "reset": 500, "measurement": 500},
+    "overrides_ns": {"CX": 60, "S": 0}
+  }
+}
+```
+
 ## Compare lookup decoding with BP and OSD
 
 After **Plan circuit**, open **Analysis → Decoder** and press **Estimate LER** with one of the following options. Keep the circuit, rates, shot count and seed fixed to compare decoders on the same detector samples.

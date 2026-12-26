@@ -1,5 +1,5 @@
 import { chooseReadout } from "./readout.js";
-import { runMemory, circuitFiles } from "./analysis.js?v=lutbp1";
+import { runMemory, circuitFiles } from "./analysis.js?v=timing1";
 
 self.onmessage = async ({data}) => {
   const {type,p,plan,settings} = data;

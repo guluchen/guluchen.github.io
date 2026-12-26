@@ -1,17 +1,17 @@
 import { workerTask } from "../worker-task.js?v=20261223-placement1";
-import { defaults } from "../memory-noise.js?v=20261223-placement1";
+import { setupNoiseForm, formNoise, updateNoiseForm, restoreNoise, resetCustom } from "./noise-form.js?v=timing1";
 import { kinds, title, codeLabel, methods, candidates, graphInfo, noResult } from "./pcm.js?v=sharing1";
-import { makePlan, protocols } from "./planner.js?v=mixed1";
-import { physicalRates, acceptDistance } from "./analysis.js?v=lutbp1";
+import { makePlan, protocols } from "./planner.js?v=timing1";
+import { acceptDistance } from "./analysis.js?v=timing1";
 import { $, all, el, icon, icons, routeIcon, show, enableGroup, download, saveJSON, basename, pill, options, number } from "./ui.js";
 import { network } from "./graph.js?v=range1";
-import { summary, matrix, references, circuitView, showAnalysis } from "./views.js?v=sharing1";
+import { summary, matrix, references, circuitView, showAnalysis } from "./views.js?v=timing1";
 import { importPlacement } from "./project.js?v=sharing1";
 import { sizeRange, rangeProblem, searchSizes, attemptLabels, bridgeExample, solverAttempt, searchDefaults } from "./size-search.js?v=sharing1";
 
 const site=document.documentElement.dataset, catalogue=site.catalog==="true";
 const solveURL=new URL("../"+site.worker+"?v=sharing1",import.meta.url);
-const analysisURL=new URL("./analysis-worker.js?v=lutbp1",import.meta.url);
+const analysisURL=new URL("./analysis-worker.js?v=timing1",import.meta.url);
 const forms=["","synthesis","extraction","analysis"];
 const titles=["","PCM & placement","Syndrome extraction","Analysis"];
 const descriptions=["","Design a parity-check matrix for a hardware graph or place an existing code.",
@@ -462,16 +462,13 @@ function schedule() {
 }
 
 function noiseInputs() {
-  const model=$("noiseModel").value;
   const adaptive=plan?.id==="flag-bridge";
   for(const opt of $("decoder").options) opt.hidden=opt.disabled=(opt.value==="flag")!==adaptive;
   if(adaptive) $("decoder").value="flag";
   else if($("decoder").value==="flag" || !$("decoder").value) $("decoder").value="bp";
   $("decoder").disabled=adaptive;
   $("shotLabel").textContent=adaptive ? "Cycles" : "Shots / basis";
-  enableGroup("rates",model==="split");
-  enableGroup("pField",model!=="split" && model!=="ideal");
-  $("pLabel").textContent=model==="scaled" ? "2Q & readout probability" : "Error probability";
+  updateNoiseForm(plan);
   $("decoderInfo").textContent={
     flag:"The adaptive protocol uses its own lookup table with the first flags and the second syndrome.",
     bp:"Min-sum belief propagation for up to 20 iterations, followed by order-zero decoding if needed.",
@@ -479,19 +476,10 @@ function noiseInputs() {
     lut:"Lookup table weighted by your noise model. Uses up to two detector error events. A miss applies no correction.",
     "lut-bp":"Try the same two-event LUT first. Only patterns missing from the table go to BP + OSD-0.",
   }[$("decoder").value];
-  $("noiseInfo").textContent={
-    split:"Enter probabilities per operation. Readout also applies to final data measurements.",
-    tree:"Each idle layer uses one fifth of the active rate. Gates, resets and readout use the full rate.",
-    active:"No idle errors. Gates, resets and readout use the same probability.",
-    scaled:"Reset, idle and 1Q rates are one tenth of the 2Q rate. Readout uses the full rate.",
-    uniform:"Apply the same probability to gates, idle, reset and readout.",
-    ideal:"All physical error probabilities are zero.",
-  }[model];
 }
 function settings() {
-  const model=$("noiseModel").value, p=$n("p");
-  const rates=Object.fromEntries(Object.keys(defaults).map(k=>[k,$n(k)]));
-  return {decoder:$("decoder").value,model,shots:$n("shots"),seed:$n("seed"),noise:physicalRates(model,p,rates)};
+  const noise=formNoise();
+  return {decoder:$("decoder").value,model:noise.model,shots:$n("shots"),seed:$n("seed"),noise};
 }
 function restore(row) {
   if(busy) return;
@@ -499,9 +487,8 @@ function restore(row) {
   // A change of decoder or shot count clears the live estimate, but has no
   // effect on either Stim circuit or a matching distance result.
   if(files && JSON.stringify(s.noise)!==JSON.stringify(settings().noise)) {files=null; distances={};}
-  $("decoder").value=s.decoder; $("noiseModel").value=s.model;
-  if(s.model==="split") for(const [key,p] of Object.entries(s.noise)) $(key).value=p;
-  else if(s.model!=="ideal") $("p").value=s.noise.two_qubit;
+  $("decoder").value=s.decoder;
+  restoreNoise(s.noise);
   $("shots").value=s.shots; $("seed").value=s.seed;
   report=row.report;
   noiseInputs(); notice(""); render();
@@ -527,7 +514,15 @@ function project(full) {
     ...(full ? {plan,probes,history,distances} : {})};
 }
 function fileStem() { return "easyqecc-"+basename(hardware.graph.id); }
-function saveProject() { saveJSON(fileStem()+"-project.json",project(true)); $("menu").hidden=true; }
+function saveProject() {
+  const data=project(true);
+  if (step===3) {
+    try { data.analysisNoise=formNoise(); }
+    catch(e) { menu(false); error(e); return; }
+  }
+  saveJSON(fileStem()+"-project.json",data);
+  menu(false);
+}
 function withFiles(action) {
   job("Preparing Stim circuits",async signal=>{
     const noise=settings().noise;
@@ -637,7 +632,7 @@ function analysisEdited(id) {
 }
 $("analysis").oninput=e=>{ if(!busy) analysisEdited(e.target.id); };
 $("restore").onclick=()=>{
-  for(const [key,p] of Object.entries(defaults)) $(key).value=p;
+  resetCustom();
   analysisEdited("reset");
 };
 $("help").onclick=()=>$("guide").showModal();
@@ -693,7 +688,14 @@ upload("load","openProject",16000000,text=>job("Checking placement",async signal
   installGraph(restored.hw,restored.label);
   list=restored.list; imported=true;
   step=1; protocolsForPoint();
-  notice("Placement loaded and checked. Choose extraction to build a new circuit.",false); scrollTo(0,0);
+  let message="Placement loaded and checked.";
+  // A saved report can prefill probabilities, never a result or a gate list.
+  const noise=data.report?.noise ?? data.analysisNoise;
+  if (noise) {
+    try { restoreNoise(noise); noiseInputs(); message+=" Noise settings restored."; }
+    catch { message+=" Invalid noise settings were ignored."; }
+  }
+  notice(message+" Choose extraction to build a new circuit.",false); scrollTo(0,0);
 }));
 
 function graphMenu() {
@@ -710,7 +712,7 @@ function graphMenu() {
   $("graph").replaceChildren(...groups);
 }
 async function init() {
-  icons(); noiseInputs();
+  icons(); setupNoiseForm(); noiseInputs();
   for(const key of methods) {
     const radio=el("input");
     radio.type="radio"; radio.value=key; radio.name="method"; radio.checked=key==="direct";

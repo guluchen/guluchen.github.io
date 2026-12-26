@@ -473,3 +473,39 @@ dialog .panel-head{background:white;position:sticky;top:0;z-index:2}
   .zoom button+button{border-top:none;border-left:1px solid var(--soft);border-radius:0 8px 8px 0}
   .graph-tag{bottom:12px}
 }
+
+/* Analysis controls use the same column order as the exported probabilities. */
+#rates {display:grid;gap:14px}
+#rates .auto-idle {display:flex;gap:8px;align-items:center;cursor:pointer}
+#rates .auto-idle input {width:17px;height:17px;accent-color:var(--accent)}
+#rates #restore {flex-shrink:0;padding-inline:8px}
+#coherenceField {display:flex;gap:6px;align-items:center}
+#coherenceField input {max-width:100px;margin:0 0 0 auto}
+#operations {display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:center}
+#operations.timed {grid-template-columns:minmax(63px,.95fr) minmax(0,1.25fr) minmax(0,.96fr)}
+#operations label {font-size:13.5px}
+#operations span {font-size:12px;color:var(--muted);font-weight:550}
+#operations input {padding-inline:8px;font-variant-numeric:tabular-nums;min-width:0}
+#operations input::-webkit-inner-spin-button {appearance:none}
+#gateTimes {border-top:1px solid var(--soft);padding-top:10px}
+#gateTimes summary {font-size:14px}
+#gateTimes small,#gateTimeFields {margin-top:9px}
+#gateTimeFields label {font-size:13px}
+#noisePreview,.experiment-noise {border-radius:10px;padding:13px;background:var(--tint);font-size:13px}
+#noisePreview>strong,.experiment-noise strong {font-weight:600}
+.probabilities {margin-top:8px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:14px;row-gap:6px}
+.probabilities div {display:flex;justify-content:space-between;align-items:baseline;gap:3px;flex-wrap:wrap}
+.probabilities span {color:var(--muted);font-size:12px}
+.probabilities strong {color:var(--deep);font-weight:600;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#noisePreview small {margin-top:8px;font-size:12px}
+#noisePreview.invalid {color:#86431b;background:#fff6ec}
+.experiment-noise {margin-top:16px;overflow-wrap:anywhere}
+.experiment-noise small {margin-top:4px}
+@media (max-width:800px) {
+  #analysis input[type=number],#analysis select {font-size:16px}
+}
+@media (max-width:365px) {
+  #operations {column-gap:5px}
+  #operations input {padding-inline:5px}
+  #rates .auto-idle {font-size:13px}
+}

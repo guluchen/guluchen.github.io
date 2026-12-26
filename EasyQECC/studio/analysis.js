@@ -1,32 +1,8 @@
-import { defaults } from "../memory-noise.js?v=20261223-placement1";
+import { validateRates } from "./noise.js?v=timing1";
+export { physicalRates, validateRates } from "./noise.js?v=timing1";
 import { score } from "./decode.js?v=lutbp1";
-import { errorModel, memory, stimText } from "./memory.js";
-import { runFlagCycle } from "./flag-bridge.js";
-
-export function validateRates(input) {
-  const noise = {};
-  for (const key of Object.keys(defaults)) {
-    const p = input[key];
-    if (typeof p !== "number" || !Number.isFinite(p) || p < 0 || p > 0.5) {
-      throw Error("Set each physical error probability between 0 and 0.5.");
-    }
-    noise[key] = p;
-  }
-  return noise;
-}
-
-// Rate presets change only the physical probabilities. They never choose a
-// protocol, boundary, decoder, or another placement.
-export function physicalRates(model,p,split) {
-  if (model==="split") return validateRates(split);
-  const active = model==="ideal" ? 0 : p;
-  const noise=Object.fromEntries(Object.keys(defaults).map(key=>[key,active]));
-  if (model==="tree") noise.idle=p/5;
-  else if (model==="active") noise.idle=0;
-  else if (model==="scaled") noise.single_qubit=noise.reset=noise.idle=p/10;
-  else if (!["ideal","uniform"].includes(model)) throw Error("Unknown noise model.");
-  return validateRates(noise);
-}
+import { errorModel, memory, stimText } from "./memory.js?v=timing1";
+import { runFlagCycle } from "./flag-bridge.js?v=timing1";
 
 export function runMemory(p, plan, setting, progress) {
   const { decoder, shots, seed } = setting;
@@ -39,7 +15,8 @@ export function runMemory(p, plan, setting, progress) {
     const experiment = memory(p,plan,axes,noise);
     const model = errorModel(experiment);
     const run = score(model, { decoder, shots, seed:(seed+i) >>> 0 }, done => progress?.(i,done));
-    return { ...run, axes, locations:experiment.locations, ticks:experiment.ticks };
+    return { ...run, axes, locations:experiment.locations, ticks:experiment.ticks,
+      ...(noise.model ? {timing:experiment.timing} : {}) };
   });
   return { noise, decoder, shots, seed, runs };
 }
@@ -56,7 +33,8 @@ export async function circuitFiles(p, plan, noise) {
     const experiment = memory(p,plan,axes,rates);
     const stim = stimText(experiment);
     return { axis:i ? "B" : "A", axes, stim, stim_sha256:await fingerprint(stim),
-      detectors:experiment.detectors.length, observables:experiment.obs.length };
+      detectors:experiment.detectors.length, observables:experiment.obs.length,
+      ...(rates.model ? {timing:experiment.timing} : {}) };
   }));
 }
 
