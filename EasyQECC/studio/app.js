@@ -4,12 +4,13 @@ import { kinds, title, codeLabel, methods, candidates, graphInfo, noResult } fro
 import { makePlan, protocols } from "./planner.js";
 import { physicalRates, acceptDistance } from "./analysis.js";
 import { $, all, el, icon, icons, routeIcon, show, enableGroup, download, saveJSON, basename, pill, options, number } from "./ui.js";
-import { network } from "./graph.js";
+import { network } from "./graph.js?v=range1";
 import { summary, matrix, references, circuitView, showAnalysis } from "./views.js";
-import { importPlacement } from "./project.js";
+import { importPlacement } from "./project.js?v=range1";
+import { sizeRange, rangeProblem, searchSizes, attemptLabels, bridgeExample, solverAttempt } from "./size-search.js?v=range1";
 
 const site=document.documentElement.dataset, catalogue=site.catalog==="true";
-const solveURL=new URL("../"+site.worker+"?v=studio1",import.meta.url);
+const solveURL=new URL("../"+site.worker+"?v=range1",import.meta.url);
 const analysisURL=new URL("./analysis-worker.js?v=studio1",import.meta.url);
 const forms=["","synthesis","extraction","analysis"];
 const titles=["","PCM & placement","Syndrome extraction","Analysis"];
@@ -31,12 +32,13 @@ const info={
 };
 const $n=id => $(id).valueAsNumber;
 const mobile=()=>matchMedia("(max-width: 800px)").matches;
-let graphs, hardware, graphName, step=1, busy=null, lastResult, lastRequest;
+let graphs, hardware, graphName, step=1, busy=null, lastResult, lastRequest, lastSweep;
 let list=[], index=0, check=null, siteIndex=null, plan=null, imported=false;
 let probes=null, report=null, history=[], distances={}, files=null;
 const memoryPlan=()=>({...plan,probes});
 const candidate=()=>list[index];
 const synthesizing=()=>$("synthesis").elements.task.value==="synth";
+const increasing=()=>synthesizing() && !$("fixedSize").checked;
 const selectedMethod=()=>$("synthesis").elements.method.value;
 const plot=network(focusSite);
 const timeline=circuitView();
@@ -55,7 +57,8 @@ function clearAnalysis() {
 }
 function clearPlan() { plan=null; clearAnalysis(); }
 function clearCode() {
-  list=[]; index=0; imported=false; lastResult=lastRequest=null;
+  list=[]; index=0; imported=false; lastResult=lastRequest=lastSweep=null;
+  $("sizeHistory").open=false;
   check=siteIndex=null;
   clearPlan();
 }
@@ -116,6 +119,8 @@ function renderControls() {
   $("save").disabled=running || !candidate();
   $("saveGraph").disabled=!hardware;
   $("load").disabled=running || !graphs;
+  $("bridgeDemo").disabled=running || !hardware;
+  show("bridgeDemo",step===1 && !imported && synthesizing() && !candidate());
   $("run").setAttribute("form",forms[step]);
   $("run").type=imported && step===1 ? "button" : "submit";
   $("run").disabled=running || !hardware;
@@ -148,6 +153,8 @@ function render() {
   show("context",step>1);
   if(step>1) $("context").replaceChildren(icon("chip"),el("span","",graphLabel()),pill(codeLabel(p),"accent"));
   show("result",step===1 && p);
+  show("sizeHistory",step===1 && lastSweep);
+  sizeHint();
   show("graphPanel",step!==3);
   show("matrixPanel",step!==3 && p);
   show("timeline",step===2 && plan);
@@ -235,13 +242,55 @@ function updateForm() {
   enableGroup("treeField",synth && ["mixed","bridge"].includes(method));
   enableGroup("bridgeField",!synth);
   enableGroup("preferField",synth);
+  enableGroup("fixedField",synth);
+  enableGroup("localSearch",synth);
+  enableGroup("mField",synth && !increasing());
+  $("nLabel").textContent=increasing() ? "Min. data" : "Data qubits";
+  $("timeLabel").textContent=increasing() ? "Seconds per n" : "Time limit (s)";
   $("methodInfo").textContent=info[method];
   $("css").parentElement.hidden=!synth && !auto;
   $("css").disabled=!synth && !auto;
   for (const label of all(".synth-only")) { label.hidden=!synth; label.querySelector("input").disabled=!synth; }
   $("dMin").min=synth ? "2" : "1";
-  $("kMin").max=synth ? "31" : "255";
+  $("kMin").max=synth ? "254" : "255";
   renderControls();
+}
+
+function sizeInputs() {
+  return {n:$n("n"),k_min:$n("kMin"),synth:{d_min:$n("dMin")},
+    distinct_ancilla:$("distinct").checked, flags_per_ancilla:$n("flags")};
+}
+function sizeHint() {
+  const visible=step===1 && !imported && hardware && increasing() &&
+    ["n","kMin","dMin","flags"].every(id=>Number.isInteger($n(id)) && $(id).validity.valid);
+  show("sizeHint",visible);
+  if (!visible) return;
+  const req=sizeInputs(), range=sizeRange(hardware,req);
+  const {first,max}=range, problem=rangeProblem(range);
+  $("sizeHint").classList.toggle("warn",!!problem);
+  const size=first===max ? first : first+"–"+max;
+  const skipped=first>req.n ? "The k and d minima require n ≥ "+first+". " : "";
+  $("sizeHint").textContent=problem || skipped+"Try n = "+size+" (m = n − "+req.k_min+"). Stop at first fit.";
+}
+
+function showSweep(sweep) {
+  lastSweep=sweep;
+  show("sizeHistory",true);
+  const {attempts,unresolved}=sweep, {n,status}=attempts.at(-1);
+  const count=attempts.length;
+  const state=status==="found" ? "Found at n = "+n : status==="searching" ? "Trying n = "+n :
+    status==="cancelled" || status==="error" ? attemptLabels[status]+" at n = "+n : "Tried through n = "+n;
+  $("sizeSummary").textContent=state+" · "+count+(count===1 ? " size" : " sizes")+
+    (unresolved ? " · "+unresolved+" unknown" : "");
+  $("sizeNote").textContent=unresolved ?
+    "A limit or interruption left some sizes unresolved. A smaller placement may still exist." : "";
+  show("sizeNote",unresolved>0);
+  $("attempts").replaceChildren(...[...attempts].reverse().map(a=>{
+    const cls=["exhausted","found","searching"].includes(a.status) ? a.status : "uncertain";
+    const duration=a.elapsed_ms==null ? "–" : (a.elapsed_ms/1000).toFixed(2)+" s";
+    const values=[a.n,a.m,attemptLabels[a.status],a.models==null ? "–" : number(a.models),duration];
+    return el("tr",cls,...values.map(v=>el("td","",String(v))));
+  }));
 }
 
 function searchRequest() {
@@ -251,11 +300,14 @@ function searchRequest() {
     flags_per_ancilla:$n("flags"),bridge_qubits:synth ? ($("treeField").hidden ? 0 : $n("extra")) : Number($("bridges").value),
     timeout_secs:$n("time")};
   if(synth) {
-    Object.assign(req,{n:$n("n"),m:$n("m"),k_min:$n("kMin"),synth:{method:selectedMethod(),
+    Object.assign(req,{n:$n("n"),k_min:$n("kMin"),synth:{method:selectedMethod(),
       prefer_full_css:$("prefer").checked, d_min:$n("dMin"),solutions:$n("solutions"),
       models:$n("models"),max_weight:$("weight").value ? $n("weight") : null}});
-    if(req.n > hardware.N || req.k_min >= req.n || req.synth.d_min>req.n) {
-      throw Error("Use k smaller than n, and d no larger than n. The data qubits must fit on the graph.");
+    if(!increasing()) {
+      req.m=$n("m");
+      if(req.n > hardware.N || req.k_min >= req.n || req.synth.d_min>req.n) {
+        throw Error("Use k smaller than n, and d no larger than n. The data qubits must fit on the graph.");
+      }
     }
   } else {
     req.matrix=$("matrix").value;
@@ -271,22 +323,69 @@ function searchRequest() {
 function solve() {
   let request;
   try {request=searchRequest();} catch(e){error(e);return;}
-  job(request.mode==="synth" ? "Solving PCM and placement" : "Placing checks",async(signal,update) => {
-    const result=await workerTask(solveURL,{type:"solve",request},{signal,
-      label:"SAT solver",budget:1000*request.timeout_secs,onEvent:e=>{
-        if(e.type!=="done" && e.message) update(e.message);
+  return job(request.mode==="synth" ? "Solving PCM and placement" : "Placing checks",async(signal,update) => {
+    const sweepMode=increasing();
+    const attempt=solverAttempt(solveURL,{sweepMode,signal,update});
+    let result,sweep;
+    if(sweepMode) {
+      const outcome=await searchSizes(request,hardware,{attempt,signal,progress:track=>{
+        showSweep(track);
+        const row=track.attempts.at(-1);
+        update("n = "+row.n+" of "+track.max+" · m = "+row.m+" · "+request.timeout_secs+" s per size");
       }});
+      sweep=outcome.sweep;
+      if (!outcome.result) {
+        const ending=sweep.unresolved ?
+          " Limits or interruptions left "+sweep.unresolved+(sweep.unresolved===1 ? " size" : " sizes")+" unresolved. Try a larger budget." :
+          " Larger sizes exceed the available hardware under these settings.";
+        const sizes=sweep.first===sweep.max ? sweep.first : sweep.first+"–"+sweep.max;
+        throw Error("No placement found for n = "+sizes+"."+ending);
+      }
+      ({request,result}=outcome);
+    } else result=await attempt(request);
     signal.throwIfAborted();
     const d=builtins.find(([id])=>id===request.matrix)?.[2] ?? (request.matrix==="9-3-3" ? 3 : null);
     const hits=candidates(result,hardware,d);
     if(!hits.length) throw Error(noResult(result));
     clearCode();
     list=hits; lastRequest=request; lastResult=result;
+    if(sweep) { lastResult.sweep=sweep; showSweep(sweep); }
     protocolsForPoint();
     if(result.synth?.timed_out) notice("Time limit reached. Showing the placements completed before it expired.",false);
     else if(request.matrix===automatic && result.message) notice(result.message,false);
   },{reveal:true});
 }
+
+async function runBridgeDemo() {
+  if(busy || step!==1) return;
+  const example=bridgeExample;
+  if(hardware?.graph.id!==example.graph) await chooseGraph(example.graph);
+  if(hardware?.graph.id!==example.graph || busy) return;
+  clearCode();
+  const form=$("synthesis");
+  form.elements.task.value="synth";
+  form.elements.method.value=example.synth.method;
+  $("fixedSize").checked=false;
+  $("css").checked=example.css;
+  $("distinct").checked=example.distinct_ancilla;
+  $("prefer").checked=example.synth.prefer_full_css;
+  const settings={n:example.n,kMin:example.k_min,dMin:example.synth.d_min,
+    flags:example.flags_per_ancilla,extra:example.bridge_qubits,time:example.timeout_secs,
+    weight:example.synth.max_weight ?? "",models:example.synth.models,solutions:example.synth.solutions};
+  for (const [key,value] of Object.entries(settings)) $(key).value=value;
+  updateForm(); render();
+  return solve();
+}
+$("bridgeDemo").onclick=runBridgeDemo;
+$("exportSearch").onclick=()=>{
+  if (busy || !synthesizing() || !$("synthesis").reportValidity()) return;
+  try {
+    const request=searchRequest();
+    const problem=increasing() && rangeProblem(sizeRange(hardware,request));
+    if(problem) throw Error(problem);
+    saveJSON(fileStem()+"-search.json",{schema:"EasyQECC-search-v1",request});
+  } catch(e){ error(e); }
+};
 
 function schedule() {
   const id=$("protocol").value, strategy=$("strategy").value;
@@ -363,7 +462,8 @@ function analyze() {
 function project(full) {
   return {schema:"EasyQECC-project-v1",hardware:{id:hardware.graph.id,label:graphName,el:hardware.el,vertices:hardware.ids},
     request:lastRequest,point:candidate().p,search:lastResult?.synth ?
-      {stats:lastResult.synth.stats,counts:lastResult.synth.counts,elapsed_ms:lastResult.synth.elapsed_ms} : null,
+      {stats:lastResult.synth.stats,counts:lastResult.synth.counts,elapsed_ms:lastResult.synth.elapsed_ms,
+        sweep:lastResult.sweep} : null,
     ...(full ? {plan,probes,history,distances} : {})};
 }
 function fileStem() { return "easyqecc-"+basename(hardware.graph.id); }
@@ -555,7 +655,9 @@ async function init() {
   if(!response.ok) throw Error("Could not load the hardware graph collection. Reload to retry.");
   graphs=await response.json();
   graphMenu();
-  const desired=new URLSearchParams(location.search).get("graph");
+  const params=new URLSearchParams(location.search);
+  if(params.get("demo")==="bridge") return runBridgeDemo();
+  const desired=params.get("graph");
   await chooseGraph(graphs.some(g=>g.id===desired) ? desired : "grid-5x5");
 }
 init().catch(error);

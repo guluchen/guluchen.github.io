@@ -7,7 +7,7 @@ import init, {
   runSolve,
   cancelSolve,
   parseGraphEl,
-} from "./studio/pkg/easyqecc_wasm.js?v=studio1";
+} from "./studio/pkg/easyqecc_wasm.js?v=range1";
 
 /** From `worker.js?v=…` so the wasm binary URL can be cache-busted with the page. */
 const ASSET_V = new URL(import.meta.url).searchParams.get("v") || "0";
@@ -182,6 +182,7 @@ self.onmessage = async (ev) => {
       deadlineMs = null;
       const req = msg.request || {};
       const report = (event) => self.postMessage({ type: "event", event });
+      if (req.mode === "synth") report({ type: "synth-start" });
       // The full QEC Challenge catalogue is distributed with the Pages site.
       // Bundled IDs and pasted matrices always use the Rust placement path.
       if (req.mode === "place" && (req.matrix === "qecchallenge:auto" ||
