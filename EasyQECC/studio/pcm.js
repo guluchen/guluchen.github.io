@@ -21,6 +21,15 @@ export const routeEdges = r => [...r.tree, ...r.controls.map(([a,b]) => [a,b]),
   ...r.flags.map(v => [r.sites[0],v])];
 export const routeSites = r => [...r.sites, ...r.flags];
 
+// A site counts once per check, independent of its role and the number of
+// contacts or measurement rounds. assertPlacement rejects duplicates in a row.
+export function sharingUsage(p) {
+  const loads=new Map();
+  for (const v of p.routes.flatMap(routeSites)) loads.set(v,(loads.get(v) ?? 0)+1);
+  const values=[...loads.values()];
+  return {peak:Math.max(0,...values), shared:values.filter(n=>n>1).length};
+}
+
 export function graphInfo(graph, el) {
   const hw = hardware(graph, el);
   const optional = [...new Set(hw.groups.flat())];
@@ -68,7 +77,7 @@ export function layoutFromPoint(p, hw) {
   return layout;
 }
 
-export function assertPlacement(p, hw) {
+export function assertPlacement(p, hw, request) {
   const { data, routes, pcm, n, k } = p;
   const valid = v => Number.isInteger(v) && v >= 0 && v < hw.N;
   if (!Number.isInteger(n) || n <= 0 || n !== data.length || !data.every(valid) ||
@@ -84,6 +93,10 @@ export function assertPlacement(p, hw) {
         r.controls.some(e=>!Array.isArray(e) || e.length!==3 || typeof e[2]!=="string")) {
       throw Error("Each check needs a valid set of sites, edges and Pauli contacts.");
     }
+  }
+  const limit=request?.max_shared_ancilla ?? (request?.distinct_ancilla ? 0 : null);
+  if (limit!=null && (!Number.isInteger(limit) || limit<0 || limit>255 || sharingUsage(p).peak>limit+1)) {
+    throw Error("Placement exceeds the requested ancilla sharing limit.");
   }
   const active = new Set(), helpers = new Set(routes.flatMap(r => r.sites));
   for (const [i, r] of routes.entries()) {
@@ -138,11 +151,11 @@ export function assertPlacement(p, hw) {
   }
 }
 
-export function candidates(event, hw, knownDistance) {
+export function candidates(event, hw, knownDistance, request) {
   if (event.type === "error") throw Error(event.message);
   const list = event.synth?.witnesses ?? (event.layout ? [pointFromLayout(event.layout, knownDistance)] : []);
   return list.map(p => {
-    assertPlacement(p, hw);
+    assertPlacement(p, hw, request);
     return { p, layout:event.layout ?? layoutFromPoint(p, hw), pcmMethod:pcmMethod(p,event.synth?.method) };
   }).sort((a,b) => b.p.score-a.p.score || a.p.total_sites-b.p.total_sites);
 }

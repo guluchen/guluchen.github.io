@@ -5,6 +5,8 @@ export { hardware } from "./hardware.js?v=20261223-placement1";
 // assignment is shared by all checks. Optional flag wires are additional.
 const range = n => Array.from({ length: n }, (_, i) => i);
 const timedOut = Symbol("time limit");
+const maxRows = req => req.distinct_ancilla ? 1 :
+  req.max_shared_ancilla == null ? Infinity : 1 + req.max_shared_ancilla;
 
 export function readMatrix(text, code) {
   const rows = text.split(/\r?\n/).map(s => s.trim()).filter(s => s && !s.startsWith("#"));
@@ -113,7 +115,7 @@ export function bridgeBounds(hw, request, deadline = Infinity) {
 function pairFits(bounds, request, a, b, overlap, budget) {
   if (!bounds.blocks) return true;
   const phi = request.flags_per_ancilla || 0;
-  const distinct = request.distinct_ancilla;
+  const distinct = maxRows(request) === 1;
   const cap = Math.min(budget, 2 * (request.bridge_qubits + 1));
   const key = [a, b, overlap, cap, distinct, phi].join(",");
   if (bounds.pairs.has(key)) return bounds.pairs.get(key);
@@ -148,10 +150,12 @@ function pairFits(bounds, request, a, b, overlap, budget) {
 export function fitsBridgeBudget(code, hw, bounds, request) {
   if (code.weight > bounds.max) return false;
   const phi = request.flags_per_ancilla || 0;
-  const free = hw.N - code.n - phi * (request.distinct_ancilla ? code.m : 1);
+  const capacity = maxRows(request);
+  const free = hw.N - code.n - Math.max(phi, Math.ceil(phi * code.m / capacity));
+  if (free * capacity < code.m) return false;
   if (free < bounds.minGroup(code.weight)) return false;
   let minimum = 0;
-  if (request.distinct_ancilla) {
+  if (capacity === 1) {
     const counts = code.checksAtLeast;
     for (let w = 1; w <= code.weight; w++) {
       minimum += (counts[w - 1] - (counts[w] || 0)) * bounds.minGroup(w);
@@ -168,7 +172,7 @@ export function fitsBridgeBudget(code, hw, bounds, request) {
     if (active + phi > bounds.sockets[free]) return false;
   }
   return (code.checkOverlaps ?? []).every(([a, b, both]) =>
-    pairFits(bounds, request, a, b, both, request.distinct_ancilla ?
+    pairFits(bounds, request, a, b, both, capacity === 1 ?
       free - minimum + bounds.minGroup(a) + bounds.minGroup(b) : free));
 }
 
@@ -231,6 +235,7 @@ function route(members, root, targets, connected, keepRoot = false) {
 export function checkLayout(hw, pcm, request, layout) {
   const data = layout.data_of_qubit, assigned = new Set(data);
   const used = new Set(), flags = new Set(), required = new Set();
+  const loads = new Uint16Array(hw.N), capacity = maxRows(request);
   const valid = v => Number.isInteger(v) && v >= 0 && v < hw.N;
   function check(ok) { if (!ok) throw new Error("Invalid bridge placement witness."); }
   function link(u, v) {
@@ -246,7 +251,7 @@ export function checkLayout(hw, pcm, request, layout) {
     check(members[0] === root && members.length <= request.bridge_qubits + 1);
     for (const v of members) {
       check(valid(v) && !assigned.has(v) && !flags.has(v));
-      check(!request.distinct_ancilla || !used.has(v));
+      check(++loads[v] <= capacity);
       used.add(v);
     }
     for (const [u, v] of edges) {
@@ -264,7 +269,7 @@ export function checkLayout(hw, pcm, request, layout) {
     const row = new Set();
     for (const v of layout.flags_of_stab[i]) {
       check(!assigned.has(v) && !used.has(v) && !row.has(v));
-      check(!request.distinct_ancilla || !flags.has(v));
+      check(++loads[v] <= capacity);
       row.add(v);
       flags.add(v);
       link(root, v);
@@ -283,7 +288,7 @@ export function checkLayout(hw, pcm, request, layout) {
     for (const [u, v] of required) link(u, v);
   }
   for (const group of hw.groups) check(group.filter(key => required.has(key)).length <= 1);
-  layout.distinct_ancilla = Boolean(request.distinct_ancilla);
+  layout.distinct_ancilla = capacity === 1;
   layout.active_couplers = [...required].filter(key => !hw.hard.has(key)).map(key => key.split(":").map(Number));
   return layout;
 }
@@ -295,7 +300,7 @@ export function layoutForRoutes(hw, pcm, request, data, routes, flags, extra) {
 // A compact shared witness needs no SAT if every column fits around one
 // connected block. Use only permanent couplers for this shortcut.
 export function compactLayout(hw, pcm, request, bounds) {
-  if (request.distinct_ancilla || request.flags_per_ancilla || hw.groups.length) return null;
+  if (maxRows(request) < pcm.m || request.distinct_ancilla || request.flags_per_ancilla || hw.groups.length) return null;
   const size = bounds.minGroup(pcm.n);
   if (size < 0) return null;
   const { members, outer } = bounds.witness[size];
@@ -311,7 +316,7 @@ export function compactLayout(hw, pcm, request, bounds) {
 // Once the data are fixed, solve the much smaller group and flag assignment.
 export function searchGroups(hw, pcm, request, bounds, deadline) {
   const phi = request.flags_per_ancilla || 0;
-  const distinct = request.distinct_ancilla;
+  const capacity = maxRows(request);
   if (!bounds.blocks || hw.groups.length || pcm.n > 12 || pcm.m > 14 || phi > 2 ||
       (request.css && !pcm.css) || performance.now() >= deadline) return null;
   const { vertices, adj } = hw;
@@ -333,10 +338,10 @@ export function searchGroups(hw, pcm, request, bounds, deadline) {
     if (index === order.length) return true;
     const i = order[index];
     for (const { members } of domains[i]) {
-      if (members.some(u => reserved[u] || (distinct && loads[u]))) continue;
+      if (members.some(u => reserved[u] || loads[u] >= capacity)) continue;
       for (const u of members) loads[u]++;
       for (const root of phi ? members : [members[0]]) {
-        const sites = phi ? adj[root].filter(v => !(occupied[v] || loads[v] || (distinct && reserved[v]))) : [];
+        const sites = phi ? adj[root].filter(v => !(occupied[v] || loads[v] || reserved[v] >= capacity)) : [];
         const selected = [];
         function reserve(start) {
           if (selected.length === phi) {
@@ -396,7 +401,7 @@ export function searchGroups(hw, pcm, request, bounds, deadline) {
     }
     const sites = vertices.filter(v => !occupied[v] && Number.isFinite(scores[v]) &&
       (before[depth] == null || v > data[before[depth]]) &&
-      (!distinct || incidence[q].length <= adj[v].length));
+      Math.ceil(incidence[q].length / capacity) <= adj[v].length);
     sites.sort((a, b) => scores[b] - scores[a] || bySite[b].length - bySite[a].length);
     for (const i of incidence[q]) hits[i]++;
     for (const v of sites) {
@@ -486,12 +491,13 @@ function encode(sat, hw, pcm, request, bounds, deadline) {
   const members = range(pcm.m).map(vector);
   const flagSlots = range(pcm.m).map(() => range(phi).map(vector));
   const slots = flagSlots.flat();
+  const capacity = maxRows(request);
   const incidence = range(pcm.n).map(() => []);
   pcm.support.forEach((s, i) => s.forEach(q => incidence[q].push(i)));
   const columns = new Map();
   for (const [q, row] of data.entries()) {
     exactlyOne(row);
-    const degree = request.distinct_ancilla ? incidence[q].length : Math.min(1, incidence[q].length);
+    const degree = Math.max(Math.min(1, incidence[q].length), Math.ceil(incidence[q].length / capacity));
     const needs = Math.max(0, ...incidence[q].map(i => pcm.support[i].length));
     for (const v of vertices) if (adj[v].length < degree || bounds.reach[v] < needs) add([-row[v]]);
     // Columns with identical check incidence can exchange sites. The
@@ -511,14 +517,16 @@ function encode(sat, hw, pcm, request, bounds, deadline) {
   for (const v of vertices) {
     const occupied = data.map(row => row[v]);
     const links = members.map(row => row[v]);
-    if (request.distinct_ancilla) {
+    if (capacity === 1) {
       atMost(occupied.concat(links, slots.map(row => row[v])), 1);
     } else {
+      atMost(links, capacity);
       const busy = fresh();
       for (const x of links) add([-x, busy]);
       // A site can host flags for several checks, never two flags for
       // the same check, and never both a flag and a group member.
       if (phi) {
+        if (capacity < pcm.m) atMost(slots.map(row => row[v]), capacity);
         const flagged = fresh();
         for (const slot of slots) add([-slot[v], flagged]);
         for (const row of flagSlots) atMost(row.map(slot => slot[v]), 1);

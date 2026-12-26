@@ -29,6 +29,8 @@ async function run(file) {
     {...bridgeExample,el:JSON.parse(readFileSync(local("./graphs.json"),"utf8")).find(g=>g.id===bridgeExample.graph).el} :
     job?.schema==="EasyQECC-search-v1" && job.request;
   if(req?.mode!=="synth" || !req.synth || typeof req.el!=="string" ||
+      (req.max_shared_ancilla!=null && (!Number.isInteger(req.max_shared_ancilla) ||
+        req.max_shared_ancilla<0 || req.max_shared_ancilla>255)) ||
       !Number.isInteger(req.n) || req.n<2 || req.n>255 ||
       (req.m!=null && (!Number.isInteger(req.m) || req.m<1 || req.m>256)) ||
       !Number.isInteger(req.synth.solutions) || req.synth.solutions<1 || req.synth.solutions>64 ||
@@ -52,7 +54,7 @@ async function run(file) {
   const {request,result,sweep}=sweepMode ?
     await searchSizes(req,hw,{attempt,signal,progress}) :
     {request:req,result:await attempt(req)};
-  const list=result ? candidates(result,hw) : [];
+  const list=result ? candidates(result,hw,null,request) : [];
   if(!list.length) {
     console.error("No placement found in this run.");
     process.exitCode=2;

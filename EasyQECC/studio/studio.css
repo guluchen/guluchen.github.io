@@ -116,6 +116,8 @@ input[type=number]:hover,select:hover,textarea:hover{border-color:#9cb6be}
 .method-grid input:checked+span{--surface:var(--mint);background:var(--mint);color:var(--accent);border-color:var(--accent);box-shadow:inset 0 0 0 .5px var(--accent)}
 .method-grid input:checked+span svg{color:var(--accent)}
 .method-grid label:hover span{border-color:#6ab9ab}
+#maxSharedAncilla{width:84px}
+#exampleSharing{align-self:flex-start}
 .tick-list{display:grid;grid-template-columns:auto auto;gap:10px 12px}
 .tick-list label{display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:480;font-size:13.5px}
 .tick-list input{margin:0;width:17px;height:17px;accent-color:var(--accent)}
