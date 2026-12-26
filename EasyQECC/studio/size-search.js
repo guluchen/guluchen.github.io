@@ -4,7 +4,7 @@ import { workerTask } from "../worker-task.js?v=20261223-placement1";
 export const bridgeExample={
   graph:"grid-5x5",n:5,k_min:1,css:false,distinct_ancilla:false,
   bridge_qubits:1,flags_per_ancilla:0,timeout_secs:10,mode:"synth",
-  synth:{method:"bridge",prefer_full_css:false,d_min:3,solutions:1,models:1000,max_weight:null},
+  synth:{method:"bridge",d_min:3,solutions:1,models:1000,max_weight:null},
 };
 
 export function sizeRange(hw, req) {

@@ -7,7 +7,7 @@ import { $, all, el, icon, icons, routeIcon, show, enableGroup, download, saveJS
 import { network } from "./graph.js?v=range1";
 import { summary, matrix, references, circuitView, showAnalysis } from "./views.js";
 import { importPlacement } from "./project.js?v=range1";
-import { sizeRange, rangeProblem, searchSizes, attemptLabels, bridgeExample, solverAttempt } from "./size-search.js?v=range1";
+import { sizeRange, rangeProblem, searchSizes, attemptLabels, bridgeExample, solverAttempt } from "./size-search.js?v=constraints1";
 
 const site=document.documentElement.dataset, catalogue=site.catalog==="true";
 const solveURL=new URL("../"+site.worker+"?v=range1",import.meta.url);
@@ -241,7 +241,6 @@ function updateForm() {
   show("autoInfo",auto); show("searchHint",synth);
   enableGroup("treeField",synth && ["mixed","bridge"].includes(method));
   enableGroup("bridgeField",!synth);
-  enableGroup("preferField",synth);
   enableGroup("fixedField",synth);
   enableGroup("localSearch",synth);
   enableGroup("mField",synth && !increasing());
@@ -301,7 +300,7 @@ function searchRequest() {
     timeout_secs:$n("time")};
   if(synth) {
     Object.assign(req,{n:$n("n"),k_min:$n("kMin"),synth:{method:selectedMethod(),
-      prefer_full_css:$("prefer").checked, d_min:$n("dMin"),solutions:$n("solutions"),
+      d_min:$n("dMin"),solutions:$n("solutions"),
       models:$n("models"),max_weight:$("weight").value ? $n("weight") : null}});
     if(!increasing()) {
       req.m=$n("m");
@@ -368,7 +367,6 @@ async function runBridgeDemo() {
   $("fixedSize").checked=false;
   $("css").checked=example.css;
   $("distinct").checked=example.distinct_ancilla;
-  $("prefer").checked=example.synth.prefer_full_css;
   const settings={n:example.n,kMin:example.k_min,dMin:example.synth.d_min,
     flags:example.flags_per_ancilla,extra:example.bridge_qubits,time:example.timeout_secs,
     weight:example.synth.max_weight ?? "",models:example.synth.models,solutions:example.synth.solutions};
