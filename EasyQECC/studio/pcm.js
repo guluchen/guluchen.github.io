@@ -6,6 +6,16 @@ import { pauliWord, rank } from "./readout.js";
 export const methods = ["direct", "bridge", "tangled", "mixed"];
 export const title = str => str.charAt(0).toUpperCase() + str.slice(1);
 export const kinds = p => [...new Set(p.routes.map(r => r.kind))];
+// A method permits a set of routes. Keep it even when SAT used only a
+// subset. For legacy placements or inconsistent metadata use the least
+// permissive method that can reproduce every actual contact.
+export function pcmMethod(p, requested) {
+  const types=kinds(p).filter(k=>k!=="direct");
+  if (methods.includes(requested) && (requested==="mixed" || types.every(k=>k===requested))) {
+    return requested;
+  }
+  return types.length>1 ? "mixed" : types[0] ?? "direct";
+}
 export const codeLabel = p => "[[" + [p.n, p.k, p.d ?? "?"].join(", ") + "]]";
 export const routeEdges = r => [...r.tree, ...r.controls.map(([a,b]) => [a,b]),
   ...r.flags.map(v => [r.sites[0],v])];
@@ -133,7 +143,7 @@ export function candidates(event, hw, knownDistance) {
   const list = event.synth?.witnesses ?? (event.layout ? [pointFromLayout(event.layout, knownDistance)] : []);
   return list.map(p => {
     assertPlacement(p, hw);
-    return { p, layout:event.layout ?? layoutFromPoint(p, hw) };
+    return { p, layout:event.layout ?? layoutFromPoint(p, hw), pcmMethod:pcmMethod(p,event.synth?.method) };
   }).sort((a,b) => b.p.score-a.p.score || a.p.total_sites-b.p.total_sites);
 }
 

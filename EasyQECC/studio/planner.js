@@ -1,7 +1,7 @@
 import { extractionCircuit } from "../basic-circuit.js?v=20261223-placement1";
 import { borisGraph, borisUnavailable, request } from "../boris-protocol.js?v=20261223-placement1";
 import { defaults } from "../memory-noise.js?v=20261223-placement1";
-import { kinds } from "./pcm.js";
+import { kinds, pcmMethod, title } from "./pcm.js?v=mixed1";
 import { flagEligibility, flagOrder } from "./flag-bridge.js";
 import { edgeKey } from "../hardware.js?v=20261223-placement1";
 
@@ -16,28 +16,40 @@ export const papers = {
     url:"https://arxiv.org/abs/2005.07016" },
 };
 
-export function protocols({p, layout}) {
+export function protocols({p, layout, pcmMethod:requested}) {
   const types = kinds(p);
   const tangled = types.includes("tangled");
   const tree = types.some(k => k !== "tangled");
+  const method = pcmMethod(p,requested);
+  const label = title(method);
+  // The strategy follows step 1. Only the fixed contacts decide which
+  // gates, ancilla measurements and frame updates are actually needed.
+  const checkGroups = cz => types.map(kind => ({
+    kind, rows:p.routes.flatMap((r,i) => r.kind === kind ? [i] : []),
+    passes:cz || kind === "tangled" ? 2 : 1,
+  }));
   const list = [];
   const scheduled = [["joint", "Joint multi-round"], ["repeat", "Repeat best round"]];
   const routed = [["parallel", "Parallel checks"], ["serial", "One check at a time"]];
   const reserve = layout?.bridge_profile ? " Uses fixed trees for the PCM. Adaptive 933 probes are available in Classic." : "";
   if (!tangled && layout) list.push({
-    id:"basic", name:"Basic syndrome extraction", options:[...scheduled, ["serial","One check at a time"]],
-    description:"Three rounds of controlled Pauli measurements. Read out all syndrome, bridge and flag sites." + reserve,
+    id:"basic", name:label+" · Basic extraction", options:[...scheduled, ["serial","One check at a time"]],
+    checkGroups:checkGroups(false),
+    description:"Basic syndrome extraction over three rounds. Read all assigned syndrome, bridge and flag sites." + reserve,
     sources:types.includes("bridge") ? ["tree"] : [],
   });
   if (p.routes.length) list.push({
-    id:"routed", name:tangled ? "Tangled extraction · CX" : "QECC-Synth · CX", options:routed,
-    description:tangled ? "Read each tangled product twice and track its Pauli frame. Repeat the complete schedule for three rounds." :
-      "Use the routed ancilla trees with CX and single-qubit rotations for three rounds.",
+    id:"routed", name:label+" extraction · CX", options:routed,
+    checkGroups:checkGroups(false),
+    description:"Repeat the assigned checks for three rounds." +
+      (types.includes("bridge") ? " Use QECC-Synth trees for Bridge checks." : "") +
+      (tangled ? " Track the Pauli frame on Tangled checks." : ""),
     sources:[...(tree ? ["tree"] : []), ...(tangled ? ["tangled"] : [])],
   });
   if (tangled) list.push({
-    id:"geher", name:"Gehér · two readings", options:routed,
-    description:"Two readings of each check in one CZ schedule. Use the paper’s gate set on this PCM and choose noise in Analysis.",
+    id:"geher", name:label+" extraction · CZ", options:routed,
+    checkGroups:checkGroups(true),
+    description:"Use the Gehér gate set for one CZ schedule. Read every check twice.",
     sources:["tangled", ...(tree ? ["tree"] : [])],
   });
   if (!tangled && layout) list.push({
@@ -49,8 +61,11 @@ export function protocols({p, layout}) {
     sources:["bridge"], disabled:flagEligibility(p),
     description:"Read one check at a time. The first nonzero syndrome or flag triggers a full second sweep. Decode with the Appendix A lookup table.",
   });
-  // A bridge placement defaults to a circuit on the selected tree.
-  if (types.includes("bridge") && !tangled && layout) list.unshift(list.splice(1,1)[0]);
+  // Direct keeps its joint Basic schedule. All three other methods start
+  // with the per-check CX compiler, including all-Direct witnesses.
+  const preferred = method === "direct" ? "basic" : "routed";
+  const first = list.findIndex(q => q.id === preferred);
+  if (first > 0) list.unshift(list.splice(first,1)[0]);
   return list;
 }
 
@@ -207,7 +222,9 @@ export async function makePlan(candidate, hw, id, strategy, signal) {
     details = { rounds:id === "geher" ? [czSchedule(p,round)] : [round,round,round] };
   }
   signal?.throwIfAborted();
-  const plan = { id, strategy, name:protocol.name, sources:protocol.sources, ...details };
+  const plan = { id, strategy, pcmMethod:pcmMethod(p,candidate.pcmMethod),
+    name:protocol.name, sources:protocol.sources, ...details };
+  if (protocol.checkGroups) plan.checkGroups = protocol.checkGroups;
   plan.stats = verifyPlan(hw,p,plan);
   return plan;
 }

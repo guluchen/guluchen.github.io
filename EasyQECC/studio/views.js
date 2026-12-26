@@ -1,7 +1,7 @@
 import { $, button, el, icon, metric, note, number, pill, rate, show, svg } from "./ui.js";
-import { codeLabel, kinds, title } from "./pcm.js";
+import { codeLabel, kinds, title } from "./pcm.js?v=mixed1";
 import { decoders } from "./decode.js";
-import { papers } from "./planner.js";
+import { papers } from "./planner.js?v=mixed1";
 
 export function summary(candidates,index,report,select) {
   const {p}=candidates[index];
@@ -111,7 +111,8 @@ export function circuitView() {
     }
     $("tickGates").replaceChildren(...layers[tick].map(g => {
       const sites = hw.ids[g.q]+(g.target==null ? "" : " → "+hw.ids[g.target]);
-      return el("span","gate-label",el("b","","S"+(g.row+1)),g.op+" "+sites);
+      const route = plan.checkGroups?.length>1 ? " "+title(p.routes[g.row].kind) : "";
+      return el("span","gate-label",el("b","","S"+(g.row+1)+route),g.op+" "+sites);
     }));
   }
   function draw(index) {
@@ -226,6 +227,10 @@ function memoryResults(plan,analysis,distances) {
   const results=$("lerResults");
   const label=plan.id==="geher" ? "Two readings" : "Three rounds";
   results.replaceChildren(el("p","meta",plan.name+" · "+label+" · Final data readout"));
+  if (plan.checkGroups) {
+    const counts=plan.checkGroups.map(g=>g.rows.length+" "+title(g.kind));
+    results.append(el("p","meta",counts.join(" · ")+(counts.length>1 ? " · Decoded together" : " checks")));
+  }
   const body=el("div","probes");
   for (const i of [0,1]) {
     const run=analysis?.runs[i];

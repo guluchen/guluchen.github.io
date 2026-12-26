@@ -1,8 +1,8 @@
-import { assertPlacement, layoutFromPoint, routeSites } from "./pcm.js";
+import { assertPlacement, layoutFromPoint, pcmMethod, routeSites } from "./pcm.js?v=mixed1";
 
 // A saved experiment can be read as a *placement*. Never treat imported
 // gates, LER samples, distances or decoder output as fresh measurements.
-function checked(raw, hw) {
+function checked(raw, hw, requested) {
   const {n, k, data, pcm, routes} = raw;
   if (!Number.isSafeInteger(k) || k<0 || k>n || !Array.isArray(pcm) ||
       !pcm.every(s => typeof s==="string") || !Array.isArray(routes) || routes.length>256 ||
@@ -16,7 +16,7 @@ function checked(raw, hw) {
   p.score=d==null ? null : k*p.t*p.t/n;
   p.total_sites=n+new Set(routes.flatMap(routeSites)).size;
   p.distance_check=d==null ? "unknown" : "imported";
-  return {p,layout:layoutFromPoint(p,hw)};
+  return {p,layout:layoutFromPoint(p,hw),pcmMethod:pcmMethod(p,requested)};
 }
 
 export async function importPlacement(data, graphs, parse, signal) {
@@ -40,6 +40,8 @@ export async function importPlacement(data, graphs, parse, signal) {
   const hw=await parse(source.id,source.el,signal);
   const vertices=data.hardware?.vertices ?? data.vertices;
   if (JSON.stringify(vertices)!==JSON.stringify(hw.ids)) throw Error("The vertex order differs from the saved graph.");
-  const list=raw.map(p=>checked(p,hw)).sort((a,b)=>b.p.score-a.p.score);
+  const method=data.request?.synth?.method ?? data.pcmMethod ?? data.method;
+  const methods=Array.isArray(data.methods) && data.methods.length===raw.length ? data.methods : [];
+  const list=raw.map((p,i)=>checked(p,hw,methods[i] ?? method)).sort((a,b)=>b.p.score-a.p.score);
   return {hw,label:source.label,list};
 }
