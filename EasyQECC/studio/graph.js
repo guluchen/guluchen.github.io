@@ -34,7 +34,7 @@ function coordsFor(hw,width,height) {
   return { points, radius:Math.max(2.6,Math.min(21,nearest*0.25,width/20)) };
 }
 
-const roles = {data:"Data", root:"Syndrome", bridge:"Bridge", tangled:"Tangled", flag:"Flag", idle:"Idle", site:"Qubit"};
+const roles = {data:"Data", root:"Syndrome", bridge:"Bridge", shared:"Syndrome / bridge", tangled:"Tangled", flag:"Flag", idle:"Idle", site:"Qubit"};
 const describe = (type, text) => el("span","legend-item",el("i","dot "+type),text);
 
 export function network(inspect) {
@@ -95,11 +95,14 @@ export function network(inspect) {
     const all=new Set(), focused=new Set(), marked=new Set();
     if (p) {
       p.data.forEach(v => role[v]="data");
+      const roots=new Set(p.routes.map(r=>r.sites[0]));
+      const bridges=new Set();
       for (const [i,rt] of p.routes.entries()) {
         const route = flags ? { ...rt, flags:flags[i] } : rt;
         const root = route.sites[0];
         role[root]="root";
         for (const v of route.sites.slice(1)) {
+          if (route.kind==="bridge") bridges.add(v);
           if (role[v] !== "root" || check === i) role[v]=route.kind;
         }
         route.flags.forEach(v => role[v]="flag");
@@ -112,10 +115,13 @@ export function network(inspect) {
           }
         }
       }
+      // An ancilla can measure one row and act as a bridge on another.
+      for (const v of bridges) if (roots.has(v)) role[v]="shared";
       if (check != null) {
         const rt = p.routes[check];
         for (const v of rt.sites.slice(1)) role[v]=rt.kind;
         role[rt.sites[0]]="root";
+        for (const v of (flags ? flags[check] : rt.flags)) role[v]="flag";
       }
     }
     if (site != null) {
@@ -144,6 +150,10 @@ export function network(inspect) {
         g.append(svg("circle",{r:r+3.4,class:"halo"}));
       }
       g.append(svg("circle",{r,class:"disc","stroke-width":Math.min(2,r/5)}));
+      if (key==="shared") {
+        const a=r-Math.min(1,r/10);
+        g.append(svg("path",{d:`M0 ${-a} A${a} ${a} 0 0 1 0 ${a}Z`,fill:"var(--bridge)","pointer-events":"none"}));
+      }
       if (labelled) g.append(svg("text",{x:0,y:r*.225,"text-anchor":"middle","font-size":String(hw.ids[i]).length>2 ? r*.58 : r*.69},hw.ids[i]));
       nodes.append(g);
     });
@@ -154,7 +164,7 @@ export function network(inspect) {
     graph.setAttribute("aria-label", $("graphLabel").textContent);
     const legend = $("legend");
     legend.replaceChildren();
-    if (p) for (const key of ["data","root","bridge","tangled","flag","idle"]) {
+    if (p) for (const key of ["data","root","bridge","shared","tangled","flag","idle"]) {
       if (role.includes(key)) legend.append(describe(key,roles[key]));
     }
     else {

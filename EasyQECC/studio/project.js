@@ -25,7 +25,8 @@ export async function importPlacement(data, graphs, parse, signal) {
     const g=data.hardware;
     const preset=graphs.find(x=>x.id===g.id && x.el===g.el);
     source=preset || { id:"custom", label:"Custom graph", el:g.el };
-    raw=[data.point];
+    // A terminal search can export several placements for the same graph.
+    raw=data.witnesses ?? [data.point];
   } else if (data?.schema==="easyqecc.synth.v1" ||
       (Array.isArray(data?.points) && data.vertices && typeof data.graph==="string")) {
     // Earlier CLI reports used the first token of the .el comment, which
