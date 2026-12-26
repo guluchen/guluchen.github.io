@@ -1,12 +1,12 @@
 import { workerTask } from "../worker-task.js?v=20261223-placement1";
 import { defaults } from "../memory-noise.js?v=20261223-placement1";
-import { kinds, title, codeLabel, methods, candidates, graphInfo, noResult } from "./pcm.js";
-import { makePlan, protocols } from "./planner.js";
+import { kinds, title, codeLabel, methods, candidates, graphInfo, noResult } from "./pcm.js?v=mixed1";
+import { makePlan, protocols } from "./planner.js?v=mixed1";
 import { physicalRates, acceptDistance } from "./analysis.js";
 import { $, all, el, icon, icons, routeIcon, show, enableGroup, download, saveJSON, basename, pill, options, number } from "./ui.js";
 import { network } from "./graph.js?v=range1";
-import { summary, matrix, references, circuitView, showAnalysis } from "./views.js";
-import { importPlacement } from "./project.js?v=range1";
+import { summary, matrix, references, circuitView, showAnalysis } from "./views.js?v=mixed1";
+import { importPlacement } from "./project.js?v=mixed1";
 import { sizeRange, rangeProblem, searchSizes, attemptLabels, bridgeExample, solverAttempt, searchDefaults } from "./size-search.js?v=griddefaults1";
 
 const site=document.documentElement.dataset, catalogue=site.catalog==="true";
@@ -88,6 +88,14 @@ function setStrategy() {
   const entries=protocols(candidate()), current=entries.find(p => p.id===$("protocol").value);
   $("protocolInfo").textContent=current.description;
   $("protocolInfo").title="";
+  for (const {kind,rows,passes} of current.checkGroups ?? []) {
+    const first=rows[0]+1, last=rows.at(-1)+1;
+    const checks=first===last ? "S"+first : last-first+1===rows.length ? "S"+first+"–S"+last :
+      rows.length<=5 ? rows.map(i=>"S"+(i+1)).join(", ") : rows.length+" checks";
+    const readings=passes===1 ? "1 reading" : passes+" readings";
+    $("protocolInfo").append(el("div","",el("strong","",title(kind))," · "+checks+" · "+readings+
+      (current.id==="geher" ? "" : " per round")));
+  }
   for (const blocked of entries.filter(p=>p.disabled)) {
     $("protocolInfo").append(el("span","reason",blocked.name+" · "+blocked.disabled));
   }
@@ -164,7 +172,7 @@ function render() {
   $("graphPanel").classList.toggle("compact",!!p);
   if(step===1 && p) summary(list,index,lastResult,selectPoint);
   if(step===2) {
-    $("frozen").replaceChildren(icon("lock"),el("div","",el("strong","","Placement locked"),
+    $("frozen").replaceChildren(icon("lock"),el("div","",el("strong","",title(c.pcmMethod)+" · Placement locked"),
       el("small","",p.n+" data · "+p.pcm.length+" checks · "+p.total_sites+" sites")));
     $("routeSummary").replaceChildren(...kinds(p).map(k => pill(p.routes.filter(r=>r.kind===k).length+" "+title(k))));
     if(plan) timeline(plan,c,hardware);
@@ -485,7 +493,7 @@ function analyze() {
 
 function project(full) {
   return {schema:"EasyQECC-project-v1",hardware:{id:hardware.graph.id,label:graphName,el:hardware.el,vertices:hardware.ids},
-    request:lastRequest,point:candidate().p,search:lastResult?.synth ?
+    request:lastRequest,pcmMethod:candidate().pcmMethod,point:candidate().p,search:lastResult?.synth ?
       {stats:lastResult.synth.stats,counts:lastResult.synth.counts,elapsed_ms:lastResult.synth.elapsed_ms,
         sweep:lastResult.sweep} : null,
     ...(full ? {plan,probes,history,distances} : {})};
