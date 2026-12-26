@@ -1,0 +1,277 @@
+import { $, button, el, icon, metric, note, number, pill, rate, show, svg } from "./ui.js";
+import { codeLabel, kinds, title } from "./pcm.js";
+import { decoders } from "./decode.js";
+import { papers } from "./planner.js";
+
+export function summary(candidates,index,report,select) {
+  const {p}=candidates[index];
+  const left=el("div","code-heading",el("strong","code",codeLabel(p)),pill(p.css ? "CSS" : "Stabilizer","accent"));
+  const right=el("div","line");
+  if (candidates.length > 1) {
+    const options = el("select","candidate");
+    options.setAttribute("aria-label","Choose a placement");
+    candidates.forEach(({p:c},i) => options.add(new Option((i+1)+" · "+codeLabel(c)+" · "+(c.score?.toFixed(3) ?? "—"),i)));
+    options.selectedIndex=index;
+    options.onchange=() => select(options.selectedIndex);
+    right.append(options);
+  }
+  const row=el("div","line code-top",left,right);
+  const m=el("div","metrics",
+    metric("Code d",p.d ?? "Unknown"),metric("Rank",p.rank),
+    metric("Sites",p.total_sites),metric("kt²/n",p.score?.toFixed(3) ?? "—"));
+  const info=el("div","code-info");
+  const count = kinds(p).map(kind => p.routes.filter(r => r.kind === kind).length+" "+title(kind)).join(" · ");
+  info.append(el("span","",count));
+  const s=report?.synth;
+  if (s) info.append(el("span","",number(s.stats.trials)+(s.stats.trials===1 ? " SAT model · " : " SAT models · ")+(s.elapsed_ms/1000).toFixed(2)+" s"));
+  $("result").replaceChildren(row,m,info);
+  if (p.distance_check==="imported") $("result").append(note("Code distance is reported by the imported file and has not been rechecked."));
+  if (s && s.method !== "direct" && kinds(p).every(k => k === "direct")) {
+    $("result").append(note(title(s.method)+" allows Direct. This placement uses no additional helpers."));
+  }
+}
+
+export function matrix(p,hw,check,pick) {
+  const table=el("table","matrix");
+  const header=el("tr","",el("th","","Check"),el("th","","Site"));
+  p.data.forEach((v,q) => {
+    const th=el("th","",el("span","","D"+(q+1)),el("small","",String(hw.ids[v])));
+    th.title="PCM column "+(q+1)+" · hardware "+hw.ids[v];
+    header.append(th);
+  });
+  header.append(el("th","","Weight"),el("th","","Route"));
+  table.append(el("thead","",header));
+  const body=el("tbody");
+  p.pcm.forEach((row,i) => {
+    const r=p.routes[i], name=button("S"+(i+1),"check-button",() => {});
+    name.setAttribute("aria-label","Highlight check "+(i+1));
+    name.setAttribute("aria-pressed",i === check);
+    const tr=el("tr",check === i ? "selected" : "",el("th","",name),el("td","",String(hw.ids[r.sites[0]])));
+    tr.onclick=() => pick(i===check ? null : i);
+    for (const a of row) tr.append(el("td","",el("span","pauli p"+a, a==="I" ? "·" : a)));
+    tr.append(el("td","",String(row.replaceAll("I","").length)),el("td","route",title(r.kind)));
+    body.append(tr);
+  });
+  table.append(body);
+  $("matrixGrid").replaceChildren(table);
+  $("checkInfo").textContent=p.pcm.length+" checks × "+p.n+" data · hardware IDs below columns";
+  const detail=$("checkDetail");
+  if (check==null) detail.replaceChildren(note("Select a check to highlight its contacts in the graph. Dots denote identity."));
+  else {
+    const r=p.routes[check];
+    const items=["S"+(check+1),title(r.kind),"Syndrome "+hw.ids[r.sites[0]]];
+    if (r.sites.length > 1) items.push((r.kind === "tangled" ? "Partner " : "Bridge ")+r.sites.slice(1).map(v => hw.ids[v]).join(", "));
+    if (r.corners.length) items.push("Shared data "+r.corners.map(v => hw.ids[v]).join(", "));
+    if (r.flags.length) items.push("Flags "+r.flags.map(v => hw.ids[v]).join(", "));
+    detail.replaceChildren(el("span","",items.join(" · ")),button("Clear","mini",() => pick(null)));
+  }
+}
+
+export function references(sources) {
+  show("references",!!sources.length);
+  $("sources").replaceChildren(...sources.map(k => {
+    const p=papers[k];
+    const link=el("a","text-link",p.title," ",icon("arrow"));
+    link.href=p.url; link.target="_blank"; link.rel="noopener";
+    return el("div","source",el("small","",p.author),link);
+  }));
+}
+
+function gateSymbol(g, x, y, target) {
+  const group=svg("g",{"data-row":g.row});
+  const op=g.op.replace(/^(M|R)Z$/,"$1");
+  group.append(svg("title",{},"S"+(g.row+1)+" · "+op));
+  if (target != null) {
+    group.append(svg("line",{x1:x,x2:x,y1:y,y2:target,class:"control"}),
+      svg("circle",{cx:x,cy:y,r:4,class:"control"}),svg("circle",{cx:x,cy:target,r:9,class:"target"}));
+    if (op==="CX") group.append(svg("path",{d:"M"+x+" "+(target-6)+"v12m-6-6h12",class:"control"}));
+    else group.append(svg("text",{x,y:target+3.5},op[1]));
+  } else {
+    const cls=op.startsWith("R") ? "reset" : op.startsWith("M") ? "read" : op.startsWith("IF") ? "frame" : "single";
+    const text=op === "S_DAG" ? "S†" : op === "H_YZ" ? "Hᵧ" : op.replace("IF_","f");
+    group.append(svg("rect",{x:x-14,y:y-10,width:28,height:20,rx:5,class:cls}),svg("text",{x,y:y+3.6},text));
+  }
+  return group;
+}
+
+export function circuitView() {
+  let plan, p, hw, round=0, tick=0, stage, current, positions;
+  const box=$("gateScroll"), range=$("tick");
+  function select(layer,scroll=true) {
+    const layers=plan.rounds[round];
+    tick=Math.min(layers.length-1, Math.max(0,layer));
+    const {center,width}=positions[tick];
+    current.setAttribute("x",center-width/2+1); current.setAttribute("width",width-2);
+    range.value=tick+1;
+    $("tickCount").textContent="Layer "+(tick+1)+" / "+layers.length;
+    $("prevTick").disabled=tick===0;
+    $("nextTick").disabled=tick===layers.length-1;
+    if (scroll && (center < box.scrollLeft+82 || center+70 > box.scrollLeft+box.clientWidth)) {
+      box.scrollLeft = Math.max(0,center-box.clientWidth/2);
+    }
+    $("tickGates").replaceChildren(...layers[tick].map(g => {
+      const sites = hw.ids[g.q]+(g.target==null ? "" : " → "+hw.ids[g.target]);
+      return el("span","gate-label",el("b","","S"+(g.row+1)),g.op+" "+sites);
+    }));
+  }
+  function draw(index) {
+    round=index;
+    const layers=plan.rounds[round];
+    const all=layers.flat();
+    const wires=p.data.concat([...new Set(all.flatMap(g => [g.q,g.target]).filter(v => v!=null && !p.data.includes(v)))].sort((a,b)=>a-b));
+    const y=new Map(wires.map((v,i) => [v,43+23*i]));
+    // Spread controls whose vertical spans cross within the same time step.
+    // The whole shaded group still represents a single parallel layer.
+    positions=[];
+    let x=12;
+    const height=23*wires.length+34, symbols=[];
+    layers.forEach((layer,i) => {
+      const lanes=[];
+      const assign=layer.map(g => {
+        const a=y.get(g.q), b=y.get(g.target) ?? a;
+        const lo=Math.min(a,b), hi=Math.max(a,b);
+        let idx=lanes.findIndex(lane => lane.every(([u,v]) => hi<u || lo>v));
+        if(idx===-1) {idx=lanes.length; lanes.push([]);}
+        lanes[idx].push([lo,hi]); return idx;
+      });
+      const width=lanes.length*27+12, center=x+width/2;
+      positions.push({center,width});
+      const group=svg("g",{"data-tick":i});
+      if(i) group.append(svg("line",{x1:x,x2:x,y1:7,y2:height-5,class:"layer-divider"}));
+      group.append(svg("rect",{x,y:0,height,width,class:"clickable-layer"}),
+        svg("text",{x:center,y:19,class:"scale-label"},i+1));
+      layer.forEach((g,j) => group.append(gateSymbol(g,x+19.5+assign[j]*27,y.get(g.q),y.get(g.target))));
+      symbols.push(group);
+      x+=width;
+    });
+    const total=x+10;
+    stage=svg("svg",{width:total,height,class:"trace","aria-label":"Circuit gates for round "+(index+1)});
+    const labels=svg("svg",{width:57,height,class:"trace-labels","aria-hidden":"true"});
+    current=svg("rect",{y:0,height,rx:4,class:"focus-layer"});
+    stage.append(current);
+    wires.forEach((v,i) => {
+      const pos=y.get(v);
+      stage.append(svg("line",{x1:0,x2:total,y1:pos,y2:pos,class:"wire"}));
+      labels.append(svg("circle",{cx:12,cy:pos,r:3.6,class:i<p.n ? "data-dot" : "ancilla-dot"}),
+        svg("text",{x:33,y:pos+4},hw.ids[v]));
+    });
+    stage.append(...symbols);
+    stage.onclick=e => {
+      const target=e.target.closest("[data-tick]");
+      if(target) select(Number(target.dataset.tick),false);
+    };
+    box.replaceChildren(labels,stage);
+    box.scrollTop=box.scrollLeft=0;
+    range.max=layers.length;
+    $("rounds").replaceChildren(...plan.rounds.map((_,i) => {
+      const label = plan.id==="flag-bridge" ? (i ? "If triggered" : "First sweep") :
+        plan.id==="geher" ? "Two readings" : "R"+(i+1);
+      const btn=button(label,"",() => draw(i));
+      btn.setAttribute("aria-pressed",i===index);return btn;
+    }));
+    select(0,false);
+  }
+  $("prevTick").onclick=() => select(tick-1);
+  $("nextTick").onclick=() => select(tick+1);
+  range.oninput=() => select(Number(range.value)-1);
+  return (next, candidate,hardware) => {
+    if (next === plan) return;
+    plan=next; p=candidate.p; hw=hardware;
+    $("planStats").replaceChildren(metric("Sites",plan.stats.sites),metric("Layers",plan.stats.ticks),
+      metric("2Q gates",plan.stats.pairs),metric("Readouts",plan.stats.reads));
+    const audit=$("audit");
+    const fallback=plan.audit?.fallback;
+    const remarks=[];
+    if (fallback) {
+      const d=fallback.max_d_ext;
+      remarks.push("Best d-extend fallback · X "+d.X+" · Z "+d.Z+". "+fallback.reason+".");
+    }
+    if (plan.audit) remarks.push("Selected schedule · "+plan.audit.selected+".");
+    if (plan.stats.frames) remarks.push(plan.stats.frames+" conditional Pauli frame operations.");
+    remarks.push(plan.id==="flag-bridge" ? "Counts are upper bounds for both sweeps. "+plan.condition :
+      "Counts cover extraction. Preparation and final data readout are included in Analysis.");
+    audit.replaceChildren(...remarks.map(note));
+    show("audit",true);
+    draw(0);
+  };
+}
+
+const probeLabel = (plan,i) => {
+  const axes=plan.probes.axes[i];
+  return (i ? "B" : "A")+" · "+(new Set(axes).size===1 ? axes[0]+" basis" : "Product basis");
+};
+function adaptiveResults(analysis) {
+  const results=$("lerResults");
+  results.replaceChildren(el("p","meta","Flag-Bridge · One adaptive cycle · Ideal exit"));
+  const run=analysis?.runs[0];
+  if (run) {
+    const a=run.audit;
+    results.append(el("div","probes",
+      el("div","probe",el("span","meta","Logical failure per cycle"),el("strong","value",rate(run.rate)),
+        el("small","",number(run.failures)+" / "+number(run.shots)+" failures"),
+        el("small","","95% CI  "+run.interval.map(rate).join(" – "))),
+      el("div","probe",el("span","meta","Second sweep triggered"),el("strong","value",rate(run.triggered/run.shots)),
+        el("small","",number(run.flags)+" flagged first sweeps"),el("small","",number(run.misses)+" LUT misses"))));
+    results.append(a.passed ? note(number(a.cases)+" single-fault cases passed the lookup-table audit.") :
+      el("p","caution",a.cases ? "Diagnostic only. The single-fault audit failed. "+a.ambiguous+
+      " ambiguous addresses, "+a.missed+" missed triggers, "+a.wrong+" incorrect corrections and "+
+      a.input+" input failures." : "No nonzero fault rates to audit."));
+  }
+  results.append(note("This adaptive experiment uses an ideal input and final recovery. Compare it only with other runs using the same boundaries."));
+  $("readout").replaceChildren(note("On the first nonzero outcome, use its flag string and the full second syndrome for lookup. Unknown entries get identity. The ideal exit syndrome is used only for scoring."),
+    note("The number of measured groups depends on earlier readouts. Export the branching plan in Extraction. A single fixed Stim circuit does not represent both paths."));
+}
+
+function memoryResults(plan,analysis,distances) {
+  const results=$("lerResults");
+  const label=plan.id==="geher" ? "Two readings" : "Three rounds";
+  results.replaceChildren(el("p","meta",plan.name+" · "+label+" · Final data readout"));
+  const body=el("div","probes");
+  for (const i of [0,1]) {
+    const run=analysis?.runs[i];
+    const panel=el("div","probe",el("span","meta",probeLabel(plan,i)),el("strong","value",run ? rate(run.rate) : "—"));
+    if (run) {
+      panel.append(el("small","",number(run.failures)+" / "+number(run.shots)+" failures"),
+        el("small","","95% CI  "+run.interval.map(rate).join(" – ")));
+    } else panel.append(el("small","","Awaiting estimate"));
+    body.append(panel);
+  }
+  results.append(body);
+  if (analysis) {
+    results.append(note(decoders[analysis.decoder]+" · "+number(analysis.shots)+" shots per basis · Seed "+analysis.seed));
+  } else results.append(note("Run an estimate for this circuit and noise model. Each basis is sampled separately."));
+  const view=plan.probes;
+  if (view.blindSingle.some(Boolean)) {
+    results.append(el("p","caution","Some individual final readout flips can change a logical bit without changing a terminal check. A decoder may miss these errors."));
+  }
+  $("readout").replaceChildren(...view.axes.map((axes,i) => el("div","probe-description",
+    el("strong","",probeLabel(plan,i)),el("code","",axes),
+    note(view.checks[i]+" independent terminal checks · "+view.blindSingle[i]+" blind single readout flips"))),
+    note("The same axis is used for preparation and final readout at each data site, in PCM column order. The two probes have logical pairing rank "+view.rank+"."),
+    note("A shot fails when any predicted logical bit differs from the final readout. Intervals use the 95% Wilson score method. Seeds for A and B differ by one."));
+  $("distances").replaceChildren(...[0,1].map(i => {
+    const d=distances[i ? "B" : "A"];
+    const text = d ? (d.status==="upper_bound" ? "≤ " : d.status==="lower_bound" ? "≥ " : "")+d.distance : "Not evaluated";
+    const status={exact:"Exact",upper_bound:"Upper bound",lower_bound:"Lower bound",reported:"Reported"};
+    return el("div","distance-line",el("span","",probeLabel(plan,i)),el("strong","",text),
+      ...(d?[el("small","",status[d.status]+" · "+d.tool)]:[]));
+  }));
+}
+
+export function showAnalysis(plan,analysis,history,distances,restoreSettings) {
+  if (plan.id==="flag-bridge") adaptiveResults(analysis);
+  else memoryResults(plan,analysis,distances);
+  $("saveReport").disabled=!analysis;
+  show("history",history.length>0);
+  const head=el("div","panel-head",el("h2","","Previous estimates"),pill("Same circuit"));
+  const log=el("div","history-list");
+  for(const item of history) {
+    const {report, settings}=item;
+    const btn=button("Restore","mini",()=>restoreSettings(item));
+    log.append(el("div","estimate",
+      el("div","",el("strong","",report.adaptive ? "Flag-Bridge LUT" : decoders[report.decoder]),el("small","",settings.model+" · "+number(report.shots)+" shots · Seed "+report.seed),
+        el("small","",Object.entries(report.noise).map(([k,v],i) => ["1Q","2Q","Idle","Reset","Read"][i]+" "+v).join(" · "))),
+      el("div","",...report.runs.map((r,i) => el("strong","monospace",(report.adaptive ? "" : i ? "B " : "A ")+rate(r.rate)))),btn));
+  }
+  $("history").replaceChildren(head,log);
+}

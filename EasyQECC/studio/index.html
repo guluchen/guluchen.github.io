@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en" data-catalog="true" data-worker="studio-worker.js">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#fbfcfc">
+  <title>EasyQECC · PCM &amp; placement</title>
+  <link rel="icon" href="./mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./studio.css?v=studio1">
+  <script>
+    // Preserve previously shared examples, including their original controls.
+    if (new URLSearchParams(location.search).has("example")) {
+      location.replace("../" + location.search + location.hash);
+    }
+  </script>
+  <script type="module" src="./app.js?v=studio1"></script>
+</head>
+<body>
+  <header class="mast"><div class="wrap top">
+    <div class="brand"><img src="./mark.svg" width="33" height="33" alt="">EasyQECC</div>
+    <nav id="steps" aria-label="Workflow">
+      <button data-step="1" aria-current="step"><span class="number">1</span><span class="long">PCM &amp; placement</span><span class="short">PCM</span></button>
+      <i></i>
+      <button data-step="2" disabled><span class="number">2</span><span class="long">Extraction</span><span class="short">Circuit</span></button>
+      <i></i>
+      <button data-step="3" disabled><span class="number">3</span>Analysis</button>
+    </nav>
+    <div class="actions">
+      <a href="../pcm/" class="text-link" id="library" hidden><span data-icon="book"></span>PCM library</a>
+      <button class="plain" id="help"><span data-icon="help"></span>Guide</button>
+      <button class="square" id="more" aria-label="Workspace menu" aria-controls="menu" aria-expanded="false"><span data-icon="more"></span></button>
+      <div class="popup" id="menu" hidden>
+        <button id="save" disabled><span data-icon="download"></span>Export project</button>
+        <button id="load"><span data-icon="upload"></span>Open placement</button>
+        <a id="menuLibrary" href="../pcm/" hidden><span data-icon="book"></span>PCM library</a>
+        <a href="../"><span data-icon="tools"></span>Classic workspace</a>
+      </div>
+      <input hidden id="openProject" type="file" accept=".json,application/json">
+    </div>
+  </div></header>
+  <main class="wrap" id="main">
+    <div class="heading">
+      <div><h1 id="title" tabindex="-1">PCM &amp; placement</h1>
+        <p id="intro">Design a parity-check matrix for a hardware graph or place an existing code.</p></div>
+      <div class="context" id="context" hidden></div>
+    </div>
+    <noscript>Enable JavaScript to run EasyQECC in this browser.</noscript>
+    <div id="notice" class="notice" role="alert" hidden></div>
+    <div class="workspace">
+      <aside class="panel settings" aria-label="Step settings">
+        <form id="synthesis">
+          <fieldset id="input1" disabled>
+            <div class="switch" id="task">
+              <label><input type="radio" name="task" value="synth" checked><span>Synthesize</span></label>
+              <label><input type="radio" name="task" value="place"><span>Place PCM</span></label>
+            </div>
+            <div class="field">
+              <div class="line"><label for="graph">Connectivity graph</label><button class="mini" type="button" id="editGraph"><span data-icon="edit"></span>Edit</button></div>
+              <select id="graph" name="graph"><option>Loading graphs…</option></select>
+            </div>
+            <div id="newCode" class="stack">
+              <fieldset class="methods">
+                <legend>Measurement geometry</legend>
+                <div class="method-grid" id="methods"></div>
+                <small id="methodInfo"></small>
+              </fieldset>
+              <div class="fields">
+                <label>Data qubits <var>n</var><input type="number" id="n" name="n" required inputmode="numeric" min="2" max="32" value="9"></label>
+                <label>Checks <var>m</var><input type="number" id="m" name="m" required inputmode="numeric" min="1" max="64" value="8"></label>
+              </div>
+            </div>
+            <div id="knownCode" class="stack" hidden>
+              <label>Code to place
+                <select id="matrix" name="matrix"></select>
+              </label>
+              <div class="field" id="paste" hidden>
+                <div class="line"><label for="matrixText">Pauli rows</label><button class="mini" id="openMatrix" type="button"><span data-icon="upload"></span>Open .pcm</button></div>
+                <textarea id="matrixText" name="matrix_text" spellcheck="false" placeholder="One row per line using I, X, Y, Z" rows="5"></textarea>
+                <input id="matrixFile" type="file" hidden accept=".txt,.pcm,text/plain">
+              </div>
+              <small id="autoInfo" hidden>Auto tries compatible catalogue codes in descending kd²/n order.</small>
+            </div>
+            <div class="fields" id="minima">
+              <label>Min. logical <var>k</var><input type="number" id="kMin" name="k_min" min="1" required inputmode="numeric" value="1"></label>
+              <label>Min. distance <var>d</var><input type="number" id="dMin" name="d_min" min="2" required inputmode="numeric" value="3"></label>
+            </div>
+            <label id="treeField" hidden>Max. bridges per check
+              <input id="extra" name="extra" type="number" min="1" max="255" value="1" required inputmode="numeric">
+            </label>
+            <label id="bridgeField" hidden>Max. bridges per check
+              <select id="bridges" name="bridge_qubits">
+                <option value="0">0 · Direct</option><option value="1">1 bridge</option><option value="2">2 bridges</option>
+              </select>
+            </label>
+            <div class="tick-list">
+              <label><input type="checkbox" name="css" id="css">CSS checks only</label>
+              <label><input type="checkbox" name="distinct" id="distinct">Distinct ancillas</label>
+              <label id="preferField"><input type="checkbox" name="prefer" id="prefer" checked>Try full CSS first</label>
+            </div>
+            <details id="moreSettings">
+              <summary><span data-icon="tune"></span>Search options</summary>
+              <div class="fields inset">
+                <label>Time limit (s)<input type="number" name="time" id="time" value="30" min="1" max="86400" inputmode="numeric" required></label>
+                <label>Flags / check<input type="number" name="flags" id="flags" value="0" min="0" max="255" inputmode="numeric" required></label>
+                <label class="synth-only">Max. weight<input type="number" id="weight" name="weight" min="1" max="32" inputmode="numeric" placeholder="Up to n"></label>
+                <label class="synth-only">Solutions<input type="number" name="solutions" id="solutions" value="1" min="1" max="64" inputmode="numeric" required></label>
+                <label class="synth-only">SAT models<input type="number" name="models" id="models" value="1000" min="1" max="1000000" inputmode="numeric" required></label>
+              </div>
+              <small id="searchHint">Full CSS is a bounded preference. If it fails, the search returns to your selected constraints. Candidates are ranked by kt²/n.</small>
+            </details>
+          </fieldset>
+        </form>
+        <div id="loaded" class="panel-body stack" hidden>
+          <div class="line"><h2>Imported placement</h2><span data-icon="lock"></span></div>
+          <div><strong id="loadedName"></strong><p id="loadedCode"></p></div>
+          <p>The PCM, sites and routes are fixed. Extraction builds a fresh gate schedule from these contacts.</p>
+        </div>
+        <form id="extraction" hidden>
+          <fieldset id="input2">
+            <div class="line"><h2>Plan extraction</h2><span class="quiet" data-icon="circuit"></span></div>
+            <div id="frozen" class="frozen"></div>
+            <label>Protocol<select id="protocol" name="protocol"></select></label>
+            <small id="protocolInfo"></small>
+            <label>Schedule<select id="strategy" name="strategy"></select></label>
+            <small id="strategyInfo"></small>
+            <div id="routeSummary"></div>
+            <details id="references"><summary><span data-icon="book"></span>Method references</summary><div id="sources" class="inset"></div></details>
+          </fieldset>
+        </form>
+        <form id="analysis" hidden>
+          <fieldset id="input3">
+            <div class="line"><h2>Memory experiment</h2><span class="quiet" data-icon="chart"></span></div>
+            <label>Decoder<select id="decoder" name="decoder">
+              <option value="bp">BP + OSD-0</option><option value="osd">OSD-0 · channel priors</option>
+              <option value="flag" hidden disabled>Flag-Bridge LUT</option>
+            </select></label>
+            <small id="decoderInfo"></small>
+            <label>Noise model<select id="noiseModel" name="noise_model">
+              <option value="split">Per operation</option><option value="uniform">Uniform probability</option>
+              <option value="tree">QECC-Synth · reduced idle</option>
+              <option value="scaled">Gehér · scaled rates</option>
+              <option value="active">Flag-Bridge · no idle</option><option value="ideal">Noiseless</option>
+            </select></label>
+            <div class="fields" id="rates">
+              <label>1Q gate<input name="single_qubit" id="single_qubit" type="number" step="any" min="0" max="0.5" inputmode="decimal" required value="0.00001"></label>
+              <label>2Q gate<input name="two_qubit" id="two_qubit" type="number" step="any" min="0" max="0.5" inputmode="decimal" required value="0.001"></label>
+              <label>Idle / layer<input name="idle" id="idle" type="number" step="any" min="0" max="0.5" inputmode="decimal" required value="0.001"></label>
+              <label>Reset<input name="reset" id="reset" type="number" step="any" min="0" max="0.5" inputmode="decimal" required value="0.001"></label>
+              <label>Readout<input name="measurement" id="measurement" type="number" step="any" min="0" max="0.5" inputmode="decimal" required value="0.001"></label>
+              <button type="button" class="mini" id="restore"><span data-icon="reset"></span>Defaults</button>
+            </div>
+            <label id="pField" hidden><span id="pLabel">Error probability</span><input id="p" type="number" step="any" min="0" max="0.5" inputmode="decimal" value="0.001" required></label>
+            <small id="noiseInfo"></small>
+            <div class="fields border">
+              <label><span id="shotLabel">Shots / basis</span><input name="shots" id="shots" type="number" min="1" max="1000000" inputmode="numeric" required value="10000"></label>
+              <label>Seed<input name="seed" id="seed" type="number" min="0" max="4294967294" inputmode="numeric" required value="0"></label>
+            </div>
+          </fieldset>
+        </form>
+        <div class="run-area">
+          <div id="runStatus" role="status" aria-live="polite"></div>
+          <div class="run-buttons">
+            <button class="primary" id="run" type="submit" form="synthesis" disabled><span data-icon="play"></span><span id="runLabel">Synthesize PCM</span></button>
+            <button class="stop" id="cancel" type="button" hidden><span data-icon="stop"></span>Cancel</button>
+            <button class="primary" id="next" type="button" hidden><span id="nextLabel"></span><span data-icon="right"></span></button>
+          </div>
+        </div>
+      </aside>
+      <div id="output" class="output">
+        <section class="panel" id="result" aria-label="Selected code" hidden></section>
+        <section class="panel" id="timeline" hidden>
+          <div class="panel-head"><h2>Extraction circuit</h2>
+            <button class="plain" id="savePlan"><span data-icon="download"></span>Circuit JSON</button>
+          </div>
+          <div id="planStats" class="metrics"></div>
+          <div class="line strip"><div id="rounds" class="tabs" aria-label="Round"></div><span class="meta" id="tickCount"></span></div>
+          <div id="gateScroll" tabindex="0" aria-label="Scrollable circuit"></div>
+          <div id="scrub">
+            <button id="prevTick" class="square" aria-label="Previous layer"><span data-icon="left"></span></button>
+            <input id="tick" type="range" aria-label="Selected layer" min="1" max="2" value="1">
+            <button id="nextTick" class="square" aria-label="Next layer"><span data-icon="right"></span></button>
+          </div>
+          <div id="tickGates"></div><div id="audit" hidden></div>
+        </section>
+        <section class="panel graph-panel" id="graphPanel">
+          <div class="panel-head">
+            <div><h2 id="graphTitle">Connectivity graph</h2><p class="meta" id="graphLabel"></p></div>
+            <div class="toolbar">
+              <button class="square" id="labels" aria-pressed="true" aria-label="Toggle qubit labels" title="Toggle labels"><span data-icon="hash"></span></button>
+              <button class="square" id="fit" title="Fit graph" aria-label="Fit graph"><span data-icon="fit"></span></button>
+              <button class="square" id="saveGraph" title="Download hardware .el" aria-label="Download graph"><span data-icon="download"></span></button>
+            </div>
+          </div>
+          <div class="board" id="board">
+            <svg id="network" aria-label="Hardware graph" role="img"></svg>
+            <div class="zoom">
+              <button class="square" id="in" aria-label="Zoom in"><span data-icon="plus"></span></button>
+              <button class="square" id="out" aria-label="Zoom out"><span data-icon="minus"></span></button>
+            </div>
+            <div class="graph-tag" id="graphTag" hidden></div>
+          </div>
+          <div class="legend" id="legend"></div>
+          <div id="siteInfo" hidden></div>
+        </section>
+        <section class="panel" id="matrixPanel" hidden>
+          <div class="panel-head"><div><h2>Parity-check matrix</h2><p class="meta" id="checkInfo"></p></div>
+            <div class="toolbar"><button id="savePcm" class="plain"><span data-icon="download"></span>.pcm</button>
+              <button id="savePlacement" class="plain"><span data-icon="download"></span>JSON</button></div>
+          </div>
+          <div class="table-scroll" id="matrixGrid"></div>
+          <div id="checkDetail"></div>
+        </section>
+        <section class="panel" id="lerPanel" hidden>
+          <div class="panel-head"><h2>Logical error rate</h2><button class="plain" id="saveReport" disabled><span data-icon="download"></span>Report</button></div>
+          <div id="lerResults"></div>
+          <details class="explain"><summary>Readout &amp; scoring</summary><div id="readout" class="inset"></div></details>
+        </section>
+        <section class="panel" id="distancePanel" hidden>
+          <div class="panel-head"><h2>Circuit distance</h2><span class="pill">External solver</span></div>
+          <div class="panel-body stack">
+            <div id="distances"></div>
+            <p>Export the annotated Stim circuit for each readout. Import a solver result with its matching SHA-256 to attach it here.</p>
+            <div class="button-row">
+              <button class="secondary" id="stimA"><span data-icon="download"></span>A.stim</button>
+              <button class="secondary" id="stimB"><span data-icon="download"></span>B.stim</button>
+              <button class="secondary" id="distanceInput"><span data-icon="upload"></span>Import result</button>
+              <input hidden id="distanceFile" type="file" multiple accept=".json,application/json">
+            </div>
+            <details><summary>Result format</summary>
+              <div class="inset"><p>Each JSON record needs a <code>stim_sha256</code> hex digest and a positive <code>distance</code>. Add <code>tool</code> and <code>status</code> for provenance. Accepted statuses are <code>exact</code>, <code>lower_bound</code> and <code>upper_bound</code>.</p>
+                <button id="saveJob" class="mini"><span data-icon="download"></span>Download both circuit inputs as JSON</button></div>
+            </details>
+          </div>
+        </section>
+        <section class="panel" id="history" hidden></section>
+      </div>
+    </div>
+    <footer><span id="footnote">Runs locally in your browser</span><a href="../">Classic workspace <span data-icon="arrow"></span></a></footer>
+  </main>
+  <dialog id="guide" aria-labelledby="guideTitle">
+    <div class="panel-head"><h2 id="guideTitle">Working with EasyQECC</h2>
+      <button class="square close" aria-label="Close guide"><span data-icon="close"></span></button></div>
+    <div class="dialog-body">
+      <h3>1 &nbsp; PCM &amp; placement</h3>
+      <p>Pick a chip, set the data count <var>n</var> and number of checks <var>m</var>, then run SAT. It chooses physical sites and Pauli rows together. The number of logical qubits is <var>n</var> minus the binary stabilizer rank. The browser checks code distance using the exact Pauli search.</p>
+      <p>Direct uses one syndrome site. Bridge allows a connected group. Tangled allows a pair of sites sharing two data qubits. Mixed can choose independently for each row. All four allow direct checks.</p>
+      <p>To try a small routed example, choose a 5 × 5 grid, set <var>n</var> to 5 and <var>m</var> to 4, choose Tangled and leave sharing on. Click any check in the returned matrix to see its hardware contacts.</p>
+      <p>Use Place PCM for a bundled matrix or your own Pauli strings. A placement alone does not establish its code distance. The workspace menu also opens a saved placement from this interface.</p>
+      <h3>2 &nbsp; Syndrome extraction</h3>
+      <p>The PCM, data sites and syndrome roots stay fixed. Plan a circuit, then scroll through the actual gate layers. Basic and Boris offer three-round schedules. The routed protocols follow the contacts selected by SAT. Only compatible choices are available.</p>
+      <h3>3 &nbsp; Analysis</h3>
+      <p>Estimate the probability that any logical observable is wrong after final data readout. Compare decoders on the same shots by keeping the seed and noise fixed. Circuit distance uses a separate external result for each annotated circuit.</p>
+      <p>Changing a constraint clears dependent results. Returning to a completed step keeps everything until you edit it. Export before leaving the page to keep a copy.</p>
+      <a class="text-link" href="../">Open the previous tools in Classic <span data-icon="arrow"></span></a>
+    </div>
+  </dialog>
+  <dialog id="editor" aria-labelledby="editorTitle">
+    <div class="panel-head"><h2 id="editorTitle">Edit connectivity graph</h2>
+      <button class="square close" aria-label="Close editor"><span data-icon="close"></span></button></div>
+    <div class="dialog-body stack">
+      <p>Enter one connected pair per line. Use <code># xy id x y</code> for positions or isolated sites and <code>0 1 | 2 3</code> for mutually exclusive edges.</p>
+      <label>Edge list<textarea id="graphText" spellcheck="false" rows="12" maxlength="256000"></textarea></label>
+      <p role="alert" id="graphError" hidden></p>
+      <div class="line">
+        <button id="openGraph" class="plain"><span data-icon="upload"></span>Open .el</button>
+        <input type="file" id="graphFile" hidden accept=".el,.txt,text/plain">
+        <button id="applyGraph" class="primary">Apply graph</button>
+      </div>
+    </div>
+  </dialog>
+</body>
+</html>
