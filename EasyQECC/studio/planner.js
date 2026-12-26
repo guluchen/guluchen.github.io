@@ -2,7 +2,7 @@ import { extractionCircuit } from "../basic-circuit.js?v=20261223-placement1";
 import { borisGraph, borisUnavailable, request } from "../boris-protocol.js?v=20261223-placement1";
 import { defaults } from "../memory-noise.js?v=20261223-placement1";
 import { kinds, pcmMethod, title } from "./pcm.js?v=mixed1";
-import { flagEligibility, flagOrder } from "./flag-bridge.js";
+import { flagEligibility, flagOrder } from "./flag-bridge.js?v=timing1";
 import { edgeKey } from "../hardware.js?v=20261223-placement1";
 
 export const papers = {

@@ -6,14 +6,14 @@
   <meta name="theme-color" content="#fbfcfc">
   <title>EasyQECC · PCM &amp; placement</title>
   <link rel="icon" href="./mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./studio.css?v=sharing1">
+  <link rel="stylesheet" href="./studio.css?v=timing1">
   <script>
     // Preserve previously shared examples, including their original controls.
     if (new URLSearchParams(location.search).has("example")) {
       location.replace("../" + location.search + location.hash);
     }
   </script>
-  <script type="module" src="./app.js?v=sharing1"></script>
+  <script type="module" src="./app.js?v=timing1"></script>
 </head>
 <body>
   <header class="mast"><div class="wrap top">
@@ -154,22 +154,48 @@
               <option value="flag" hidden disabled>Flag-Bridge LUT</option>
             </select></label>
             <small id="decoderInfo"></small>
-            <label>Noise model<select id="noiseModel" name="noise_model">
-              <option value="split">Per operation</option><option value="uniform">Uniform probability</option>
-              <option value="tree">QECC-Synth · reduced idle</option>
-              <option value="scaled">Gehér · scaled rates</option>
-              <option value="active">Flag-Bridge · no idle</option><option value="ideal">Noiseless</option>
+            <label>Noise model<select id="noiseModel" name="noise_model" aria-describedby="noiseInfo">
+              <option value="sd6">SD6</option>
+              <option value="si1000">SI1000</option>
+              <option value="custom">Custom</option>
+              <option value="noiseless">Noiseless</option>
             </select></label>
-            <div class="fields" id="rates">
-              <label>1Q gate<input name="single_qubit" id="single_qubit" type="number" step="any" min="0" max="0.5" inputmode="decimal" required value="0.00001"></label>
-              <label>2Q gate<input name="two_qubit" id="two_qubit" type="number" step="any" min="0" max="0.5" inputmode="decimal" required value="0.001"></label>
-              <label>Idle / layer<input name="idle" id="idle" type="number" step="any" min="0" max="0.5" inputmode="decimal" required value="0.001"></label>
-              <label>Reset<input name="reset" id="reset" type="number" step="any" min="0" max="0.5" inputmode="decimal" required value="0.001"></label>
-              <label>Readout<input name="measurement" id="measurement" type="number" step="any" min="0" max="0.5" inputmode="decimal" required value="0.001"></label>
-              <button type="button" class="mini" id="restore"><span data-icon="reset"></span>Defaults</button>
-            </div>
-            <label id="pField" hidden><span id="pLabel">Error probability</span><input id="p" type="number" step="any" min="0" max="0.5" inputmode="decimal" value="0.001" required></label>
             <small id="noiseInfo"></small>
+            <label id="pField"><span id="pLabel">Error probability p</span><input id="p" type="number" step="any" min="0" max="0.5" inputmode="decimal" value="0.001" required></label>
+            <div id="rates" hidden>
+              <div class="line">
+                <label class="auto-idle"><input type="checkbox" id="autoIdle" checked>Auto idle from timing</label>
+                <button type="button" class="mini" id="restore">Defaults</button>
+              </div>
+              <label id="coherenceField" for="coherenceUs">Coherence time <var>T</var> (µs)
+                <input id="coherenceUs" name="coherence_us" type="number" min="0" step="any" inputmode="decimal" value="100" required>
+              </label>
+              <div id="operations">
+                <span>Operation</span><span>Error prob.</span><span data-timed>Time (ns)</span>
+                <label for="single_qubit">1Q gate</label>
+                <input name="single_qubit" id="single_qubit" aria-label="1Q gate error probability" type="number" step="any" min="0" max="0.5" inputmode="decimal" required value="0.00001">
+                <input data-timed name="single_qubit_ns" id="duration_single_qubit" aria-label="1Q gate duration in ns" type="number" step="any" min="0" inputmode="decimal" required value="20">
+                <label for="two_qubit">2Q gate</label>
+                <input name="two_qubit" id="two_qubit" aria-label="2Q gate error probability" type="number" step="any" min="0" max="0.5" inputmode="decimal" required value="0.001">
+                <input data-timed name="two_qubit_ns" id="duration_two_qubit" aria-label="2Q gate duration in ns" type="number" step="any" min="0" inputmode="decimal" required value="40">
+                <label for="reset">Reset</label>
+                <input name="reset" id="reset" aria-label="Reset error probability" type="number" step="any" min="0" max="0.5" inputmode="decimal" required value="0.001">
+                <input data-timed name="reset_ns" id="duration_reset" aria-label="Reset duration in ns" type="number" step="any" min="0" inputmode="decimal" required value="500">
+                <label for="measurement">Readout</label>
+                <input name="measurement" id="measurement" aria-label="Readout error probability" type="number" step="any" min="0" max="0.5" inputmode="decimal" required value="0.001">
+                <input data-timed name="measurement_ns" id="duration_measurement" aria-label="Readout duration in ns" type="number" step="any" min="0" inputmode="decimal" required value="500">
+              </div>
+              <label id="fixedIdle" hidden>Idle probability per layer
+                <input name="idle" id="idle" type="number" step="any" min="0" max="0.5" inputmode="decimal" required value="0.001">
+              </label>
+              <details id="gateTimes">
+                <summary>Individual gate times</summary>
+                <small id="plannedGates"></small>
+                <small>Optional overrides in ns. Leave blank to use the 1Q or 2Q time above. A zero duration still applies the gate error.</small>
+                <div id="gateTimeFields" class="fields"></div>
+              </details>
+            </div>
+            <div id="noisePreview" aria-live="polite" aria-atomic="true"></div>
             <div class="fields border">
               <label><span id="shotLabel">Shots / basis</span><input name="shots" id="shots" type="number" min="1" max="1000000" inputmode="numeric" required value="10000"></label>
               <label>Seed<input name="seed" id="seed" type="number" min="0" max="4294967294" inputmode="numeric" required value="0"></label>
@@ -283,6 +309,9 @@
       <p>The PCM, data sites and syndrome roots stay fixed. Plan a circuit, then scroll through the actual gate layers. Basic and Boris offer three-round schedules. The routed protocols follow the contacts selected by SAT. Only compatible choices are available.</p>
       <h3>3 &nbsp; Analysis</h3>
       <p>Estimate the probability that any logical observable is wrong after final data readout. Compare decoders on the same shots by keeping the seed and noise fixed. Circuit distance uses a separate external result for each annotated circuit.</p>
+      <p><b>SD6</b> uses CX and a uniform probability. <b>SI1000</b> uses CZ and adds noise to other qubits during measurement and reset. Analysis counts the basis gates needed to run the same checks. See <a href="https://arxiv.org/pdf/2108.10457#page=4" target="_blank" rel="noopener noreferrer">Gidney et al., Tables 1–2</a>.</p>
+      <p><b>Custom</b> accepts error probabilities per operation. Enter durations in ns and one effective coherence time in µs. For a wait of t, idle error is 1 − exp(−t/T), using matching units. Parallel gates start together. A qubit finishing early waits for the rest of the layer. <a href="https://par.nsf.gov/servlets/purl/10383202#page=9" target="_blank" rel="noopener noreferrer">Surf-Stitch §5.1</a> describes this estimate. Switch off Auto idle for a fixed probability per layer. The supported range is 0–50% per channel, so SI1000 accepts p up to 0.1.</p>
+      <p><b>Noiseless</b> removes physical noise to check the ideal memory experiment.</p>
       <p><b>LUT</b> uses the full detector record. It adds probabilities for zero, one or two model events for each possible logical correction. A missing pattern receives no correction.</p>
       <p><b>LUT → BP + OSD-0</b> keeps every lookup hit and uses BP + OSD-0 only for missing patterns. Both modes score every shot. Adaptive Flag-Bridge uses its own lookup table.</p>
       <p>Changing a constraint clears dependent results. Returning to a completed step keeps everything until you edit it. Export before leaving the page to keep a copy.</p>

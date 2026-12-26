@@ -2,11 +2,17 @@
 // Measurement indices are absolute until Stim serialization. See also
 // scripts/frontier_memory.py for the reference CX and CZ constructions.
 import { indices, readout } from "./readout.js";
+import { fixedCustom, nativeGate, noiseLayers, timingStats, waits } from "./noise.js?v=timing1";
 
 const change = { X:"Z_ERROR", Y:"X_ERROR", Z:"X_ERROR" };
 export function memory(p, plan, axes, noise) {
   const { products, logicals } = readout(p, axes);
   const cz = plan.id === "geher";
+  const zBoundary = cz || nativeGate(noise)!=null;
+  // Custom retains the planned Gehér channels whether idle is timed or fixed.
+  // The native hardware presets specify their own channels.
+  const paperCZ = cz && (noise.model==null || noise.model==="custom");
+  const timing = timingStats(noise);
   const ops = [], lines = [], locations = {}, detectors = [], obs = [];
   const live = new Set(p.data);
   let count = 0, previous = null, ticks = 0;
@@ -15,9 +21,8 @@ export function memory(p, plan, axes, noise) {
     return "rec[" + (i-count) + "]";
   }).join(" ");
   function tick() { lines.push("TICK"); ticks++; }
-  function fault(op, key, q, t) {
+  function fault(op, key, q, t, rate=noise[key]) {
     locations[key] = (locations[key] ?? 0) + 1;
-    const rate = noise[key];
     if (!Number.isFinite(rate) || rate < 0 || rate > 0.5) throw Error("Noise probabilities must be between 0 and 0.5.");
     if (!rate) return;
     ops.push({op,q,t,rate});
@@ -26,21 +31,21 @@ export function memory(p, plan, axes, noise) {
   function reset(q, axis) {
     ops.push({op:"R",q});
     lines.push((axis === "Z" ? "R " : "R"+axis+" ") + q);
-    fault(cz ? "DEPOLARIZE1" : change[axis], "reset", q);
+    fault(paperCZ ? "DEPOLARIZE1" : change[axis], "reset", q);
   }
   function measure(q, axis) {
     const index = count++;
-    if (cz) {
+    if (paperCZ) {
       locations.measurement = (locations.measurement ?? 0)+1;
       lines.push("M("+noise.measurement+") "+q);
     } else {
       fault(change[axis], "measurement", q);
       lines.push((axis === "Z" ? "M " : "M"+axis+" ") + q);
     }
-    ops.push({op:"M",q,index,axis,flip:cz ? noise.measurement : 0});
+    ops.push({op:"M",q,index,axis,flip:paperCZ ? noise.measurement : 0});
     // The paper also depolarizes a wire after measurement. The release
     // makes that channel unobservable, but it is included in the export.
-    if (cz) fault("DEPOLARIZE1","single_qubit",q);
+    if (paperCZ) fault("DEPOLARIZE1","single_qubit",q);
     return index;
   }
   function gate(op,q,t) {
@@ -53,23 +58,29 @@ export function memory(p, plan, axes, noise) {
     lines.push("DETECTOR "+record(ids));
     detectors.push({ids,kind});
   }
+  function finishLayer(layer,order=live) {
+    for (const {q,key,rate} of waits(layer,order,noise,timing)) fault("DEPOLARIZE1",key,q,undefined,rate);
+  }
   function rotate() {
-    if (!cz || /^Z+$/.test(axes)) return;
-    const wait = [];
+    if (!zBoundary || /^Z+$/.test(axes)) return;
+    const layer=[];
     p.data.forEach((q,j) => {
-      if (axes[j] === "Z") wait.push(q);
-      else gate(axes[j] === "X" ? "H" : "H_YZ",q);
+      if (axes[j]==="Z") return;
+      const op=axes[j]==="X" ? "H" : "H_YZ";
+      gate(op,q);
+      layer.push({op,q});
     });
-    for (const q of wait) fault("DEPOLARIZE1","idle",q);
+    finishLayer(layer,p.data);
     tick();
   }
-  p.data.forEach((q,j) => reset(q,cz ? "Z" : axes[j]));
+  p.data.forEach((q,j) => reset(q,zBoundary ? "Z" : axes[j]));
+  finishLayer(p.data.map(q=>({op:"R",q})));
   tick();
   rotate();
   for (const layers of plan.rounds) {
     const readings = p.routes.map(() => [new Map(), new Map()]);
-    for (const layer of layers) {
-      const active = new Set();
+    for (const layer of noiseLayers(layers,noise)) {
+      let physical=false;
       const first = count;
       for (const {op, q, target, row, pass} of layer) {
         if (op.startsWith("IF_")) {
@@ -82,7 +93,7 @@ export function memory(p, plan, axes, noise) {
           ops.push({op:"FRAME",axis,ids,q});
           continue;
         }
-        active.add(q);
+        physical=true;
         if (op.startsWith("R")) {
           reset(q, op[1] || "Z");
           live.add(q);
@@ -93,17 +104,11 @@ export function memory(p, plan, axes, noise) {
           live.delete(q);
         } else {
           gate(op,q,target);
-          if (target != null) active.add(target);
         }
       }
-      if (cz && !active.size) continue;
-      if (noise.idle) {
-        for (const q of [...live].sort((a,b) => a-b)) if (!active.has(q)) fault("DEPOLARIZE1","idle",q);
-      } else {
-        let n = live.size;
-        for (const q of active) if (live.has(q)) n--;
-        locations.idle = (locations.idle ?? 0) + n;
-      }
+      // Legacy fixed-rate CX exports counted a frame-only layer as an idle tick.
+      if (!physical && (cz || !fixedCustom(noise))) continue;
+      finishLayer(layer);
       tick();
     }
     const now = [], last = [];
@@ -134,7 +139,9 @@ export function memory(p, plan, axes, noise) {
     previous = cz ? last : now;
   }
   rotate();
-  const data = p.data.map((q,i) => measure(q,cz ? "Z" : axes[i]));
+  const data = p.data.map((q,i) => measure(q,zBoundary ? "Z" : axes[i]));
+  live.clear();
+  finishLayer(p.data.map(q=>({op:"M",q})));
   const final = x => indices(x).map(j => data[j]);
   for (const [mask, support] of products) {
     detector(indices(mask).flatMap(i => previous[i]).concat(final(support)),"final");
@@ -147,7 +154,7 @@ export function memory(p, plan, axes, noise) {
   if (locations.two_qubit !== plan.stats.pairs || count !== plan.stats.reads+p.n) {
     throw Error("Analysis does not match the chosen circuit.");
   }
-  return { ops, lines, locations, detectors, obs, count, ticks, axes };
+  return { ops, lines, locations, detectors, obs, count, ticks, axes, timing };
 }
 
 export function stimText(experiment) {
