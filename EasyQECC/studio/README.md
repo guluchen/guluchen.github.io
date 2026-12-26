@@ -4,9 +4,26 @@
 
 Studio searches for a parity-check matrix (PCM) and a placement on a connectivity graph. You can then plan syndrome extraction and compare logical error rates on the same circuit. The browser and the terminal runner use the same WebAssembly solver. Your graph and results stay on your machine.
 
+## Try all four methods on the 5 × 5 grid
+
+Select a method and press **Synthesize PCM**. Each link opens the same form with that method selected. The solver chooses the rows, sites and routes from scratch. It starts at the size shown and tries larger sizes when needed.
+
+| Method | Minimum n | CSS checks only | Distinct ancillas | Maximum bridges per check | Maximum weight |
+| --- | ---: | --- | --- | ---: | ---: |
+| [Direct](https://guluchen.github.io/EasyQECC/studio/?method=direct) | 9 | Yes | Yes | 0 | n |
+| [Bridge](https://guluchen.github.io/EasyQECC/studio/?method=bridge) | 6 | No | No | 1 | n |
+| [Tangled](https://guluchen.github.io/EasyQECC/studio/?method=tangled) | 5 | No | No | 0 | n |
+| [Mixed](https://guluchen.github.io/EasyQECC/studio/?method=mixed) | 7 | No | No | 4 | 4 |
+
+Each search uses k ≥ 1, d ≥ 3, zero flags, 30 seconds and at most 1,000 SAT models per size. It stops at the first accepted solution. The presets illustrate different geometry choices. To compare runtimes under identical constraints, enter matching values for all methods.
+
+Switching methods preserves your edits. **Restore 5 × 5 defaults** restores the selected method's settings. Other graphs keep the general search defaults.
+
+For Direct with CSS checks and distinct ancillas, small-chip searches at d ≥ 3 can reject some short logical errors during SAT. The solver looks for a pair of anticommuting logical operators. Single-qubit errors with equal syndromes must have the same commutation signs with that pair. It permits degenerate stabilizers and does not require a check to use every neighbor. The full distance check still runs on candidates.
+
 ## Try the five-qubit code
 
-**Run Bridge demo** starts a live SAT search. The preset gives the solver a 5 × 5 grid, a minimum of five data qubits, k ≥ 1 and d ≥ 3. It allows one bridge per check and shares ancillas between checks. CSS checks are optional. There are zero extra flags and the search budget is ten seconds per size. SAT chooses the matrix, data sites and measurement routes.
+**Run 5-qubit demo** starts a live SAT search. The preset gives the solver a 5 × 5 grid, a minimum of five data qubits, k ≥ 1 and d ≥ 3. It allows one bridge per check and shares ancillas between checks. CSS checks are optional. There are zero extra flags and the search budget is ten seconds per size. SAT chooses the matrix, data sites and measurement routes.
 
 In a test run, the solver found a non-CSS `[[5,1,3]]` code with four Bridge checks on seven physical sites. A split blue and orange circle marks a qubit that measures one check and acts as a bridge for another. Select a matrix row to see the roles for that check. Choose **Extraction → Plan circuit → Analysis → Estimate LER** to continue. The displayed code distance applies to the PCM. Circuit distance requires a separate check.
 

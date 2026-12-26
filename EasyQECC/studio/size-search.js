@@ -1,5 +1,19 @@
 import { workerTask } from "../worker-task.js?v=20261223-placement1";
 
+// Only form fields vary. Neither the PCM nor its layout is supplied.
+const gridInputs = {
+  direct: {n:9, css:true, distinct:true},
+  bridge: {n:6},
+  tangled: {n:5},
+  mixed: {n:7, extra:4, weight:4},
+};
+export function searchDefaults(method, grid) {
+  const values={n:9,css:false,distinct:false,extra:1,weight:"",time:30,
+    kMin:1,dMin:3,flags:0,models:1000,solutions:1,fixedSize:false};
+  if(grid) Object.assign(values,gridInputs[method]);
+  return {...values,m:values.n-values.kMin};
+}
+
 // The demo supplies only ordinary inputs. SAT still selects every row and site.
 export const bridgeExample={
   graph:"grid-5x5",n:5,k_min:1,css:false,distinct_ancilla:false,
