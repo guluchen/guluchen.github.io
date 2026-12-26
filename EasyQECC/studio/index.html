@@ -13,7 +13,7 @@
       location.replace("../" + location.search + location.hash);
     }
   </script>
-  <script type="module" src="./app.js?v=constraints1"></script>
+  <script type="module" src="./app.js?v=griddefaults1"></script>
 </head>
 <body>
   <header class="mast"><div class="wrap top">
@@ -43,7 +43,7 @@
     <div class="heading">
       <div><h1 id="title" tabindex="-1">PCM &amp; placement</h1>
         <p id="intro">Design a parity-check matrix for a hardware graph or place an existing code.</p></div>
-      <button class="demo" id="bridgeDemo" type="button" disabled><span data-icon="play"></span>Run Bridge demo<span>5 × 5 · n = 5</span></button>
+      <button class="demo" id="bridgeDemo" type="button" disabled><span data-icon="play"></span>Run 5-qubit demo<span>5 × 5 · Bridge</span></button>
       <div class="context" id="context" hidden></div>
     </div>
     <noscript>Enable JavaScript to run EasyQECC in this browser.</noscript>
@@ -65,6 +65,7 @@
                 <legend>Measurement geometry</legend>
                 <div class="method-grid" id="methods"></div>
                 <small id="methodInfo"></small>
+                <button class="mini" id="resetSearch" type="button" hidden><span data-icon="reset"></span>Restore 5 × 5 defaults</button>
               </fieldset>
             </div>
             <div id="knownCode" class="stack" hidden>
@@ -264,6 +265,7 @@
       <p>Pick a chip and set minimum values for <var>n</var>, <var>k</var> and <var>d</var>. Each size gets its own time and model budget. SAT chooses sites and Pauli rows together, using <var>m</var> = <var>n</var> − <var>k</var><sub>min</sub> checks. Actual <var>k</var> is <var>n</var> minus the binary stabilizer rank. The browser checks code distance using the exact Pauli search.</p>
       <p>The search skips sizes below the quantum Singleton bound, then increases <var>n</var> by one until a size succeeds or the graph runs out of room for data, ancillas and flags. Open the size history for individual outcomes. Earlier timeouts leave the smallest feasible size unknown. For a single size, enable <b>Use fixed n and m</b> in Search options.</p>
       <p>Direct uses one syndrome site. Bridge allows a connected group. Tangled allows a pair of sites sharing two data qubits. Mixed can choose independently for each row. All four allow direct checks.</p>
+      <p>On the 5 × 5 grid, choosing a method sets a starting size and search options. Edited values stay in place when you switch methods. Select <b>Restore 5 × 5 defaults</b> to start fresh with the current method.</p>
       <p>The <a href="?demo=bridge" target="_blank" rel="noopener noreferrer">Bridge demo</a> starts a live search on a 5 × 5 grid with minimum <var>n</var> = 5, <var>k</var> ≥ 1, <var>d</var> ≥ 3, one optional bridge per check and shared ancillas. CSS checks are optional. It supplies no PCM or data sites. Select a check in the resulting matrix to inspect its contacts.</p>
       <p>For longer runs, choose <b>Search options → Save search settings</b> and follow the <a href="https://github.com/guluchen/guluchen.github.io/tree/main/EasyQECC/studio#run-a-search-locally" target="_blank" rel="noopener noreferrer">GitHub instructions</a>. Use <b>Open placement</b> to bring a result back here.</p>
       <p>Use Place PCM for a bundled matrix or your own Pauli strings. A placement alone does not establish its code distance. The workspace menu also opens a saved placement from this interface.</p>

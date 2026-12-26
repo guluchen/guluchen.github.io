@@ -7,10 +7,10 @@ import { $, all, el, icon, icons, routeIcon, show, enableGroup, download, saveJS
 import { network } from "./graph.js?v=range1";
 import { summary, matrix, references, circuitView, showAnalysis } from "./views.js";
 import { importPlacement } from "./project.js?v=range1";
-import { sizeRange, rangeProblem, searchSizes, attemptLabels, bridgeExample, solverAttempt } from "./size-search.js?v=constraints1";
+import { sizeRange, rangeProblem, searchSizes, attemptLabels, bridgeExample, solverAttempt, searchDefaults } from "./size-search.js?v=griddefaults1";
 
 const site=document.documentElement.dataset, catalogue=site.catalog==="true";
-const solveURL=new URL("../"+site.worker+"?v=range1",import.meta.url);
+const solveURL=new URL("../"+site.worker+"?v=griddefaults1",import.meta.url);
 const analysisURL=new URL("./analysis-worker.js?v=studio1",import.meta.url);
 const forms=["","synthesis","extraction","analysis"];
 const titles=["","PCM & placement","Syndrome extraction","Analysis"];
@@ -231,6 +231,24 @@ async function job(label, work, {reveal=false}={}) {
 }
 $("cancel").onclick=()=>busy?.abort();
 
+// New choices update untouched fields only. A user can still keep the
+// same n, weight limit, or other constraints across several methods.
+const editedInputs=new Set();
+const gridSynthesis=()=>synthesizing() && hardware?.graph.id==="grid-5x5";
+function applyDefaults() {
+  const values=searchDefaults(selectedMethod(),gridSynthesis());
+  for(const [id,value] of Object.entries(values)) {
+    if(editedInputs.has(id)) continue;
+    if(typeof value==="boolean") $(id).checked=value;
+    else $(id).value=value;
+  }
+}
+$("resetSearch").onclick=()=>{
+  if(busy || !gridSynthesis()) return;
+  editedInputs.clear();
+  clearCode(); notice(""); applyDefaults(); updateForm(); render();
+};
+
 function updateForm() {
   const synth=synthesizing(), method=selectedMethod();
   const auto=!synth && $("matrix").value===automatic;
@@ -246,7 +264,13 @@ function updateForm() {
   enableGroup("mField",synth && !increasing());
   $("nLabel").textContent=increasing() ? "Min. data" : "Data qubits";
   $("timeLabel").textContent=increasing() ? "Seconds per n" : "Time limit (s)";
-  $("methodInfo").textContent=info[method];
+  const cap=$("weight").value;
+  const details=[];
+  if($("css").checked) details.push("CSS checks only");
+  if($("distinct").checked) details.push("Distinct ancillas");
+  if(cap) details.push("Max. weight "+cap);
+  $("methodInfo").textContent=info[method]+(details.length ? " "+details.join(" · ")+".":"");
+  show("resetSearch",gridSynthesis() && (editedInputs.size>0 || $("n").valueAsNumber!==searchDefaults(method,true).n));
   $("css").parentElement.hidden=!synth && !auto;
   $("css").disabled=!synth && !auto;
   for (const label of all(".synth-only")) { label.hidden=!synth; label.querySelector("input").disabled=!synth; }
@@ -364,7 +388,9 @@ async function runBridgeDemo() {
   const form=$("synthesis");
   form.elements.task.value="synth";
   form.elements.method.value=example.synth.method;
+  editedInputs.clear();
   $("fixedSize").checked=false;
+  $("m").value=example.n-example.k_min;
   $("css").checked=example.css;
   $("distinct").checked=example.distinct_ancilla;
   const settings={n:example.n,kMin:example.k_min,dMin:example.synth.d_min,
@@ -530,6 +556,7 @@ function installGraph(hw,label) {
     sel.querySelector('option[value="custom"]').textContent=label;
   } else sel.querySelector('option[value="custom"]')?.remove();
   sel.value=hw.graph.id; check=siteIndex=null;
+  applyDefaults(); updateForm();
 }
 function chooseGraph(id) {
   const entry=graphs.find(g=>g.id===id);
@@ -548,6 +575,16 @@ function chooseGraph(id) {
 $("graph").onchange=()=>chooseGraph($("graph").value);
 $("synthesis").oninput=e=>{
   if(busy || ["graph","matrixFile"].includes(e.target.id)) return;
+  const {name,id}=e.target;
+  if(name==="method" || name==="task") applyDefaults();
+  else if(Object.hasOwn(searchDefaults(selectedMethod(),gridSynthesis()),id)) {
+    editedInputs.add(id);
+    if(id==="fixedSize" && $("fixedSize").checked) {
+      editedInputs.add("n");
+      if(!editedInputs.has("m")) $("m").value=Math.max(1,$n("n")-$n("kMin"));
+      editedInputs.add("m");
+    }
+  }
   notice(""); clearCode();
   updateForm(); render();
 };
@@ -655,6 +692,8 @@ async function init() {
   graphMenu();
   const params=new URLSearchParams(location.search);
   if(params.get("demo")==="bridge") return runBridgeDemo();
+  const method=params.get("method");
+  if(methods.includes(method)) $("synthesis").elements.method.value=method;
   const desired=params.get("graph");
   await chooseGraph(graphs.some(g=>g.id===desired) ? desired : "grid-5x5");
 }
