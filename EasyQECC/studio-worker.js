@@ -7,7 +7,7 @@ import init, {
   runSolve,
   cancelSolve,
   parseGraphEl,
-} from "./studio/pkg/easyqecc_wasm.js?v=range1";
+} from "./studio/pkg/easyqecc_wasm.js?v=sharing1";
 
 /** From `worker.js?v=…` so the wasm binary URL can be cache-busted with the page. */
 const ASSET_V = new URL(import.meta.url).searchParams.get("v") || "0";
@@ -187,7 +187,15 @@ self.onmessage = async (ev) => {
       // Bundled IDs and pasted matrices always use the Rust placement path.
       if (req.mode === "place" && (req.matrix === "qecchallenge:auto" ||
           (req.bridge_qubits && req.matrix === "9-3-3" && !req.matrix_text))) {
-        const { findBestPcm } = await import("./auto-pcm.js?v=20261223-placement1");
+        if (req.max_shared_ancilla!=null) {
+          const limit=req.max_shared_ancilla;
+          if (!Number.isInteger(limit) || limit<0 || limit>255 ||
+              (req.distinct_ancilla!=null && req.distinct_ancilla!==(limit===0))) {
+            throw Error("Invalid ancilla sharing settings.");
+          }
+          req.distinct_ancilla=limit===0;
+        }
+        const { findBestPcm } = await import("./auto-pcm.js?v=sharing1");
         const graph = JSON.parse(parseGraphEl(req.graph, req.el));
         const result = await findBestPcm(graph, req, {
           assetVersion: ASSET_V,

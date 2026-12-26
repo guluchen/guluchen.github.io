@@ -6,14 +6,18 @@ Studio searches for a parity-check matrix (PCM) and a placement on a connectivit
 
 ## Try all four methods on the 5 × 5 grid
 
-Select a method and press **Synthesize PCM**. Each link opens the same form with that method selected. The solver chooses the rows, sites and routes from scratch. It starts at the size shown and tries larger sizes when needed.
+**Max shared ancilla** defaults to **0** for every method, including Place PCM. Each physical ancilla or flag can serve one check. Enter **1** for up to two checks per site, **2** for three, and so on. The same cap applies to syndrome roots, all bridge sites, both Tangled readouts and flags. Each check counts once, even when it is measured repeatedly. Data sites remain separate. Flags cannot double as measurement sites.
 
-| Method | Minimum n | CSS checks only | Distinct ancillas | Maximum bridges per check | Maximum weight |
+The solver keeps the limit at every size, even after a timeout. Results show the number of shared sites and the largest number of checks on one site. Once a placement is selected, changing circuit options does not move these sites.
+
+Select a method and press **Synthesize PCM**. For the shared examples in the table, first choose **5 × 5 example** below the sharing field. This sets the displayed limit for the example. Without that step, non-Direct searches can take much longer or run out of space. Each link opens the same form with that method selected. The solver chooses the rows, sites and routes from scratch. It starts at the size shown and tries larger sizes when needed.
+
+| Method | Minimum n | CSS checks only | Example sharing limit | Maximum bridges per check | Maximum weight |
 | --- | ---: | --- | --- | ---: | ---: |
-| [Direct](https://guluchen.github.io/EasyQECC/studio/?method=direct) | 9 | Yes | Yes | 0 | n |
-| [Bridge](https://guluchen.github.io/EasyQECC/studio/?method=bridge) | 6 | No | No | 1 | n |
-| [Tangled](https://guluchen.github.io/EasyQECC/studio/?method=tangled) | 5 | No | No | 0 | n |
-| [Mixed](https://guluchen.github.io/EasyQECC/studio/?method=mixed) | 7 | No | No | 4 | 4 |
+| [Direct](https://guluchen.github.io/EasyQECC/studio/?method=direct) | 9 | Yes | 0 | 0 | n |
+| [Bridge](https://guluchen.github.io/EasyQECC/studio/?method=bridge) | 6 | No | 4 | 1 | n |
+| [Tangled](https://guluchen.github.io/EasyQECC/studio/?method=tangled) | 5 | No | 3 | 0 | n |
+| [Mixed](https://guluchen.github.io/EasyQECC/studio/?method=mixed) | 7 | No | 5 | 4 | 4 |
 
 Each search uses k ≥ 1, d ≥ 3, zero flags, 30 seconds and at most 1,000 SAT models per size. It stops at the first accepted solution. The presets illustrate different geometry choices. To compare runtimes under identical constraints, enter matching values for all methods.
 
@@ -48,7 +52,7 @@ All shots count toward LER. A hit can also fail if the most likely logical mask 
 
 ## Try the five-qubit code
 
-**Run 5-qubit demo** starts a live SAT search. The preset gives the solver a 5 × 5 grid, a minimum of five data qubits, k ≥ 1 and d ≥ 3. It allows one bridge per check and shares ancillas between checks. CSS checks are optional. There are zero extra flags and the search budget is ten seconds per size. SAT chooses the matrix, data sites and measurement routes.
+**Run 5-qubit demo** starts a live SAT search. The preset gives the solver a 5 × 5 grid, a minimum of five data qubits, k ≥ 1 and d ≥ 3. It allows one bridge per check and sets **Max shared ancilla** to **3**, so up to four checks can use a site. CSS checks are optional. There are zero extra flags and the search budget is ten seconds per size. SAT chooses the matrix, data sites and measurement routes.
 
 In a test run, the solver found a non-CSS `[[5,1,3]]` code with four Bridge checks on seven physical sites. A split blue and orange circle marks a qubit that measures one check and acts as a bridge for another. Select a matrix row to see the roles for that check. Choose **Extraction → Plan circuit → Analysis → Estimate LER** to continue. The displayed code distance applies to the PCM. Circuit distance requires a separate check.
 
@@ -63,7 +67,7 @@ git sparse-checkout set EasyQECC
 node EasyQECC/studio/synth.mjs --bridge-demo > placement.json
 ```
 
-To run your own search, select **Synthesize** in Studio, choose a graph, set **Seconds per n** and choose **Search options → Save search settings**. The file includes the graph and search parameters. Save it as `search.json` in the checkout and run the following command.
+To run your own search, select **Synthesize** in Studio, choose a graph, set **Seconds per n** and choose **Search options → Save search settings**. The file includes the graph and search parameters. The integer `request.max_shared_ancilla` ranges from 0 to 255. Older files with `distinct_ancilla: true` still require disjoint sites. An explicit legacy `false` preserves unrestricted sharing. Save it as `search.json` in the checkout and run the following command.
 
 ```sh
 node EasyQECC/studio/synth.mjs search.json > placement.json

@@ -16,17 +16,18 @@ export function eligibleMatrices(index, graph, request) {
   const available = Array.from({ length: maximum + 1 }, (_, threshold) =>
     degrees.filter((degree) => degree >= threshold).length
   );
-  // Each check needs its data neighbors and flags. In distinct mode the
-  // high-degree checks also need separate vertices at each degree threshold.
+  // Count slots, including flags shared by different subsets of checks.
+  const capacity = 1 + (request.max_shared_ancilla ?? (request.distinct_ancilla ? 0 : Infinity));
   return index.filter((code) => {
-    const ancillas = request.distinct_ancilla ? code.m : 1;
+    const ancillas = Math.max(1, Math.ceil(code.m / capacity));
+    const flagSites = Math.max(flags, Math.ceil(code.m * flags / capacity));
     return code.k >= (request.auto_k_min ?? 1)
       && code.d >= (request.auto_d_min ?? 1)
-      && code.n + ancillas * (1 + flags) <= graph.n_vertices
+      && code.n + ancillas + flagSites <= graph.n_vertices
       && code.weight + flags <= maximum
       && (!request.css || code.type === "CSS")
-      && (!request.distinct_ancilla || code.checksAtLeast.every(
-        (count, i) => count <= (available[i + 1 + flags] ?? 0)
+      && (capacity >= code.m || code.checksAtLeast.every(
+        (count, i) => count <= capacity * (available[i + 1 + flags] ?? 0)
       ));
   });
 }
@@ -115,7 +116,7 @@ export async function findBestPcm(graph, request, { assetVersion, solve, report,
   if (request.bridge_qubits) {
     // A shared connected group need not satisfy the direct-center degree,
     // Tanner planarity, or pairwise common-neighbor bounds.
-    const { findBridgePcm } = await import("./bridge-auto.js?v=20261223-placement1");
+    const { findBridgePcm } = await import("./bridge-auto.js?v=sharing1");
     return findBridgePcm(graph, request, {
       assetVersion, report, createSolver, auto: request.matrix === AUTO_PCM,
       planar: await hasPrecomputedPlanarity(request),

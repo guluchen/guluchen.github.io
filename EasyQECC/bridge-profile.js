@@ -1,6 +1,6 @@
 // Verified [[9,3,3]] program. Its wire numbers are logical slots, never
 // hardware IDs. Match every required edge, including all possible probes.
-import { layoutForRoutes } from "./bridge-placement.js?v=20261223-placement1";
+import { layoutForRoutes } from "./bridge-placement.js?v=sharing1";
 
 let cached;
 export async function bridgeProgram(signal) {
@@ -25,7 +25,8 @@ export async function bridgeProgram(signal) {
 }
 
 export function profileLayout(hw, pcm, request, program, deadline = Infinity) {
-  if (request.distinct_ancilla || request.flags_per_ancilla || request.css ||
+  if ((request.max_shared_ancilla != null && request.max_shared_ancilla + 1 < pcm.m) ||
+      request.distinct_ancilla || request.flags_per_ancilla || request.css ||
       !program.controllers[request.bridge_qubits] || program.rows.join() !== pcm.rows.join()) return null;
   const n = pcm.n;
   const tests = Object.values(program.tests).filter(t => t.flags <= request.bridge_qubits);

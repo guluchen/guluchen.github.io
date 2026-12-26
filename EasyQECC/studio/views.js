@@ -1,5 +1,5 @@
 import { $, button, el, icon, metric, note, number, pill, rate, show, svg } from "./ui.js";
-import { codeLabel, kinds, title } from "./pcm.js?v=mixed1";
+import { codeLabel, kinds, title, sharingUsage } from "./pcm.js?v=sharing1";
 import { decoders } from "./decode.js?v=lutbp1";
 import { papers } from "./planner.js?v=mixed1";
 
@@ -24,6 +24,12 @@ export function summary(candidates,index,report,select) {
   info.append(el("span","",count));
   const s=report?.synth;
   if (s) info.append(el("span","",number(s.stats.trials)+(s.stats.trials===1 ? " SAT model · " : " SAT models · ")+(s.elapsed_ms/1000).toFixed(2)+" s"));
+  const {shared,peak}=sharingUsage(p);
+  const usage=el("span","",shared ?
+    shared+" shared "+(shared===1 ? "site" : "sites")+" · Peak use "+peak+" checks per site" :
+    "No shared ancillas or flags");
+  usage.id="sharingUsage";
+  info.append(usage);
   $("result").replaceChildren(row,m,info);
   if (p.distance_check==="imported") $("result").append(note("Code distance is reported by the imported file and has not been rechecked."));
   if (s && s.method !== "direct" && kinds(p).every(k => k === "direct")) {

@@ -2,13 +2,13 @@ import { workerTask } from "../worker-task.js?v=20261223-placement1";
 
 // Only form fields vary. Neither the PCM nor its layout is supplied.
 const gridInputs = {
-  direct: {n:9, css:true, distinct:true},
+  direct: {n:9, css:true},
   bridge: {n:6},
   tangled: {n:5},
   mixed: {n:7, extra:4, weight:4},
 };
 export function searchDefaults(method, grid) {
-  const values={n:9,css:false,distinct:false,extra:1,weight:"",time:30,
+  const values={n:9,css:false,maxSharedAncilla:0,extra:1,weight:"",time:30,
     kMin:1,dMin:3,flags:0,models:1000,solutions:1,fixedSize:false};
   if(grid) Object.assign(values,gridInputs[method]);
   return {...values,m:values.n-values.kMin};
@@ -16,13 +16,14 @@ export function searchDefaults(method, grid) {
 
 // The demo supplies only ordinary inputs. SAT still selects every row and site.
 export const bridgeExample={
-  graph:"grid-5x5",n:5,k_min:1,css:false,distinct_ancilla:false,
+  graph:"grid-5x5",n:5,k_min:1,css:false,max_shared_ancilla:3,
   bridge_qubits:1,flags_per_ancilla:0,timeout_secs:10,mode:"synth",
   synth:{method:"bridge",d_min:3,solutions:1,models:1000,max_weight:null},
 };
 
 export function sizeRange(hw, req) {
   const k=req.k_min, flags=req.flags_per_ancilla;
+  const capacity=1+(req.max_shared_ancilla ?? (req.distinct_ancilla===false ? 255 : 0));
   // Every occupied site needs an edge. Include optional edges in this upper
   // bound even if some of them cannot be activated together.
   const degrees=hw.adj.map(row=>row.length).filter(Boolean).sort((a,b)=>b-a);
@@ -31,8 +32,10 @@ export function sizeRange(hw, req) {
   for (const degree of degrees) contacts.push(contacts.at(-1)+degree);
   let max=0;
   for (let n=k+1;n<degrees.length;n++) {
-    const roots=req.distinct_ancilla ? n-k : 1;
-    const helpers=degrees.length-n-roots*flags;
+    const rows=n-k, roots=Math.ceil(rows/capacity);
+    // A row needs distinct flags, but different rows can share subsets.
+    const flagSites=Math.max(flags,Math.ceil(rows*flags/capacity));
+    const helpers=degrees.length-n-flagSites;
     // All data need a control edge. Allow every remaining site to help,
     // including optional bridges or the second readout of a tangled check.
     if (roots>eligible || helpers<roots || contacts[helpers]<n) break;

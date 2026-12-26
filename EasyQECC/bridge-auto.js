@@ -1,7 +1,7 @@
 import {
   hardware, readMatrix, bridgeBounds, fitsBridgeBudget, solveBridge, compactLayout, searchGroups, bridgeTimeout,
-} from "./bridge-placement.js?v=20261223-placement1";
-import { bridgeProgram, profileLayout } from "./bridge-profile.js?v=20261223-placement1";
+} from "./bridge-placement.js?v=sharing1";
+import { bridgeProgram, profileLayout } from "./bridge-profile.js?v=sharing1";
 
 const score = code => (code.k * code.d ** 2 / code.n).toFixed(3);
 const rank = (a, b) => b.k * b.d ** 2 * a.n - a.k * a.d ** 2 * b.n || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
@@ -63,8 +63,9 @@ export async function findBridgePcm(graph, req, { assetVersion, createSolver, re
 
   try {
     const bounds = bridgeBounds(hw, req, deadline);
-    status("Bridge placement · up to " + extra + " extra per check · " +
-      (req.distinct_ancilla ? "disjoint groups" : "reuse after reset") +
+    const sharing = req.distinct_ancilla ? "disjoint groups" :
+      req.max_shared_ancilla == null ? "reuse after reset" : "up to " + (1 + req.max_shared_ancilla) + " checks per site";
+    status("Bridge placement · up to " + extra + " extra per check · " + sharing +
       " · " + phi + (req.distinct_ancilla ? " dedicated" : " reusable") + " flags per check · maximum support " + bounds.max);
     let candidates;
     if (auto) {
@@ -88,7 +89,7 @@ export async function findBridgePcm(graph, req, { assetVersion, createSolver, re
       const pcm = await load({ id });
       if (req.css && !pcm.css) return done("none", "This PCM is not CSS. Clear CSS stabilizers to use it.");
       if (planar && req.distinct_ancilla && id === "9-3-3") {
-        return done("none", "The [[9,3,3]] Tanner graph is nonplanar. Clear Distinct ancillas to allow reuse on this planar chip.");
+        return done("none", "The [[9,3,3]] Tanner graph is nonplanar. Allow ancilla sharing to try a placement on this planar chip.");
       }
       const checksAtLeast = Array.from({ length: pcm.weight }, (_, j) => pcm.support.filter(s => s.length > j).length);
       if (!fitsBridgeBudget({ ...pcm, checksAtLeast }, hw, bounds, req)) {
@@ -99,7 +100,8 @@ export async function findBridgePcm(graph, req, { assetVersion, createSolver, re
 
     let profileUnavailable = false;
     async function shortcut(code, pcm) {
-      if (req.distinct_ancilla || phi) return null;
+      // Compact controllers can use a common helper on every check.
+      if (req.distinct_ancilla || phi || (req.max_shared_ancilla != null && req.max_shared_ancilla + 1 < pcm.m)) return null;
       if (code.id === "9-3-3" && !profileUnavailable) {
         const program = await bridgeProgram(controller.signal).catch(error => {
           if (controller.signal.aborted) throw error;

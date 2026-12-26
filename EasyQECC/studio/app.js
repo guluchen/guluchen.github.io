@@ -1,16 +1,16 @@
 import { workerTask } from "../worker-task.js?v=20261223-placement1";
 import { defaults } from "../memory-noise.js?v=20261223-placement1";
-import { kinds, title, codeLabel, methods, candidates, graphInfo, noResult } from "./pcm.js?v=mixed1";
+import { kinds, title, codeLabel, methods, candidates, graphInfo, noResult } from "./pcm.js?v=sharing1";
 import { makePlan, protocols } from "./planner.js?v=mixed1";
 import { physicalRates, acceptDistance } from "./analysis.js?v=lutbp1";
 import { $, all, el, icon, icons, routeIcon, show, enableGroup, download, saveJSON, basename, pill, options, number } from "./ui.js";
 import { network } from "./graph.js?v=range1";
-import { summary, matrix, references, circuitView, showAnalysis } from "./views.js?v=lutbp1";
-import { importPlacement } from "./project.js?v=mixed1";
-import { sizeRange, rangeProblem, searchSizes, attemptLabels, bridgeExample, solverAttempt, searchDefaults } from "./size-search.js?v=griddefaults1";
+import { summary, matrix, references, circuitView, showAnalysis } from "./views.js?v=sharing1";
+import { importPlacement } from "./project.js?v=sharing1";
+import { sizeRange, rangeProblem, searchSizes, attemptLabels, bridgeExample, solverAttempt, searchDefaults } from "./size-search.js?v=sharing1";
 
 const site=document.documentElement.dataset, catalogue=site.catalog==="true";
-const solveURL=new URL("../"+site.worker+"?v=griddefaults1",import.meta.url);
+const solveURL=new URL("../"+site.worker+"?v=sharing1",import.meta.url);
 const analysisURL=new URL("./analysis-worker.js?v=lutbp1",import.meta.url);
 const forms=["","synthesis","extraction","analysis"];
 const titles=["","PCM & placement","Syndrome extraction","Analysis"];
@@ -257,6 +257,30 @@ $("resetSearch").onclick=()=>{
   clearCode(); notice(""); applyDefaults(); updateForm(); render();
 };
 
+// Only an explicit click on this shortcut changes the sharing limit.
+$("exampleSharing").onclick=()=>{
+  const field=$("maxSharedAncilla");
+  field.value=$("exampleSharing").dataset.limit;
+  field.dispatchEvent(new Event("input",{bubbles:true}));
+  field.focus();
+};
+function sharingHint(method) {
+  const limit=$n("maxSharedAncilla"), valid=$("maxSharedAncilla").validity.valid;
+  $("sharingHint").textContent=!valid ? "Enter a whole number from 0 to 255." :
+    (limit===0 ? "No sharing. Set 1 to allow two checks per site." :
+      "Up to "+(limit+1)+" checks per site. Set 0 to disable sharing.")+
+    " Includes bridges, Tangled pairs and flags.";
+  const button=$("exampleSharing");
+  const demo={bridge:4,tangled:3,mixed:5}[method];
+  const offer=gridSynthesis() && demo && limit===0 && !editedInputs.size &&
+    $n("n")===searchDefaults(method,true).n;
+  show("exampleSharing",!!offer);
+  if(offer) {
+    button.dataset.limit=demo;
+    button.textContent="5 × 5 example · Set max to "+demo;
+  }
+}
+
 function updateForm() {
   const synth=synthesizing(), method=selectedMethod();
   const auto=!synth && $("matrix").value===automatic;
@@ -275,11 +299,11 @@ function updateForm() {
   const cap=$("weight").value;
   const details=[];
   if($("css").checked) details.push("CSS checks only");
-  if($("distinct").checked) details.push("Distinct ancillas");
+  sharingHint(method);
   if(cap) details.push("Max. weight "+cap);
   $("methodInfo").textContent=info[method]+(details.length ? " "+details.join(" · ")+".":"");
   show("resetSearch",gridSynthesis() && (editedInputs.size>0 || $("n").valueAsNumber!==searchDefaults(method,true).n));
-  $("css").parentElement.hidden=!synth && !auto;
+  show("cssField",synth || auto);
   $("css").disabled=!synth && !auto;
   for (const label of all(".synth-only")) { label.hidden=!synth; label.querySelector("input").disabled=!synth; }
   $("dMin").min=synth ? "2" : "1";
@@ -289,11 +313,11 @@ function updateForm() {
 
 function sizeInputs() {
   return {n:$n("n"),k_min:$n("kMin"),synth:{d_min:$n("dMin")},
-    distinct_ancilla:$("distinct").checked, flags_per_ancilla:$n("flags")};
+    max_shared_ancilla:$n("maxSharedAncilla"), flags_per_ancilla:$n("flags")};
 }
 function sizeHint() {
   const visible=step===1 && !imported && hardware && increasing() &&
-    ["n","kMin","dMin","flags"].every(id=>Number.isInteger($n(id)) && $(id).validity.valid);
+    ["n","kMin","dMin","flags","maxSharedAncilla"].every(id=>Number.isInteger($n(id)) && $(id).validity.valid);
   show("sizeHint",visible);
   if (!visible) return;
   const req=sizeInputs(), range=sizeRange(hardware,req);
@@ -327,7 +351,7 @@ function showSweep(sweep) {
 function searchRequest() {
   const synth=synthesizing();
   const req={mode:synth?"synth":"place", graph:hardware.graph.id,el:hardware.el,
-    css:!$("css").disabled && $("css").checked, distinct_ancilla:$("distinct").checked,
+    css:!$("css").disabled && $("css").checked, max_shared_ancilla:$n("maxSharedAncilla"),
     flags_per_ancilla:$n("flags"),bridge_qubits:synth ? ($("treeField").hidden ? 0 : $n("extra")) : Number($("bridges").value),
     timeout_secs:$n("time")};
   if(synth) {
@@ -376,7 +400,7 @@ function solve() {
     } else result=await attempt(request);
     signal.throwIfAborted();
     const d=builtins.find(([id])=>id===request.matrix)?.[2] ?? (request.matrix==="9-3-3" ? 3 : null);
-    const hits=candidates(result,hardware,d);
+    const hits=candidates(result,hardware,d,request);
     if(!hits.length) throw Error(noResult(result));
     clearCode();
     list=hits; lastRequest=request; lastResult=result;
@@ -400,7 +424,7 @@ async function runBridgeDemo() {
   $("fixedSize").checked=false;
   $("m").value=example.n-example.k_min;
   $("css").checked=example.css;
-  $("distinct").checked=example.distinct_ancilla;
+  $("maxSharedAncilla").value=example.max_shared_ancilla;
   const settings={n:example.n,kMin:example.k_min,dMin:example.synth.d_min,
     flags:example.flags_per_ancilla,extra:example.bridge_qubits,time:example.timeout_secs,
     weight:example.synth.max_weight ?? "",models:example.synth.models,solutions:example.synth.solutions};
