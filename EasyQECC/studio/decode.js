@@ -1,10 +1,12 @@
 // Detector-only decoding. The logical part of the sampled word is read
 // solely by score(), after the decoder has returned a prediction.
 import { high, indices } from "./readout.js";
+import { buildLookup } from "./lut.js";
 
 export const decoders = {
   bp:"BP + OSD-0",
   osd:"OSD-0 · channel priors",
+  lut:"LUT · up to 2 events",
 };
 
 // Order-zero ordered statistics decoding. Preserve the hard decision on
@@ -36,6 +38,7 @@ function basis(columns, reliability) {
 
 export function buildDecoder(model, method) {
   if (!Object.hasOwn(decoders,method)) throw Error("Unknown decoder.");
+  if (method === "lut") return buildLookup(model.columns);
   const columns = model.columns.filter(c => c.syndrome !== 0n);
   const prior = Float64Array.from(columns, c => Math.log1p(-c.p)-Math.log(c.p));
   if (method === "osd") return basis(columns, prior);
@@ -100,8 +103,8 @@ export function score(model, {decoder, shots, seed}, progress = () => {}) {
   if (!Number.isInteger(shots) || shots < 1 || shots > 1000000 ||
       !Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) throw Error("Invalid shots or seed.");
   const rng = random(seed), decode = buildDecoder(model, decoder);
-  const cache = new Map([[0n, 0n]]);
-  let failures = 0;
+  const cache = new Map();
+  let failures = 0, misses = 0, missFailures = 0;
   const chunk = 8192;
   for (let start = 0; start < shots; start += chunk) {
     const size = Math.min(shots-start,chunk);
@@ -121,11 +124,20 @@ export function score(model, {decoder, shots, seed}, progress = () => {}) {
         if (cache.size > 50000) cache.clear();
         cache.set(syn, decode(syn));
       }
-      if (cache.get(syn) !== samples[j] >> model.shift) failures++;
+      const predicted = cache.get(syn);
+      // A missed lookup applies the identity frame. Keep the shot in LER.
+      const failed = (predicted ?? 0n) !== (samples[j] >> model.shift);
+      if (failed) failures++;
+      if (predicted === null) {
+        misses++;
+        if (failed) missFailures++;
+      }
       if ((j & 255) === 255) progress(start+j+1);
     }
     progress(start+size);
   }
   return { shots, seed, failures, rate:failures/shots, interval:wilson(failures,shots),
-    columns:model.columns.length, detectors:Number(model.shift) };
+    columns:model.columns.length, detectors:Number(model.shift),
+    ...(decoder==="lut" && {lut:{max_events:2,miss_policy:"identity",hits:shots-misses,
+      misses,miss_failures:missFailures}}) };
 }

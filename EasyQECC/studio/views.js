@@ -1,6 +1,6 @@
 import { $, button, el, icon, metric, note, number, pill, rate, show, svg } from "./ui.js";
 import { codeLabel, kinds, title } from "./pcm.js?v=mixed1";
-import { decoders } from "./decode.js";
+import { decoders } from "./decode.js?v=lut1";
 import { papers } from "./planner.js?v=mixed1";
 
 export function summary(candidates,index,report,select) {
@@ -238,12 +238,22 @@ function memoryResults(plan,analysis,distances) {
     if (run) {
       panel.append(el("small","",number(run.failures)+" / "+number(run.shots)+" failures"),
         el("small","","95% CI  "+run.interval.map(rate).join(" – ")));
+      if (run.lut) {
+        const {hits,misses,miss_failures:failed}=run.lut;
+        const coverage=el("small","lut-coverage","LUT hit rate "+rate(hits/run.shots),
+          el("br",""),number(misses)+(misses===1 ? " miss" : " misses"));
+        if (misses) coverage.append(el("br",""),number(failed)+" failed on a miss");
+        panel.append(coverage);
+      }
     } else panel.append(el("small","","Awaiting estimate"));
     body.append(panel);
   }
   results.append(body);
   if (analysis) {
-    results.append(note(decoders[analysis.decoder]+" · "+number(analysis.shots)+" shots per basis · Seed "+analysis.seed));
+    results.append(note(decoders[analysis.decoder]+" · "+number(analysis.shots)+" shots per basis · Seed\u00a0"+analysis.seed));
+    if (analysis.decoder==="lut" && analysis.runs.some(r=>r.lut.misses)) {
+      results.append(note("A miss means the detector pattern was absent from the table. Those shots are scored without correction."));
+    }
   } else results.append(note("Run an estimate for this circuit and noise model. Each basis is sampled separately."));
   const view=plan.probes;
   if (view.blindSingle.some(Boolean)) {
