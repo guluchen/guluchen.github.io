@@ -8,7 +8,7 @@ export const labels = Object.freeze({
 });
 export const durations = Object.freeze({single_qubit:20, two_qubit:40, reset:500, measurement:500});
 export const coherenceUs = 100;
-export const gateNames = ["H","S","S_DAG","H_YZ","CX","CY","CZ"];
+export const gateNames = ["H","S","S_DAG","H_YZ","X","CX","CY","CZ"];
 
 function probability(x,name,ceiling=0.5) {
   if (!Number.isFinite(x) || x<0 || x>ceiling)

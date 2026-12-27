@@ -1,20 +1,24 @@
 import { workerTask } from "../worker-task.js?v=20261223-placement1";
-import { setupNoiseForm, formNoise, updateNoiseForm, restoreNoise, resetCustom } from "./noise-form.js?v=timing1";
+import { setupNoiseForm, formNoise, updateNoiseForm, restoreNoise, resetCustom } from "./noise-form.js?v=enc1";
 import { kinds, title, codeLabel, methods, candidates, graphInfo, noResult } from "./pcm.js?v=align2";
 import { makePlan, protocols, verifyAlignment } from "./planner.js?v=align1";
-import { acceptDistance } from "./analysis.js?v=timing1";
+import { solverStim } from "./cc-stim.js";
+import { acceptDistance, hasFaults, encodingStim } from "./analysis.js?v=verify1";
+import { encoderView, inputSummary } from "./encoder-view.js?v=verify1";
+import { routedInput, verificationCount } from "./verification.js";
 import { $, all, el, icon, icons, routeIcon, show, enableGroup, download, saveJSON, basename, pill, options, number } from "./ui.js";
-import { network } from "./graph.js?v=range1";
-import { summary, matrix, references, circuitView, showAnalysis } from "./views.js?v=align1";
-import { importPlacement } from "./project.js?v=align2";
+import { network } from "./graph.js?v=enc1";
+import { summary, matrix, references, circuitView, showAnalysis, codeProofView, preparationLabels } from "./views.js?v=verify1";
+import { importPlacement } from "./project.js?v=verify1";
 import { sizeRange, rangeProblem, searchSizes, attemptLabels, bridgeExample, solverAttempt, searchDefaults } from "./size-search.js?v=sharing1";
 
 const site=document.documentElement.dataset, catalogue=site.catalog==="true";
 const solveURL=new URL("../"+site.worker+"?v=sharing1",import.meta.url);
-const analysisURL=new URL("./analysis-worker.js?v=align1",import.meta.url);
-const forms=["","synthesis","extraction","analysis"];
-const titles=["","PCM & placement","Syndrome extraction","Analysis"];
+const analysisURL=new URL("./analysis-worker.js?v=verify1",import.meta.url);
+const forms=["","synthesis","encoding","extraction","analysis"];
+const titles=["","PCM & placement","Encoding","Syndrome extraction","Analysis"];
 const descriptions=["","Design a parity-check matrix for a hardware graph or place an existing code.",
+  "Choose how to prepare the logical inputs before measuring the checks.",
   "Plan the measurement circuit with data and syndrome sites fixed.",
   "Compare decoders and noise models on the same extraction circuit."];
 const automatic="qecchallenge:auto";
@@ -35,13 +39,18 @@ const mobile=()=>matchMedia("(max-width: 800px)").matches;
 let graphs, hardware, graphName, step=1, busy=null, lastResult, lastRequest, lastSweep;
 let list=[], index=0, check=null, siteIndex=null, plan=null, imported=false;
 let probes=null, report=null, history=[], distances={}, files=null;
-const memoryPlan=()=>({...plan,probes});
+let prepared=null, inputChosen=false, inputBoundary="routed";
+const verified=new WeakMap();
+const preparation=()=>$("preparation").value;
+const memoryPlan=()=>({...plan,probes,preparation:preparation(),
+  ...(routedInput(preparation())?{hw:hardware}:{})});
 const candidate=()=>list[index];
 const synthesizing=()=>$("synthesis").elements.task.value==="synth";
 const increasing=()=>synthesizing() && !$("fixedSize").checked;
 const selectedMethod=()=>$("synthesis").elements.method.value;
 const plot=network(focusSite);
 const timeline=circuitView();
+const encoder=encoderView();
 
 function notice(text,warning=true) {
   $("notice").textContent=text;
@@ -58,6 +67,7 @@ function clearAnalysis() {
 function clearPlan() { plan=null; clearAnalysis(); }
 function clearCode() {
   list=[]; index=0; imported=false; lastResult=lastRequest=lastSweep=null;
+  prepared=null; inputChosen=false;
   $("sizeHistory").open=false;
   check=siteIndex=null;
   clearPlan();
@@ -73,13 +83,14 @@ function focusCheck(row) {
 function graphLabel() { return graphName || "Custom graph"; }
 function renderGraph() {
   const p=candidate()?.p;
-  if (hardware && step!==3) {
+  if (hardware && (step===1 || step===3)) {
     plot({p,hw:hardware,graphName:graphLabel(),check,site:siteIndex,
-      flags:step===2 && plan?.audit?.flagSites});
+      flags:step===3 && plan?.audit?.flagSites});
     if (p) matrix(p,hardware,check,focusCheck);
   }
 }
 function protocolsForPoint() {
+  prepared=null; inputChosen=false; inputBoundary="routed";
   const entries=protocols(candidate());
   options("protocol", entries.map(p => [p.id,p.name,p.disabled]),entries[0].id);
   setStrategy();
@@ -114,17 +125,18 @@ function scheduleHelp() {
 }
 
 function renderControls() {
-  const running=!!busy, canContinue=step===1 ? !!candidate() : step===2 && !!plan;
-  for(const i of [1,2,3]) $("input"+i).disabled=running || !hardware;
+  const running=!!busy, canContinue=step===1 ? !!candidate() : step===2 ? !!prepared : step===3 && !!plan;
+  for(const i of [1,2,3,4]) $("input"+i).disabled=running || !hardware;
   for(const selector of ["#steps button"]) for(const btn of all(selector)) {
     const s=Number(btn.dataset.step);
-    const complete=s===1 ? !!candidate() : s===2 ? !!plan : !!report;
-    btn.disabled=running || (s===2 && !candidate()) || (s===3 && !plan);
+    const complete=s===1 ? !!candidate() : s===2 ? inputChosen : s===3 ? !!plan : !!report;
+    btn.disabled=running || (s===2 && !candidate()) || (s>=3 && !inputChosen) || (s===4 && !plan);
     if(s===step) btn.setAttribute("aria-current","step"); else btn.removeAttribute("aria-current");
     btn.classList.toggle("complete",complete && s!==step);
     btn.querySelector(".number").replaceChildren(complete && s!==step ? icon("check") : String(s));
   }
   $("save").disabled=running || !candidate();
+  $("saveEncoding").disabled=running || !prepared;
   $("saveGraph").disabled=!hardware;
   $("load").disabled=running || !graphs;
   $("bridgeDemo").disabled=running || !hardware;
@@ -134,14 +146,17 @@ function renderControls() {
   $("run").disabled=running || !hardware;
   $("run").classList.toggle("secondary-action",!!canContinue);
   $("runLabel").textContent=imported && step===1 ? "New search" : canContinue ? "Run again" : step===1 ?
-    (synthesizing() ? "Synthesize PCM" : "Place PCM") : step===2 ? "Plan circuit" : "Estimate LER";
+    (synthesizing() ? "Synthesize PCM" : "Place PCM") : step===2 ? "Build input" :
+      step===3 ? "Plan circuit" : "Estimate LER";
   $("run").querySelector("svg").replaceWith(icon(canContinue ? "reset" : "play"));
-  $("nextLabel").textContent=step===1 ? "Extraction" : "Analysis";
-  show("run",!running);
+  $("nextLabel").textContent=step===1 ? "Encoding" : step===2 ? "Extraction" : "Analysis";
+  show("run",!running && !(step===2 && prepared));
   show("next",canContinue && !running);
   show("cancel",running);
   $("main").setAttribute("aria-busy",running);
-  for(const id of ["stimA","stimB","saveJob","distanceInput"]) $(id).disabled=running;
+  for(const id of ["stimA","stimB","ccA","ccB","saveJob","distanceInput","computeDistance","checkCode",
+       "inspectEncoder","encoderA","encoderB"]) $(id).disabled=running;
+  $("saveDistances").disabled=running || !(verified.has(candidate()?.p) || distances.A || distances.B);
   for(const b of all("#history button, #result select")) b.disabled=running;
   if (!running) $("runStatus").textContent="";
 }
@@ -152,7 +167,11 @@ function render() {
   $("title").textContent=titles[step];
   $("intro").textContent=descriptions[step];
   $("main").dataset.step=step;
-  for(const i of [1,2,3]) show(forms[i],step===i && !(i===1 && imported));
+  for(const i of [1,2,3,4]) show(forms[i],step===i && !(i===1 && imported));
+  // One noise editor moves with the workflow. Keep overrides and input
+  // validation identical in the preflight estimate and in the simulation.
+  const slot=$(step===2?"encodingNoiseSlot":"analysisNoiseSlot");
+  if($("noiseSettings").parentNode!==slot) slot.append($("noiseSettings"));
   show("loaded",step===1 && imported);
   if(step===1 && imported) {
     $("loadedName").textContent=graphLabel();
@@ -163,33 +182,43 @@ function render() {
   show("result",step===1 && p);
   show("sizeHistory",step===1 && lastSweep);
   sizeHint();
-  show("graphPanel",step!==3);
-  show("matrixPanel",step!==3 && p);
-  show("timeline",step===2 && plan);
-  show("lerPanel",step===3);
-  show("distancePanel",step===3 && plan.id!=="flag-bridge");
+  show("graphPanel",step===1 || step===3);
+  show("matrixPanel",(step===1 || step===3) && p);
+  show("timeline",step===3 && plan);
+  show("lerPanel",step===4);
+  show("distancePanel",step===4 && plan.id!=="flag-bridge");
+  show("preparationPanel",step===2);
+  if(step===2) inputSummary(prepared,hardware);
+  const preview=step===2?prepared?.encoders:files;
+  encoder.render(routedInput(preparation()) && (step===4 || step===2 && !!prepared),hardware,preview,report);
   show("history",false);
   $("graphPanel").classList.toggle("compact",!!p);
+  if(p) codeProofView(verified.get(p));
   if(step===1 && p) summary(list,index,lastResult,selectPoint);
-  if(step===2) {
+  if(step===3) {
+    $("extractionMode").textContent=$("protocol").value==="flag-bridge"?"Adaptive · ideal input":preparationLabels[preparation()];
     $("frozen").replaceChildren(icon("lock"),el("div","",el("strong","",title(c.pcmMethod)+" · Placement locked"),
       el("small","",p.n+" data · "+p.pcm.length+" checks · "+p.total_sites+" sites")));
     $("routeSummary").replaceChildren(...kinds(p).map(k => pill(p.routes.filter(r=>r.kind===k).length+" "+title(k))));
     if(plan) timeline(plan,c,hardware);
   }
-  if(step===3) showAnalysis(memoryPlan(),report,history,distances,restore);
+  if(step===4) {
+    $("analysisMode").textContent=plan.id==="flag-bridge"?"Adaptive · ideal input":preparationLabels[preparation()];
+    showAnalysis(memoryPlan(),report,history,distances,restore);
+  }
   else renderGraph();
   renderControls();
 }
 
 function go(s) {
-  if(busy || s===step || s>1 && !candidate() || s>2 && !plan) return;
+  if(busy || s===step || s>1 && !candidate() || s>2 && !inputChosen || s===4 && !plan) return;
   function enter() {
-    step=s; notice(""); check=siteIndex=null; render();
+    step=s; notice(""); check=siteIndex=null; noiseInputs(); render();
     $("title").focus({preventScroll:true}); scrollTo(0,0);
+    if(step===2 && !prepared) buildInput(false);
   }
   // A readout limitation must never prevent saving a valid circuit.
-  if(s===3 && plan.id!=="flag-bridge" && !probes) {
+  if(s===4 && plan.id!=="flag-bridge" && !probes) {
     return job("Choosing complementary readouts",async signal=>{
       const next=await workerTask(analysisURL,{type:"readout",p:candidate().p},
         {label:"Readout planner",signal,budget:60000});
@@ -443,10 +472,40 @@ $("exportSearch").onclick=()=>{
   } catch(e){ error(e); }
 };
 
+function buildInput(reveal=true) {
+  return job("Preparing logical inputs",async signal=>{
+    const p=candidate().p, method=preparation();
+    const boundary={inputBoundary,rounds:plan?.id==="flag-bridge"?[]:plan?.rounds??[]};
+    const next=await workerTask(analysisURL,{type:"encoding",p,hw:hardware,plan:boundary,
+      settings:{noise:formNoise(),preparation:method}},{label:"Input preparation",signal,budget:60000});
+    signal.throwIfAborted();
+    prepared=next; probes=next.probes; inputChosen=true; inputBoundary=next.inputBoundary;
+    if(plan && routedInput(method)) plan=withInputBoundary(plan);
+    const adaptive=$("protocol").querySelector('option[value="flag-bridge"]');
+    if(adaptive) {
+      const spec=protocols(candidate()).find(o=>o.id==="flag-bridge");
+      adaptive.disabled=!!spec.disabled || method!=="product";
+      if(adaptive.disabled && $("protocol").value==="flag-bridge") {
+        $("protocol").value=protocols(candidate())[0].id;
+        setStrategy();
+        clearPlan();
+      }
+    }
+  },{reveal});
+}
+
+function withInputBoundary(source) {
+  const usual=source.id==="geher"?"geher":"routed";
+  return inputBoundary===usual?source:{...source,inputBoundary};
+}
+
 function schedule() {
   const id=$("protocol").value, strategy=$("strategy").value;
   const group=$("alignReadout").checked;
   job("Planning extraction",async (signal,update) => {
+    if(!inputChosen) throw Error("Complete Encoding before planning extraction.");
+    if(id==="flag-bridge" && preparation()!=="product")
+      throw Error("Adaptive Flag-Bridge requires its own ideal boundary.");
     let input=candidate();
     if (["routed","geher","flag-bridge"].includes(id)) {
       const request={mode:"plan",graph:hardware.graph.id,el:hardware.el,routes:input.p.routes};
@@ -464,7 +523,10 @@ function schedule() {
       signal.throwIfAborted();
       next=verifyAlignment(hardware,p,next.stats,grouped);
     }
-    plan=next;
+    plan=routedInput(preparation())?withInputBoundary(next):next;
+    // A scheduled flag can change the footprint. Rebuild the preview from
+    // this plan when revisiting Encoding, without invalidating the PCM.
+    prepared=null;
     clearAnalysis();
     noiseInputs();
   },{reveal:true});
@@ -476,7 +538,16 @@ function noiseInputs() {
   if(adaptive) $("decoder").value="flag";
   else if($("decoder").value==="flag" || !$("decoder").value) $("decoder").value="bp";
   $("decoder").disabled=adaptive;
-  $("shotLabel").textContent=adaptive ? "Cycles" : "Shots / basis";
+  show("verificationRule",verificationCount(preparation())>0);
+  $("preparationInfo").textContent={
+    product:"Prepare each data qubit separately. The first scheduled round projects the state. Only predictable initial parities are checked.",
+    ideal:"Start with all checks and the chosen logical observables at +1. The ideal encoder has no noise, time or connectivity cost.",
+    projected:"Add one noisy extraction round before the experiment. Its readouts set a virtual Pauli frame. Keep every shot, including preparation faults.",
+    hardware:"Route each encoder on this chip before extraction. Include its resets, gates and idle noise. One fault can corrupt the input.",
+    "verified-once":"Prepare the encoded state on this chip and measure each known logical observable once. Include faults during verification.",
+    verified:"Check each known logical observable twice after hardware encoding. The second pass favors different data sites. Both passes include noise.",
+  }[preparation()];
+  $("shotLabel").textContent=adaptive ? "Cycles" : verificationCount(preparation()) ? "Attempts / basis" : "Shots / basis";
   updateNoiseForm(plan);
   $("decoderInfo").textContent={
     flag:"The adaptive protocol uses its own lookup table with the first flags and the second syndrome.",
@@ -488,14 +559,16 @@ function noiseInputs() {
 }
 function settings() {
   const noise=formNoise();
-  return {decoder:$("decoder").value,model:noise.model,shots:$n("shots"),seed:$n("seed"),noise};
+  return {decoder:$("decoder").value,model:noise.model,shots:$n("shots"),seed:$n("seed"),noise,preparation:preparation()};
 }
 function restore(row) {
   if(busy) return;
   const s=row.settings;
   // A change of decoder or shot count clears the live estimate, but has no
   // effect on either Stim circuit or a matching distance result.
-  if(files && JSON.stringify(s.noise)!==JSON.stringify(settings().noise)) {files=null; distances={};}
+  if(files && (JSON.stringify(s.noise)!==JSON.stringify(settings().noise) || (s.preparation??"product")!==preparation())) {files=null; distances={};}
+  prepared=null;
+  $("preparation").value=s.preparation??"product";
   $("decoder").value=s.decoder;
   restoreNoise(s.noise);
   $("shots").value=s.shots; $("seed").value=s.seed;
@@ -520,26 +593,81 @@ function project(full) {
     request:lastRequest,pcmMethod:candidate().pcmMethod,point:candidate().p,search:lastResult?.synth ?
       {stats:lastResult.synth.stats,counts:lastResult.synth.counts,elapsed_ms:lastResult.synth.elapsed_ms,
         sweep:lastResult.sweep} : null,
-    ...(full ? {plan,probes,history,distances} : {})};
+    ...(verified.has(candidate().p)?{verifiedCode:verified.get(candidate().p)}:{}),
+    ...(full ? {plan,probes,history,distances,analysisPreparation:preparation()} : {})};
 }
 function fileStem() { return "easyqecc-"+basename(hardware.graph.id); }
 function saveProject() {
   const data=project(true);
-  if (step===3) {
+  if (step>1 || inputChosen) {
     try { data.analysisNoise=formNoise(); }
     catch(e) { menu(false); error(e); return; }
   }
   saveJSON(fileStem()+"-project.json",data);
   menu(false);
 }
-function withFiles(action) {
-  job("Preparing Stim circuits",async signal=>{
-    const noise=settings().noise;
-    if(!files) files=await workerTask(analysisURL,{type:"files",p:candidate().p,plan:memoryPlan(),settings:{noise}},
-      {label:"Stim export",signal,budget:30000});
+async function getFiles(signal) {
+  const noise=formNoise();
+  if(!files) {
+    const inputs=await workerTask(analysisURL,{type:"files",p:candidate().p,plan:memoryPlan(),
+      settings:{noise,preparation:preparation()}},{label:"Stim export",signal,budget:30000});
     signal.throwIfAborted();
-    await action(files,noise,signal);
-  });
+    files=inputs;
+  }
+  return files;
+}
+function withFiles(action) {
+  job("Preparing Stim circuits",async signal=>action(await getFiles(signal),formNoise(),signal));
+}
+async function ccTask(data,label,signal,update) {
+  update(label);
+  return workerTask(analysisURL,data,{label,signal,budget:610000,onEvent:b=>{
+    if(b.type==="bounds") update(label+" · "+b.lower_bound+" ≤ d"+(b.upper_bound==null?"":" ≤ "+b.upper_bound));
+  }});
+}
+async function verifyCode(signal,update) {
+  const p=candidate().p;
+  const existing=verified.get(p);
+  if(existing?.status==="exact") return existing;
+  const proof=await ccTask({type:"cc-code",p},"Checking code distance",signal,update);
+  signal.throwIfAborted();
+  if(proof.status==="exact") {
+    if(p.d!=null && p.d!==proof.distance) proof.previous=p.d;
+    p.d=proof.distance; p.t=Math.floor((p.d-1)/2); p.score=p.k*p.t*p.t/p.n;
+    p.distance_check="distqldpc2";
+  }
+  verified.set(p,proof);
+  return proof;
+}
+$("checkCode").onclick=()=>job("Verifying code",verifyCode);
+$("computeDistance").onclick=()=>job("Checking distances",async (signal,update)=>{
+  const inputs=await getFiles(signal);
+  await verifyCode(signal,update);
+  if(!inputs.every(f=>hasFaults(f.stim))) {
+    notice("Code checked. Circuit distance needs positive fault rates. Choose a noisy model.",false);
+    return;
+  }
+  for(const file of inputs) {
+    const result=await ccTask({type:"cc-circuit",file},"Circuit "+file.axis+" · full CC",signal,update);
+    signal.throwIfAborted();
+    if(result.stim_sha256!==file.stim_sha256 || result.axis!==file.axis) throw Error("Circuit fingerprint mismatch.");
+    distances={...distances,[file.axis]:result};
+  }
+});
+$("saveDistances").onclick=()=>saveJSON(fileStem()+"-distances.json",{
+  schema:"EasyQECC-distance-v1",code:verified.get(candidate().p),pcm:candidate().p.pcm,
+  preparation:preparation(),noise:formNoise(),circuits:[distances.A,distances.B].filter(Boolean)
+});
+$("ccA").onclick=()=>withFiles(list=>download("A.cc.stim",solverStim(list[0].stim)));
+$("ccB").onclick=()=>withFiles(list=>download("B.cc.stim",solverStim(list[1].stim)));
+$("inspectEncoder").onclick=()=>{
+  if(!$("encoderPreview").hidden) encoder.close();
+  else if(step===2) encoder.open(prepared.encoders,hardware);
+  else withFiles(list=>encoder.open(list,hardware));
+};
+for(const [i,key] of ["A","B"].entries()) {
+  $("encoder"+key).onclick=()=>step===2 ? download(key+".encoding.stim",prepared.encoders[i].stim) :
+    withFiles(list=>download(key+".encoding.stim",encodingStim(list[i])));
 }
 $("stimA").onclick=()=>withFiles(list=>download("A.stim",list[0].stim));
 $("stimB").onclick=()=>withFiles(list=>download("B.stim",list[1].stim));
@@ -553,7 +681,8 @@ $("distanceFile").onchange=()=>{
     const attached={...distances};
     for (const file of selected) {
       if(file.size>10000000) throw Error("Distance result exceeds 10 MB.");
-      const data=JSON.parse(await file.text());
+      const document=JSON.parse(await file.text());
+      const data=document?.schema==="EasyQECC-distance-v1"?document.circuits:document;
       if(Array.isArray(data) && !data.length) throw Error("This file has no circuit distance results.");
       for(const x of Array.isArray(data) ? data : [data]){
         const result=acceptDistance(x,inputs);
@@ -568,7 +697,15 @@ $("save").onclick=saveProject;
 $("saveGraph").onclick=()=>download(basename(hardware.graph.id)+".el",hardware.el);
 $("savePcm").onclick=()=>download(fileStem()+".pcm",candidate().p.pcm.join("\n")+"\n");
 $("savePlacement").onclick=()=>saveJSON(fileStem()+"-placement.json",project(false));
-$("savePlan").onclick=()=>saveJSON(fileStem()+"-circuit.json",{...project(false),plan});
+$("saveEncoding").onclick=()=>saveJSON(fileStem()+"-encoding.json",{...project(false),
+  schema:"EasyQECC-encoding-v1",...prepared,analysisPreparation:preparation(),analysisNoise:prepared.noise,
+  vertices:hardware.ids,data:candidate().p.data,pcm:candidate().p.pcm});
+$("savePlan").onclick=()=>{
+  try {
+    saveJSON(fileStem()+"-circuit.json",{...project(false),plan,
+      analysisPreparation:preparation(),analysisNoise:formNoise()});
+  } catch(e) {error(e);}
+};
 $("saveReport").onclick=()=>saveJSON(fileStem()+"-analysis.json",{...project(true),report});
 $("run").addEventListener("click",e=>{
   if (!imported || step!==1) return;
@@ -577,8 +714,9 @@ $("run").addEventListener("click",e=>{
   scrollTo(0,0);
 });
 $("next").onclick=()=>go(step+1);
+$("editEncoding").onclick=$("changeInput").onclick=()=>go(2);
 for(const btn of all("#steps button")) btn.onclick=()=>go(Number(btn.dataset.step));
-for(const [i,fn] of [solve,schedule,analyze].entries()) $(forms[i+1]).onsubmit=e=>{
+for(const [i,fn] of [solve,buildInput,schedule,analyze].entries()) $(forms[i+1]).onsubmit=e=>{
   e.preventDefault();
   if(!busy && step===i+1) fn();
 };
@@ -630,15 +768,20 @@ $("synthesis").oninput=e=>{
 };
 $("extraction").oninput=e=>{
   if (busy) return;
-  clearPlan(); notice("");
+  clearPlan(); prepared=null; notice("");
   if(e.target.id==="protocol") setStrategy(); else scheduleHelp();
   render();
 };
 function analysisEdited(id) {
   report=null;
-  if(!["decoder","shots","seed"].includes(id)) { files=null; distances={}; }
+  if(!["decoder","shots","seed"].includes(id)) { files=null; distances={}; prepared=null; }
+  if(step===2) {
+    inputChosen=false;
+    if(plan?.id==="flag-bridge" && preparation()!=="product") clearPlan();
+  }
   noiseInputs(); notice(""); render();
 }
+$("encoding").oninput=e=>{ if(!busy) analysisEdited(e.target.id); };
 $("analysis").oninput=e=>{ if(!busy) analysisEdited(e.target.id); };
 $("restore").onclick=()=>{
   resetCustom();
@@ -689,35 +832,42 @@ upload("openMatrix","matrixFile",256000,text=>{
   $("matrixText").value=text;
   $("matrixText").dispatchEvent(new Event("input",{bubbles:true}));
 });
-upload("load","openProject",16000000,text=>job("Checking placement",async signal=>{
-  const data=JSON.parse(text);
-  const restored=await importPlacement(data,graphs,parseGraph,signal);
-  signal.throwIfAborted();
-  clearCode();
-  installGraph(restored.hw,restored.label);
-  list=restored.list; imported=true;
-  step=1; protocolsForPoint();
-  let message="Placement loaded and checked.";
-  // Restore compatible choices, then rebuild from the validated placement.
-  $("alignReadout").checked=data.plan?.alignment?.mode==="reset-measure";
-  if ($("alignReadout").checked) {
-    const saved=protocols(candidate()).find(o=>o.id===data.plan.id && !o.disabled);
-    if(saved?.options.some(([id])=>id===data.plan.strategy)) {
-      $("protocol").value=saved.id;
-      setStrategy();
-      $("strategy").value=data.plan.strategy;
-      scheduleHelp();
+function openPlacement(text) {
+  return job("Checking placement",async signal=>{
+    const data=JSON.parse(text);
+    const restored=await importPlacement(data,graphs,parseGraph,signal);
+    signal.throwIfAborted();
+    clearCode();
+    installGraph(restored.hw,restored.label);
+    list=restored.list; imported=true;
+    step=1; protocolsForPoint();
+    let message="Placement loaded and checked.";
+    // Restore compatible choices, then rebuild from the validated placement.
+    $("alignReadout").checked=data.plan?.alignment?.mode==="reset-measure";
+    if (data.plan) {
+      const saved=protocols(candidate()).find(o=>o.id===data.plan.id && !o.disabled);
+      if(saved?.options.some(([id])=>id===data.plan.strategy)) {
+        $("protocol").value=saved.id;
+        setStrategy();
+        $("strategy").value=data.plan.strategy;
+        scheduleHelp();
+      }
+      if($("alignReadout").checked) message+=" Reset and measurement grouping enabled.";
     }
-    message+=" Reset and measurement grouping enabled.";
-  }
-  // A saved report can prefill probabilities, never a result or a gate list.
-  const noise=data.report?.noise ?? data.analysisNoise;
-  if (noise) {
-    try { restoreNoise(noise); noiseInputs(); message+=" Noise settings restored."; }
-    catch { message+=" Invalid noise settings were ignored."; }
-  }
-  notice(message+" Choose extraction to build a new circuit.",false); scrollTo(0,0);
-}));
+    // A saved report can prefill probabilities, never a result or a gate list.
+    const start=data.report?.preparation ?? data.analysisPreparation;
+    $("preparation").value=Object.hasOwn(preparationLabels,start)?start:"product";
+    inputBoundary=(data.plan?.inputBoundary??data.inputBoundary??data.plan?.id)==="geher"?"geher":"routed";
+    const noise=data.report?.noise ?? data.analysisNoise;
+    noiseInputs();
+    if (noise) {
+      try { restoreNoise(noise); noiseInputs(); message+=" Noise settings restored."; }
+      catch { message+=" Invalid noise settings were ignored."; }
+    }
+    notice(message+" Continue to Encoding to prepare the input.",false); scrollTo(0,0);
+  });
+}
+upload("load","openProject",16000000,openPlacement);
 
 function graphMenu() {
   const featured=["grid-5x5","ibm-heavyhex-27","google-sycamore-23"];
@@ -751,6 +901,26 @@ async function init() {
   graphMenu();
   const params=new URLSearchParams(location.search);
   if(params.get("demo")==="bridge") return runBridgeDemo();
+  const example=$("offlineExample");
+  if(example || params.get("demo")==="boris") {
+    if(example) await openPlacement(example.textContent);
+    else {
+      const res=await fetch(new URL("./examples/boris.json?v=prep1",import.meta.url));
+      if(!res.ok) throw Error("The Boris example could not load. Reload to retry.");
+      // Use the normal import checks. Build both the encoder and the
+      // extraction schedule from the placement, without cached results.
+      const record=await res.json();
+      record.analysisPreparation="verified";
+      record.analysisNoise={model:"si1000",p:0.001};
+      record.plan={id:"boris",strategy:"joint",alignment:{mode:"reset-measure"}};
+      await openPlacement(JSON.stringify(record));
+    }
+    if(candidate()) {
+      $("decoder").value="lut-bp";
+      go(2);
+      return;
+    }
+  }
   const method=params.get("method");
   if(methods.includes(method)) $("synthesis").elements.method.value=method;
   const desired=params.get("graph");

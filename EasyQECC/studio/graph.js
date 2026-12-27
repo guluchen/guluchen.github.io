@@ -18,7 +18,7 @@ function coordinates(hw) {
   return hw.vertices.map(i => [Math.sin(2*i*Math.PI/N),-Math.cos(2*i*Math.PI/N)]);
 }
 
-function coordsFor(hw,width,height) {
+export function coordsFor(hw,width,height) {
   const xy = coordinates(hw);
   const x = xy.map(p => p[0]), y = xy.map(p => p[1]);
   const minX = Math.min(...x), minY = Math.min(...y);

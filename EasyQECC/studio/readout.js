@@ -198,6 +198,22 @@ export function chooseReadout(p) {
       if ((!best || compare(key,best.key)>0) && pairing(a,b) === p.k) best = {key,a,b};
     }
   }
-  if (!best) throw Error("Could not find two complementary readouts for all logical qubits. Try another placement or PCM.");
+  if (!best) {
+    // Complete the first product basis by ordinary stabilizer elimination.
+    // In its local Z coordinates the off-axis parts are the X block. Keep
+    // Z on pivot columns and swap X/Z on free columns. A compatible word
+    // of the full stabilizer state (including the first k logicals) must
+    // have X=0 on every pivot, hence X=0 everywhere. Its Z is supported
+    // only on pivots and orthogonal to the X block, hence also zero.
+    // This guarantees complementary logicals, but may leave no terminal
+    // redundancy. Prefer any working pair from the original pool above.
+    const a=probes[0];
+    const off=p.pcm.map(row=>mask(row,(c,i)=>c!=="I" && c!==a.axes[i]));
+    const pivot=pivots(off);
+    const axes=[...a.axes].map((c,i)=>pivot.has(i)?c:c==="X"?"Z":"X").join("");
+    const fallback=result(a,probe(p,axes),"pivot_completion");
+    if(fallback.rank!==p.k) throw Error("Could not verify complementary logical readouts.");
+    return fallback;
+  }
   return result(best.a,best.b,"pcm_product_axes");
 }

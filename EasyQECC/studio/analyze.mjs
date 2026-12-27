@@ -5,41 +5,28 @@ import { preparePlan, json } from "./cli-plan.mjs";
 import { parseArgs } from "node:util";
 import { runMemory } from "./analysis.js";
 import { decoders } from "./decode.js";
-import { defaultCustom, physicalRates, validateRates } from "./noise.js";
+import { noiseSettings } from "./cli-noise.mjs";
 import { chooseReadout } from "./readout.js";
 
 const usage = [
   "node analyze.mjs circuit.json [--model sd6|si1000|custom|noiseless] [--p 0.001]",
   "  [--align] [--noise settings.json] [--shots 10000] [--seed 0] [--decoder bp|osd|lut|lut-bp]",
+  "  [--preparation product|ideal|projected|hardware|verified-once|verified]",
+  "Verified inputs attempt one or two logical checks per observable. Shots count attempts, LER uses accepted runs.",
   "Use --align to group resets and readouts before sampling the saved plan.",
   "Use --noise instead of --model and --p to read a noise object or saved report.",
   "Without overrides, reuse saved settings or SD6 at p = 0.001. Write a fresh report to stdout.",
 ].join("\n");
-const noiseFrom=obj=>obj.report?.noise ?? obj.analysisNoise ?? obj.noise;
-function noiseSettings(opts,record) {
-  if (opts.noise!=null) {
-    if (opts.model!=null || opts.p!=null) throw Error("--noise cannot be combined with --model or --p.");
-    const cfg=json(opts.noise);
-    return validateRates(noiseFrom(cfg) ?? cfg);
-  }
-  const saved=noiseFrom(record);
-  if (opts.model==null && opts.p==null && saved) return validateRates(saved);
-  const model=opts.model ?? saved?.model ?? (saved ? "custom" : "sd6");
-  if (opts.p!=null && (!["sd6","si1000"].includes(model) || !opts.p.trim()))
-    throw Error("--p needs a probability and a model of sd6 or si1000.");
-  if (model==="custom") return defaultCustom();
-  return physicalRates(model,Number(opts.p ?? .001));
-}
 async function run() {
   const string={type:"string"};
   const {values:opts,positionals}=parseArgs({allowPositionals:true,options:{
-    help:{type:"boolean"},align:{type:"boolean"},model:string,p:string,noise:string,shots:string,seed:string,decoder:string,
+    help:{type:"boolean"},align:{type:"boolean"},model:string,p:string,noise:string,shots:string,seed:string,decoder:string,preparation:string,
   }});
   if(opts.help) return console.log(usage);
   if(positionals.length!==1) throw Error(usage);
   const record=json(positionals[0]);
   const prior=record.report;
-  const circuit=await preparePlan(record,{requireSaved:true,align:opts.align});
+  const {hw,...circuit}=await preparePlan(record,{requireSaved:true,align:opts.align,withHardware:true});
   const {point:p,plan}=circuit;
   const noise=noiseSettings(opts,record);
   const shots=Number(opts.shots ?? prior?.shots ?? 10000), seed=Number(opts.seed ?? prior?.seed ?? 0);
@@ -50,7 +37,8 @@ async function run() {
   if(adaptive ? decoder!=="flag" : !Object.hasOwn(decoders,decoder))
     throw Error(adaptive ? "Flag-Bridge uses its adaptive LUT." : "Unknown fixed-circuit decoder.");
   const probes=adaptive ? null : chooseReadout(p);
-  const report=runMemory(p,{...plan,probes},{decoder,noise,shots,seed});
+  const preparation=opts.preparation ?? prior?.preparation ?? record.analysisPreparation ?? "product";
+  const report=runMemory(p,{...plan,probes,hw},{decoder,noise,shots,seed,preparation});
   console.log(JSON.stringify({...circuit,probes,
     history:[],distances:{},report},null,2));
 }

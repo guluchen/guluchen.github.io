@@ -1,9 +1,12 @@
-// Step 2. Compile a placement or apply reset/readout grouping to a trusted plan.
+// Step 3. Compile a placement or apply reset/readout grouping to a trusted plan.
 import { parseArgs } from "node:util";
 import { preparePlan, json } from "./cli-plan.mjs";
+import { noiseSettings } from "./cli-noise.mjs";
+import { prepareInputs } from "./analysis.js";
 
 const usage = [
   "node schedule.mjs placement.json [--align] [--solution 1] [--protocol ID] [--strategy ID]",
+  "node schedule.mjs encoding.json [--align] [--protocol ID] [--strategy ID]",
   "node schedule.mjs circuit.json --align > aligned.json",
   "  basic        joint | repeat | serial",
   "  boris        joint | repeat",
@@ -23,7 +26,25 @@ async function run() {
   }});
   if(values.help) return console.log(usage);
   if(positionals.length!==1) throw Error(usage);
-  const circuit=await preparePlan(json(positionals[0]),values);
+  const record=json(positionals[0]);
+  const {hw,...circuit}=await preparePlan(record,{...values,withHardware:true});
+  const prep=record.report?.preparation??record.analysisPreparation;
+  if(prep!=null) {
+    if(circuit.plan.id==="flag-bridge" && prep!=="product")
+      throw Error("Adaptive Flag-Bridge has its own ideal input. Select a fixed schedule for this encoder.");
+    const rates=noiseSettings({},record);
+    if(circuit.plan.id!=="flag-bridge") {
+      if(record.schema==="EasyQECC-encoding-v1" && record.inputBoundary &&
+         record.inputBoundary!==(circuit.plan.id==="geher"?"geher":"routed"))
+        circuit.plan.inputBoundary=record.inputBoundary;
+      const preview=await prepareInputs(circuit.point,hw,rates,prep,circuit.plan);
+      if(record.schema==="EasyQECC-encoding-v1" && preview.encoders.some((e,i)=>
+          e.stim_sha256!==record.encoders?.[i]?.stim_sha256))
+        throw Error("The preparation changed. Regenerate the encoding for this placement and native gate set.");
+    }
+    circuit.analysisPreparation=prep;
+    circuit.analysisNoise=rates;
+  }
   const a=circuit.plan.alignment;
   if(a) {
     const b=a.before,c=a.after;

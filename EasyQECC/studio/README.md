@@ -1,8 +1,8 @@
 # EasyQECC Studio
 
-[Open the workspace](https://guluchen.github.io/EasyQECC/studio/) · [Run the Bridge demo](https://guluchen.github.io/EasyQECC/studio/?demo=bridge)
+[Open the workspace](https://guluchen.github.io/EasyQECC/studio/) · [Try verified encoding with Boris](https://guluchen.github.io/EasyQECC/studio/?demo=boris) · [Run the Bridge demo](https://guluchen.github.io/EasyQECC/studio/?demo=bridge)
 
-Studio searches for a parity-check matrix (PCM) and a placement on a connectivity graph. You can then plan syndrome extraction and compare logical error rates on the same circuit. The browser and the terminal runner use the same WebAssembly solver. Your graph and results stay on your machine.
+Studio searches for a parity-check matrix (PCM) and a placement on a connectivity graph. The four steps are **PCM & placement → Encoding → Syndrome extraction → Analysis**. Prepare a known logical input, schedule the measurements and compare decoders on the same circuit. The browser and the terminal runner use the same WebAssembly solver. Your graph and results stay on your machine.
 
 ## Try all four methods on the 5 × 5 grid
 
@@ -25,7 +25,9 @@ Switching methods preserves your edits. **Restore 5 × 5 defaults** restores the
 
 For Direct with CSS checks and distinct ancillas, small-chip searches at d ≥ 3 can reject some short logical errors during SAT. The solver looks for a pair of anticommuting logical operators. Single-qubit errors with equal syndromes must have the same commutation signs with that pair. It permits degenerate stabilizers and does not require a check to use every neighbor. The full distance check still runs on candidates.
 
-## From PCM to Circuit
+## From PCM through Encoding to Circuit
+
+Open **Encoding** with the selected PCM and placement. The product input is selected for compatibility with existing memory experiments. To test a physical encoder, select **Hardware-aware encoding** or a verified variant, adjust the shared noise settings, then choose **Build input**. Inspect A and B separately or export **Encoding JSON**. The first preview includes the sites required by the placement. Additional flags allocated by the later schedule may increase the combined footprint. In **Analysis**, choose **Edit** next to Encoding to change the input while keeping a compatible schedule. A new noise setting or preparation clears the current LER and circuit distances.
 
 Circuit starts with the method selected in PCM. Direct starts with Basic syndrome extraction and a joint three-round schedule. Bridge, Tangled and Mixed start with their respective CX schedules. You can still choose a compatible alternative.
 
@@ -58,9 +60,88 @@ node EasyQECC/studio/analyze.mjs grouped.json --model si1000 --p 0.001 --shots 1
 
 Supply a trusted **Circuit JSON** or **Report** to preserve its exact input schedule. You may also pass `--align` to `analyze.mjs` directly. A repeated `--align` keeps the original `plan.alignment.before` and `after` comparison. Old analysis and distance results are discarded. `schedule.mjs --help` lists protocol and strategy choices. Specifying either, or selecting a ranked placement with `--solution 1`, rebuilds a schedule. Adaptive Flag-Bridge uses its own decoder, so omit `--decoder` for that experiment.
 
+## Local distance
+
+Studio provides **Verify code distance** under the matrix in PCM and Circuit, plus **Compute distances** in Analysis. It runs [DistQLDPC2 at 2d3b2ac](./cc/NOTICE) in a separate WebAssembly worker. The interactive SAT search retains its existing candidate checks. An imported distance is a claim until verified.
+
+- **Code distance** counts physical data sites in a nontrivial logical Pauli. The word under the result is in PCM column order. CSS inputs use the library's CSS connected-cluster search. For mixed Paulis, the ideal data-only test described below uses the full circuit engine.
+- **Circuit A and B** count the fewest independent allowed fault locations that leave every detector unchanged and flip at least one requested logical observable. The two memory experiments test complementary logical bases. Each has its own initial conditions and measurements. Circuit distance does not depend on the decoder or the number of samples. A specific decoder can fail even when the available information would permit recovery.
+- **Undetected faults** gives a witness in each basis and the one-based line numbers in the corresponding CC download. For example, IX on q16, q17 means identity on 16 and an X error on 17 at the same noisy two-qubit operation. The measurement probabilities set the supported faults. A zero channel contributes no faults. Noiseless mode still verifies the code.
+- Each CC run has a 600-second budget. Completed results require a matching lower bound and a verified witness. An interrupted search can report a lower bound and an optional verified upper bound. A hard abort may have no result. **No logical fault** means the allowed channels cannot produce an undetected logical flip in this experiment.
+- Changing the plan, preparation or noise clears circuit distances. A verified code result stays associated with its PCM. Adaptive Flag-Bridge branches on measurement results and has no fixed A/B Stim representation here. Its code can still be verified in the first step.
+
+### Initial state
+
+The method in Encoding applies to LER, the two Stim files and circuit distance. Each basis fixes k commuting logical observables. These are memory tests of known eigenstates. They do not implement fault-tolerant encoding of an arbitrary unknown input.
+
+| Initial state | What happens before the scheduled rounds | First syndrome checks |
+|---|---|---|
+| Product state | Reset the data in the selected product basis and include its noise. The first scheduled round projects the data. | Only predictable products of the generators. Other syndromes can be random even in a perfect run. |
+| Ideal encoded state | A noiseless Clifford prepares the +1 eigenspace of every specified stabilizer and the chosen logical observables. No extra physical time, location or routing cost is charged. | Every generator is predictable. |
+| Noisy projection | Prepare the data in the product basis, repeat the first extraction round with its actual faults and update a virtual Pauli frame. Keep every shot. | Check compatible products during projection and all generators at the start of the scheduled experiment. |
+| Hardware-aware encoding | Reset data and temporary sites. Run the routed, noisy Clifford for the selected logical basis. No projection or verification round is added. | Every generator is predictable in the absence of faults. |
+| Hardware + 1 verification pass | Check each known logical value on the graph after the physical encoder. Reject any nonzero verifier bit. | Check every initial generator and use the additional verifier detectors. |
+| Hardware + 2 verification passes | Check each known value twice, choosing equivalent representatives with a fault screen. Accept only when all verification bits are zero. | Same as one pass. |
+
+The ideal preparation is an uncosted reference. The projected preparation uses the scheduled sites and extra readouts, including flags, bridges and Tangled frame updates. The additional correction for each independent negative syndrome has unit syndrome on that row and commutes with both logical bases. This gives the target code state in the noiseless limit. A preparation fault or a wrong measurement can still affect the experiment. All encoded options check for inconsistent stabilizer signs.
+
+Final readout measures the data in the selected basis in every case. When the standard basis pool lacks a complementary pair, Studio uses stabilizer elimination to complete one. This can leave a basis with no independent terminal check. The readout warning reports blind single flips.
+
+### Hardware-aware encoding
+
+In **Encoding → Method**, choose **Hardware-aware encoding**. Use **Encoding circuit → View gates** to step through basis A or B. The map highlights the physical operations in the selected layer. The transcript can include noise. Its zero-based wire indices refer to the project's ordered hardware vertices. The counters describe the encoder alone, except for the combined site count. **A.encoding.stim** and **B.encoding.stim** stop before extraction. Use the full memory circuits for distance or logical error analysis.
+
+The compiler keeps the final data placement fixed. It starts from the signed stabilizers and the selected positive logical eigenvalues. It combines consecutive CX gates with the same target, routes the parity over a weighted shortest-path tree, and checks the reversible map on arbitrary data with clean helpers. Paths use fixed edges and optional edges already selected by the experiment. Disconnected routes and conflicting optional couplers are rejected. A route can borrow an otherwise unused chip site. The summary lists those extra sites.
+
+Data and temporary wires reset together. Each helper returns to zero in the ideal circuit and is released after its last operation. A later ancilla starts with a fresh reset. The compiler preserves each wire's gate order, schedules disjoint operations together and cancels adjacent H pairs before applying noise. SI1000 uses CZ with explicit basis changes. SD6 uses CX. Custom starts with CX for a new placement. An imported CZ boundary can retain the Gehér convention. Independently compiled hardware prefixes keep their gate basis when scheduling. Gate and wait durations apply when timing is enabled. Encoder faults enter the same detector model, decoder and CC search as extraction and readout.
+
+These circuits prepare known logical eigenstates without a verification or postselection step. One reset or gate fault can become an undetectable logical error even if the code has distance three. The hardware option requires a fixed extraction circuit. Adaptive Flag-Bridge has its own preparation and exit conditions.
+
+### Verified preparation and acceptance
+
+This EasyQECC extension verifies a known +1 state. It is independent of the Boris extraction schedule. The user can also combine it with a fixed Basic, Bridge, Tangled or Mixed schedule. Adaptive Flag-Bridge keeps its own ideal boundary and requires a separate adaptive simulation.
+
+For each chosen logical word the compiler multiplies by compatible positive check rows, retaining at most 256 distinct signed-equivalent representatives. It looks for a tree of non-data sites that can touch the support. Each tree is reset, entangled from its root, coupled to the data, uncomputed and read. The root reports the logical parity and the other measurements test the uncomputation. If no such tree is available, a routed parity network can use data as intermediate wires and restores them in the noiseless circuit.
+
+With two passes, the initial pair favors low gate count and different supports. The compiler propagates all single encoder Pauli faults to the input boundary and compares their check and logical signs to the identity and single data errors. It tries to detect more ambiguous signatures with an equivalent pair at no greater two-qubit cost. This screen ignores faults during verification and extraction. Only the distance computation on the full noisy memory circuit checks those locations. The screen adds no hypothetical readouts to the decoder.
+
+The prediction in Encoding marginalizes the independent Pauli response columns over the verification bits. It uses the Walsh transform for up to 18 bits. For larger sets, Analysis still measures acceptance by sampling. Each attempt completes the whole preparation and all verification passes. Only verifier detectors can reject an attempt. Subsequent syndrome detectors, final readouts and decoder predictions do not affect acceptance.
+
+- Acceptance is the accepted count divided by attempts. Attempts per accepted input is its reciprocal. Expected preparation cost includes retries and excludes classical response delay.
+- LER is the failure count divided by the accepted count. LUT coverage is also computed over accepted shots. Both acceptance and LER use 95% Wilson intervals. If no inputs survive, LER and attempts per acceptance are undefined.
+- Circuit distance is the minimum number of physical fault locations that evade every detector including the verifier and flip a logical outcome. A higher circuit distance alone does not determine the LER of a particular decoder.
+
+**State before correction** is a model diagnostic on a copy of the physical preparation. The exported encoding JSON includes `input_state` when the combined number of verifier bits, PCM rows and chosen logical observables fits in 18 bits. All three probabilities are conditional on acceptance. They count the exact target state, a nonzero stabilizer syndrome, and a wrong logical value with all checks satisfied. They sum to one up to rounding. A correctable Pauli may put the input outside the code space. Only Analysis measures the failure probability after decoding. Ideal probes used for this prediction are excluded from the physical circuit, resource counts and decoder inputs.
+
+### Reproduce a distance check locally
+
+Use Node.js 22.12 or newer. Use the [web checkout](#run-a-search-locally) with the included WASM. The [Boris example](./examples/boris.json) fixes the PCM and placement on a 5 × 5 grid with diagonal edges. The planner generates a fresh circuit. For a PCM file, write one Pauli word per line. The optional export directory also receives the diagnostic data-only Stim file for a mixed Pauli code.
+
+```sh
+node EasyQECC/studio/encode.mjs EasyQECC/studio/examples/boris.json --model si1000 --p 0.001 --preparation verified --export-dir prefix > input.json
+node EasyQECC/studio/schedule.mjs input.json --protocol boris --strategy joint --align > circuit.json
+node EasyQECC/studio/distance.mjs circuit.json --export-dir full > distance.json
+node EasyQECC/studio/analyze.mjs circuit.json --decoder lut-bp --seed 0 --shots 10000 > estimate.json
+```
+
+The encoding, analysis and distance commands accept `--preparation product|ideal|projected|hardware|verified-once|verified`. The last two run one and two verification passes respectively. A saved report restores its choice. Old files default to product. For a saved placement without a schedule use `distance.mjs placement.json --code-only` or `encode.mjs placement.json` to compile a physical prefix without an extraction plan. Noisy projection defers its circuit until the first round is available. The encoder CLI defaults to hardware for new placements. Include `--geher` to request the CZ input convention under Custom. All three tools accept `--noise settings.json` in place of model and rate options. The optional `--limit` in the distance command is per search and can shorten the 600-second cap. A value of zero exercises the incomplete-result path.
+
+A.stim and B.stim retain the original feedback and basis rotations. A.cc.stim and B.cc.stim are equivalent full-solver inputs. The translator carries record-controlled Paulis into later measurement parities, expands ideal gates unsupported by the parser, and leaves the noisy channels in place. SHA-256 digests identify both forms. Run the native binary in the DistQLDPC2 checkout after replacing the paths below.
+
+```sh
+cargo build --release --locked
+./target/release/distqldpc -cpu-lim=600 -v /path/to/code/direct/code
+./target/release/distqldpc-ext --circuit --cc-profile=full --cpu-lim=600 /path/to/test-stim/A.cc.stim
+./target/release/distqldpc-ext --circuit --cc-profile=full --cpu-lim=600 /path/to/test-stim/B.cc.stim
+```
+
+### Why the mixed Pauli code probe works
+
+Conjugate independent generators to positive Z operators on distinct pivot qubits. Entangle each of the k remaining inputs with its own noiseless reference. Apply the inverse Clifford to encode the data, place a single depolarizing channel on each data qubit, decode ideally, undo the Bell pairs and measure. Pivot flips detect an anticommuting Pauli. For a commuting error the 2k Bell bits are all unchanged exactly when its induced logical Pauli is identity. A Y event costs one location, just like X or Z. The minimum undetected logical fault weight therefore equals the original stabilizer code distance. The result is checked for commutation and nonmembership in the original stabilizer span. The reference wires and ideal encoder belong only to this diagnostic.
+
 ## Noise models
 
-In **Analysis**, select a noise model before estimating LER. Editing it clears the current estimate and any attached distance results. **Previous estimates → Restore** recovers the settings and LER of a prior run on this plan. The compiled Stim files and the local decoders use the same noise locations.
+In **Analysis**, select a noise model before estimating LER. Editing it clears the current estimate and any attached circuit distances. **Previous estimates → Restore** recovers the settings and LER of a prior run on this plan. The compiled Stim files and the local decoders use the same noise locations.
 
 | Model | 1Q | 2Q | Reset | Readout | Idle per unused live qubit |
 | --- | ---: | ---: | ---: | ---: | --- |
@@ -132,7 +213,7 @@ All shots count toward LER. A hit can also fail if the most likely logical mask 
 
 **Run 5-qubit demo** starts a live SAT search. The preset gives the solver a 5 × 5 grid, a minimum of five data qubits, k ≥ 1 and d ≥ 3. It allows one bridge per check and sets **Max shared ancilla** to **3**, so up to four checks can use a site. CSS checks are optional. There are zero extra flags and the search budget is ten seconds per size. SAT chooses the matrix, data sites and measurement routes.
 
-In a test run, the solver found a non-CSS `[[5,1,3]]` code with four Bridge checks on seven physical sites. A split blue and orange circle marks a qubit that measures one check and acts as a bridge for another. Select a matrix row to see the roles for that check. Choose **Extraction → Plan circuit → Analysis → Estimate LER** to continue. The displayed code distance applies to the PCM. Circuit distance requires a separate check.
+In a test run, the solver found a non-CSS `[[5,1,3]]` code with four Bridge checks on seven physical sites. A split blue and orange circle marks a qubit that measures one check and acts as a bridge for another. Select a matrix row to see the roles for that check. Choose **Encoding → Extraction → Plan circuit → Analysis → Estimate LER** to continue. The displayed code distance applies to the PCM. Choose **Compute distances** in Analysis to compare it with both memory experiments.
 
 ## Run a search locally
 
