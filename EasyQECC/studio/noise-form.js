@@ -1,6 +1,6 @@
 import { $, el, enableGroup, show } from "./ui.js";
 import { defaults } from "../memory-noise.js?v=20261223-placement1";
-import { durations, defaultCustom, gateNames, physicalRates, validateRates } from "./noise.js?v=timing1";
+import { durations, defaultCustom, gateNames, physicalRates, validateRates } from "./noise.js?v=enc1";
 
 const operations=Object.keys(durations);
 const names={single_qubit:"1Q gate",two_qubit:"2Q gate",reset:"Reset",measurement:"Readout",

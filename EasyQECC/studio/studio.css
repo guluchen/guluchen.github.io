@@ -309,6 +309,20 @@ footer svg{width:14px}
 #readout>p+p{margin-top:9px}
 .caution{margin-top:15px}
 #distances{display:flex;gap:14px}
+#preparationInfo{display:block;margin-top:6px}
+.check-code{padding:15px 22px;border-top:1px solid var(--soft);display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+.proof{min-width:0;flex:1 1 145px;overflow-wrap:anywhere;font-size:14px;line-height:1.5;color:var(--muted)}
+.proof code{display:block;white-space:normal;color:var(--deep);font-weight:600}
+.distance-value{display:flex;align-items:center;gap:14px;background:var(--tint);padding:12px 14px;border-radius:10px}
+.distance-value .proof{flex:1}
+#distancePanel .button-row{align-items:stretch}
+#distancePanel #computeDistance{flex:1 1 175px;background:var(--deep);color:white;border-color:var(--deep)}
+#distancePanel #computeDistance:hover:not(:disabled){background:var(--accent)}
+#distancePanel .distance-line{min-width:0;overflow-wrap:anywhere}
+#distancePanel #distances .distance-line{padding:0 2px}
+#distancePanel .distance-line strong{color:var(--deep);font-size:21px}
+#distancePanel small{overflow-wrap:anywhere}
+#saveDistances{flex:0 1 auto}
 .distance-line{display:grid;gap:3px;flex:1;font-size:14px;color:var(--muted)}
 .distance-line strong{color:var(--text);font-weight:600;font-size:16px}
 .distance-line small{overflow-wrap:anywhere}
@@ -344,7 +358,7 @@ dialog .panel-head{background:white;position:sticky;top:0;z-index:2}
   .actions{gap:12px}
   .actions #library{display:none}
   .workspace{gap:17px}
-  .panel-head,.graph-panel .panel-head,.panel-body,#lerResults,.explain{padding-inline:17px}
+  .panel-head,.graph-panel .panel-head,.panel-body,#lerResults,.explain,.check-code{padding-inline:17px}
   .settings fieldset:not(.methods){padding-inline:17px}
   .run-area{padding-inline:17px}
   .brand{font-size:20px;gap:7px}
@@ -520,4 +534,103 @@ dialog .panel-head{background:white;position:sticky;top:0;z-index:2}
   #operations {column-gap:5px}
   #operations input {padding-inline:5px}
   #rates .auto-idle {font-size:13px}
+}
+
+/* Initial-state circuit, separate from the extraction timeline. */
+#encoderPanel .panel-body{gap:13px}
+#encoderPanel .button-row button{flex:1 1 auto}
+#inspectEncoder{min-height:34px;white-space:nowrap}
+#encodingSummary{display:grid;gap:14px}
+.encoder-row{display:flex;gap:13px;font-size:14px;overflow-wrap:anywhere}
+.encoder-row strong{display:grid;place-items:center;width:29px;height:29px;flex:none;background:var(--mint);color:var(--deep);border-radius:50%}
+.encoder-row b{font-weight:620}
+.encoder-row small{margin-top:2px}
+#encoderPreview{padding:15px;background:var(--tint);border-radius:10px;font-size:14px}
+#encoderPreview label{display:flex;align-items:center;gap:6px;margin:0;cursor:pointer;color:var(--muted)}
+#encoderPreview .tabs button{background:var(--surface)}
+#encoderPreview .tabs button[aria-pressed=true]{background:var(--mint)}
+#encodingTick{flex:1;min-width:0;width:100%;accent-color:var(--accent);padding:0}
+.encoder-track{margin:11px 0}
+.encoder-stage{display:grid;grid-template-columns:1.2fr 1fr;gap:10px;margin:8px 0;container-type:inline-size}
+#encodingMap,#encodingGates{width:100%;min-width:0;height:215px;border:1px solid var(--edge);border-radius:8px;background:var(--surface)}
+#encodingMap line{stroke:#c0cfd7;stroke-width:2.5}
+#encodingMap line.active{stroke:#254968;stroke-width:6}
+#encodingMap g{fill:var(--data)}
+#encodingMap g.helper{fill:var(--bridge)}
+#encodingMap g.active circle{stroke:#254968;stroke-width:3}
+#encodingMap text{font-family:var(--mono);font-weight:600;fill:white;text-anchor:middle}
+#encodingGates{overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;margin:0;font:13px/1.65 var(--mono)}
+.encoder-legend{display:flex;flex-wrap:wrap;gap:5px 14px;font-size:12px;color:var(--muted);margin-bottom:6px}
+.encoder-legend .legend-item{gap:5px}
+.encoder-legend .legend-item:last-child i{background:none;border:2px solid #254968}
+@container (max-width:415px){
+  #encodingMap,#encodingGates{grid-column:1 / -1}
+  #encodingMap{height:192px}
+  #encodingGates{height:95px;padding:6px 10px;line-height:1.5}
+}
+#encodingWires{overflow-wrap:anywhere}
+@media(max-width:400px){#encoderPreview{padding:12px}#encoderPreview .tabs button{padding:5px 10px}}
+
+/* The encoding and analysis forms share one validated noise editor. */
+#noiseSettings,#encodingNoiseSlot,#analysisNoiseSlot{display:contents}
+.encoding-link{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:14px;padding:10px 12px;border:1px solid var(--edge);border-radius:9px}
+.encoding-link button{flex-shrink:0}
+.encoding-link strong,.verification-rule b,.input-basis b{font-weight:620}
+.verification-rule,.postselection-note{padding:12px 14px;background:var(--mint);border-radius:10px;color:var(--deep);font-size:13px}
+.verification-rule p{margin-top:3px;color:inherit}
+.postselection-note{margin-top:12px}
+.input-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.input-basis{background:var(--tint);border-radius:11px;padding:15px 17px;font-variant-numeric:tabular-nums}
+.input-basis code,.input-basis b{display:block}
+.input-basis code{margin:3px 0 0;font-size:14px;letter-spacing:.04em}
+.input-basis .logical-label,.input-basis b+small{margin-top:11px}
+.input-basis .acceptance{display:block;font-size:clamp(22px,2.34vw,33px);letter-spacing:-.035em;line-height:1.25;margin:4px 0 6px;color:var(--accent);font-weight:620}
+.input-basis small+small{margin-top:4px}
+.observed-acceptance,.verification-checks{margin-top:13px;border-top:1px solid var(--edge);padding-top:11px}
+.observed-acceptance strong,.verification-checks summary{font-size:14px;color:var(--deep);font-weight:620}
+.observed-acceptance strong{display:block;margin-bottom:5px}
+.verification-checks summary{cursor:pointer}
+.verification-checks small{margin-top:10px}
+.verification-checks code+small{margin-top:3px}
+.verification-checks code{font-size:13px}
+.input-state{border-top:1px solid var(--edge);padding-top:6px}
+.input-state table{width:100%;font-size:14px;border-collapse:collapse;margin:10px 0;text-align:right;font-variant-numeric:tabular-nums}
+.input-state th,.input-state td{padding:9px 0 9px 8px;border-bottom:1px solid var(--edge)}
+.input-state th{font-weight:580}
+.input-state td{white-space:nowrap}
+.input-state tr>:first-child{text-align:left;padding-left:0}
+@media(max-width:490px){.input-state table{font-size:12px}.input-state td{padding-left:4px}}
+#preparationPanel .panel-body{gap:10px}
+#preparationPanel .panel-head{flex-wrap:wrap}
+#steps{gap:11px}
+#steps i{width:clamp(12px,2vw,30px)}
+@media(max-width:1240px){
+  #steps .long{display:none}
+  #steps .short{display:inline}
+  #steps{gap:7px}
+  #steps i{width:15px}
+}
+@media(min-width:801px) and (max-width:1000px){
+  #steps .number{width:24px;height:24px}
+  #steps i{display:none}
+  #steps button{font-size:13px;gap:4px}
+  .top{grid-template-columns:auto 1fr auto}
+  .actions{gap:9px}
+}
+@media(max-width:800px){
+  #steps i{width:auto}
+  #encoding input[type=number],#encoding select{font-size:16px}
+}
+@media(max-width:520px){
+  #steps{gap:1px}
+  #steps button{flex-direction:column;gap:4px;font-size:12.5px;min-width:58px;line-height:1.15}
+  #steps i{margin-bottom:19px}
+  .input-pair{gap:8px}
+  .input-basis{padding:13px 11px}
+  .input-basis small,.verification-checks summary{font-size:12px}
+  .input-basis b,.observed-acceptance strong{font-size:13px}
+}
+@media(max-width:374px){
+  .input-pair,.probes{grid-template-columns:minmax(0,1fr)}
+  #steps button{min-width:54px}
 }

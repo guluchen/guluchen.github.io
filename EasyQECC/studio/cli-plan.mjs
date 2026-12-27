@@ -13,7 +13,7 @@ async function nativeSchedule(input) {
   return JSON.parse(boris_protocol(JSON.stringify(input)));
 }
 
-export async function preparePlan(record,{protocol,strategy,solution,align=false,requireSaved=false}={}) {
+export async function preparePlan(record,{protocol,strategy,solution,align=false,requireSaved=false,withHardware=false,placementOnly=false}={}) {
   const saved=record.plan && !protocol && !strategy && solution==null;
   if(requireSaved && !saved) throw Error("Use a Studio export with a planned extraction circuit.");
   const pkg=existsSync(local("./pkg/easyqecc_wasm.js"))?"./pkg/":"../pkg/";
@@ -24,10 +24,13 @@ export async function preparePlan(record,{protocol,strategy,solution,align=false
   const index=Number(solution??1);
   if(!Number.isInteger(index) || index<1 || index>list.length) throw Error("Choose a placement from 1 to "+list.length+".");
   const candidate=list[index-1],{p,pcmMethod}=candidate;
+  const hardware=record.hardware??{id:hw.graph.id,el:hw.el,vertices:hw.ids};
+  if(placementOnly) return {hardware,request:record.request,pcmMethod,point:p,hw};
   let plan;
   if(saved) {
     const rounds={basic:3,boris:3,routed:3,geher:1,"flag-bridge":2};
     const src=record.plan;
+    if(src.inputBoundary!=null && !["routed","geher"].includes(src.inputBoundary)) throw Error("Unknown input gate set.");
     if(record.schema!=="EasyQECC-project-v1" || !record.point || record.witnesses || !Object.hasOwn(rounds,src.id)
         || src.rounds?.length!==rounds[src.id]) throw Error("Use a Studio export with a planned extraction circuit.");
     plan=finalizePlan(hw,p,src,align);
@@ -46,6 +49,7 @@ export async function preparePlan(record,{protocol,strategy,solution,align=false
     plan=await makePlan(input,hw,chosen.id,strategy??chosen.options[0][0],undefined,
       {align,runRequest:nativeSchedule});
   }
-  const hardware=record.hardware??{id:hw.graph.id,el:hw.el,vertices:hw.ids};
-  return {schema:"EasyQECC-project-v1",hardware,request:record.request,pcmMethod,point:p,plan};
+  // Keep the parsed graph out of serialized projects. Never trust saved adjacency.
+  return {schema:"EasyQECC-project-v1",hardware,request:record.request,pcmMethod,point:p,plan,
+    ...(withHardware?{hw}:{})};
 }

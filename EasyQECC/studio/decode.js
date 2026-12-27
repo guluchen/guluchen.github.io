@@ -1,6 +1,6 @@
 // Detector-only decoding. The logical part of the sampled word is read
 // solely by score(), after the decoder has returned a prediction.
-import { high, indices } from "./readout.js";
+import { high, indices } from "./readout.js?v=verify1";
 import { buildLookup } from "./lut.js";
 
 export const decoders = {
@@ -113,9 +113,17 @@ export function random(seed) {
 }
 
 export function wilson(failed,n) {
+  if(!n) return null;
   const z = 1.959963984540054, p = failed/n;
   const mid = p + z*z/(2*n), delta = z*Math.sqrt((p*(1-p)+z*z/(4*n))/n);
   return [Math.max(0,(mid-delta)/(1+z*z/n)), Math.min(1,(mid+delta)/(1+z*z/n))];
+}
+
+// A shot is one attempted preparation. Reject only on the verifier
+// readouts. The logical result is never consulted by this decision.
+export function acceptance(attempts,accepted) {
+  return {attempts,accepted,rejected:attempts-accepted,rate:accepted/attempts,
+    interval:wilson(accepted,attempts),attempts_per_accept:accepted?attempts/accepted:null};
 }
 
 export function score(model, {decoder, shots, seed}, progress = () => {}) {
@@ -123,7 +131,9 @@ export function score(model, {decoder, shots, seed}, progress = () => {}) {
       !Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) throw Error("Invalid shots or seed.");
   const rng = random(seed), decode = decoderWithStatus(model,decoder);
   const cache = new Map();
-  let failures = 0, misses = 0, missFailures = 0;
+  let failures = 0, misses = 0, missFailures = 0, accepted=0;
+  const select=model.postselect??0n;
+  if((select&model.mask)!==select) throw Error("Postselection must use detector bits only.");
   let rescued = 0, added = 0;
   const chunk = 8192;
   for (let start = 0; start < shots; start += chunk) {
@@ -140,6 +150,8 @@ export function score(model, {decoder, shots, seed}, progress = () => {}) {
     }
     for (let j = 0; j < size; j++) {
       const syn = samples[j] & model.mask;
+      if(select && (syn&select)) continue;
+      accepted++;
       if (!cache.has(syn)) {
         if (cache.size > 50000) cache.clear();
         cache.set(syn, decode(syn));
@@ -159,12 +171,13 @@ export function score(model, {decoder, shots, seed}, progress = () => {}) {
     }
     progress(start+size);
   }
-  const result = { shots, seed, failures, rate:failures/shots, interval:wilson(failures,shots),
+  const result = { shots, seed, failures, rate:accepted?failures/accepted:null, interval:wilson(failures,accepted),
     columns:model.columns.length, detectors:Number(model.shift) };
+  if(select) result.postselection=acceptance(shots,accepted);
   const hybrid = decoder==="lut-bp";
   if (decoder==="lut" || hybrid) {
     result.lut = {max_events:2, miss_policy:hybrid ? "bp_osd0" : "identity",
-      hits:shots-misses, misses, miss_failures:missFailures};
+      hits:accepted-misses, misses, miss_failures:missFailures};
     if (hybrid) Object.assign(result.lut, {rescued, added_failures:added,
       lut_only_failures:failures+rescued-added});
   }

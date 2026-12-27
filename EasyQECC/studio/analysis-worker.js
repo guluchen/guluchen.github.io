@@ -1,6 +1,6 @@
 import { alignPlan } from "./align.js?v=align1";
-import { chooseReadout } from "./readout.js";
-import { runMemory, circuitFiles } from "./analysis.js?v=timing1";
+import { chooseReadout } from "./readout.js?v=verify1";
+import { runMemory, circuitFiles, prepareInputs } from "./analysis.js?v=verify1";
 
 self.onmessage = async ({data}) => {
   const {type,p,plan,settings} = data;
@@ -8,7 +8,18 @@ self.onmessage = async ({data}) => {
     if (type === "init") return self.postMessage({type:"ready"});
     if (type === "align") return self.postMessage({report:alignPlan(p,plan)});
     if (type === "readout") return self.postMessage({report:chooseReadout(p)});
-    if (type === "files") return self.postMessage({report:await circuitFiles(p,plan,settings.noise)});
+    if (type === "encoding") return self.postMessage({report:await prepareInputs(
+      p,data.hw,settings.noise,settings.preparation,plan)});
+    if (type === "files") return self.postMessage({report:await circuitFiles(p,plan,settings.noise,settings.preparation)});
+    if (type === "cc-code" || type === "cc-circuit") {
+      const {loadDistance,codeDistance,circuitDistance}=await import("./distance.js?v=verify1");
+      await loadDistance();
+      const progress=({lower_bound,upper_bound})=>
+        self.postMessage({type:"event",event:{type:"bounds",lower_bound,upper_bound}});
+      const result=type==="cc-code" ? codeDistance(p,{progress}) :
+        await circuitDistance(data.file,{progress});
+      return self.postMessage({report:result});
+    }
     if (type !== "sample") throw Error("Unknown analysis command.");
     let last = -Infinity;
     const report = runMemory(p,plan,settings,(basis,done) => {

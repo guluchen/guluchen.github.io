@@ -154,7 +154,7 @@ async function rustSchedule(candidate, hw, id, strategy, signal, runRequest) {
   }
   const input = basic ? { protocol:"basic-syndrome-extraction", circuit } :
     { layout, graph:borisGraph(hw.graph, hw.el) };
-  // No shots here. The planner has fixed reference costs. Step 3 only
+  // No shots here. The planner has fixed reference costs. Step 4 only
   // reweights the resulting operations and never calls the scheduler.
   const report = await runRequest({ ...input, memory:{
     basis:"X", rounds:3, noise:defaults, scheduling:strategy, idle:true,

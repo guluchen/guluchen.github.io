@@ -1,17 +1,26 @@
 // One event stream feeds both the downloadable Stim text and the sampler.
 // Measurement indices are absolute until Stim serialization. See also
 // scripts/frontier_memory.py for the reference CX and CZ constructions.
-import { indices, readout } from "./readout.js";
-import { fixedCustom, nativeGate, noiseLayers, timingStats, waits } from "./noise.js?v=timing1";
+import { idealPreparation, projectionFrame } from "./encoding.js";
+import { hardwarePreparation, routingGraph } from "./hardware-encoding.js?v=verify1";
+import { logicalVerification, routedInput, verificationCount } from "./verification.js";
+import { reverseClifford } from "./input-checks.js";
+import { indices, readout } from "./readout.js?v=verify1";
+import { fixedCustom, nativeGate, noiseLayers, timingStats, waits } from "./noise.js?v=enc1";
 
 const change = { X:"Z_ERROR", Y:"X_ERROR", Z:"X_ERROR" };
-export function memory(p, plan, axes, noise) {
+export function memory(p, plan, axes, noise, preparation="product", {inputOnly=false}={}) {
+  if (!["product","ideal","projected"].includes(preparation) && !routedInput(preparation)) throw Error("Unknown state preparation.");
   const { products, logicals } = readout(p, axes);
   const cz = plan.id === "geher";
-  const zBoundary = cz || nativeGate(noise)!=null;
+  // An independently compiled prefix carries its own Custom gate basis.
+  // Preserve the original convention when replaying a legacy schedule.
+  const entryCZ=plan.inputBoundary==null?cz:plan.inputBoundary==="geher";
+  let zBoundary = entryCZ || nativeGate(noise)!=null;
   // Custom retains the planned Gehér channels whether idle is timed or fixed.
   // The native hardware presets specify their own channels.
-  const paperCZ = cz && (noise.model==null || noise.model==="custom");
+  const useCustom = noise.model==null || noise.model==="custom";
+  let paperCZ = entryCZ && useCustom;
   const timing = timingStats(noise);
   const ops = [], lines = [], locations = {}, detectors = [], obs = [];
   const live = new Set(p.data);
@@ -73,11 +82,80 @@ export function memory(p, plan, axes, noise) {
     finishLayer(layer,p.data);
     tick();
   }
-  p.data.forEach((q,j) => reset(q,zBoundary ? "Z" : axes[j]));
-  finishLayer(p.data.map(q=>({op:"R",q})));
-  tick();
-  rotate();
-  for (const layers of plan.rounds) {
+  let extraPairs=0, extraReads=0, encoding;
+  if(routedInput(preparation)) {
+    const {layers,release,stats}=hardwarePreparation(p,{...plan,id:entryCZ?"geher":"routed"},axes,noise);
+    for(const [i,layer] of layers.entries()) {
+      for(const {op,q,target} of layer) {
+        if(op==="R") {live.add(q);reset(q,"Z");}
+        else gate(op,q,target);
+      }
+      for(const q of release[i]) live.delete(q);
+      finishLayer(layer);
+      tick();
+    }
+    extraPairs=stats.physical_pairs;
+    if((locations.two_qubit??0)!==extraPairs || live.size!==p.n || !p.data.every(q=>live.has(q)))
+      throw Error("Hardware encoder changed the scheduled data boundary.");
+    const passes=verificationCount(preparation);
+    if(passes) {
+      const {checks,screen}=logicalVerification(p,plan,axes,stats.native,passes,layers);
+      const helpers=new Set(stats.helpers);
+      const start=timing.layers, first=lines.length;
+      const records=[];
+      for(const {layers:batch,...record} of checks) {
+        const firstDetector=detectors.length;
+        for(const layer of batch) {
+          for(const {op,q,target} of layer) {
+            if(op==="R") {
+              if(live.has(q)) throw Error("Verification reset touches live data.");
+              helpers.add(q);live.add(q);reset(q,"Z");
+            } else if(op==="M") {
+              detector([measure(q,"Z")],"verification");
+              live.delete(q);
+            } else gate(op,q,target);
+          }
+          finishLayer(layer);
+          tick();
+        }
+        extraPairs+=record.pairs;
+        records.push({...record,first_detector:firstDetector,detectors:detectors.length-firstDetector,layers:batch.length});
+      }
+      const {sites}=routingGraph(p,plan);
+      stats.helpers=[...helpers].sort((a,b)=>a-b);
+      stats.additional_sites=stats.helpers.filter(q=>!sites.has(q));
+      stats.total_sites=sites.size+stats.additional_sites.length;
+      stats.verification={passes,checks:records,first_layer:start,first_line:first+1,detectors:detectors.length,
+        two_qubit:extraPairs-stats.physical_pairs,accept:"all_zero",...(screen?{screen}:{})};
+      stats.physical_pairs=extraPairs;
+      extraReads=count;
+      if(live.size!==p.n || count!==detectors.length || locations.two_qubit!==extraPairs)
+        throw Error("Invalid verification boundary.");
+    }
+    encoding={...stats,locations:{...locations},timing:{...timing},prefix_lines:lines.length};
+  } else if(preparation==="ideal") {
+    // Trusted encoded input. Serialize an ideal inverse tableau for Stim
+    // without scheduling these nonlocal gates or charging physical time.
+    for(const q of p.data) { lines.push("R "+q); ops.push({op:"R",q}); }
+    for(const [op,i,j] of idealPreparation(p,axes)) {
+      const q=p.data[i], t=j==null?undefined:p.data[j];
+      lines.push(op+" "+q+(t==null?"":" "+t));
+      ops.push({op,q,t});
+    }
+    lines.push("TICK");
+  } else {
+    p.data.forEach((q,j) => reset(q,zBoundary ? "Z" : axes[j]));
+    finishLayer(p.data.map(q=>({op:"R",q})));
+    tick();
+    rotate();
+  }
+  if(inputOnly) return {ops,lines,locations,detectors,obs,count,ticks,axes,timing,encoding};
+  paperCZ=cz && useCustom;
+  zBoundary=cz || nativeGate(noise)!=null;
+  // The extra noisy projection repeats the first scheduled round. Every
+  // measurement is retained, including readouts used for the virtual frame.
+  for (let round=preparation==="projected"?-1:0;round<plan.rounds.length;round++) {
+    const layers=plan.rounds[Math.max(0,round)];
     const readings = p.routes.map(() => [new Map(), new Map()]);
     for (const layer of noiseLayers(layers,noise)) {
       let physical=false;
@@ -135,8 +213,22 @@ export function memory(p, plan, axes, noise) {
       }
     });
     if (previous) now.forEach((v,i) => detector(previous[i].concat(v),"temporal"));
+    else if(round===0 && preparation!=="product") now.forEach(v=>detector(v,"initial"));
     else for (const [mask] of products) detector(indices(mask).flatMap(i => now[i]),"initial");
     previous = cz ? last : now;
+    if(round<0) {
+      extraPairs=locations.two_qubit;
+      extraReads=count;
+      for(const {row,corrections} of projectionFrame(p,plan.probes.axes)) {
+        const ids=previous[row];
+        for(const [axis,col] of corrections) {
+          const q=p.data[col];
+          for (const i of ids) lines.push("C"+axis+" "+record([i])+" "+q);
+          ops.push({op:"FRAME",axis,ids,q});
+        }
+      }
+      previous=null;
+    }
   }
   rotate();
   const data = p.data.map((q,i) => measure(q,zBoundary ? "Z" : axes[i]));
@@ -151,20 +243,26 @@ export function memory(p, plan, axes, noise) {
     obs.push(ids);
     lines.push("OBSERVABLE_INCLUDE("+j+") "+record(ids));
   });
-  if (locations.two_qubit !== plan.stats.pairs || count !== plan.stats.reads+p.n) {
+  if (locations.two_qubit !== plan.stats.pairs+extraPairs || count !== plan.stats.reads+p.n+extraReads) {
     throw Error("Analysis does not match the chosen circuit.");
   }
-  return { ops, lines, locations, detectors, obs, count, ticks, axes, timing };
+  return { ops, lines, locations, detectors, obs, count, ticks, axes, timing, ...(encoding?{encoding}:{}) };
 }
 
 export function stimText(experiment) {
   return experiment.lines.join("\n")+"\n";
 }
 
+// Exact prefix of the physical experiment, before the first extraction.
+export function encodingStim(file) {
+  if(!file.encoding) throw Error("Choose hardware encoding first.");
+  return file.stim.split("\n",file.encoding.prefix_lines).join("\n")+"\n";
+}
+
 // Backpropagate output sensitivities through Clifford operations. Bits are
 // detector parities followed by all k logical observables. Independent
 // columns combine by odd parity, including undetected observable flips.
-export function errorModel({ops,detectors,obs,count}) {
+export function errorModel({ops,detectors,obs,count,encoding}) {
   const rec = Array(count).fill(0n), x = [], z = [], errors = new Map();
   const outputs = detectors.map(d => d.ids).concat(obs);
   outputs.forEach((ids,i) => {
@@ -190,12 +288,6 @@ export function errorModel({ops,detectors,obs,count}) {
       case "FRAME":
         for (const j of ids) rec[j] ^= axis === "X" ? x[q] : axis === "Z" ? z[q] : x[q]^z[q];
         break;
-      case "H": [x[q],z[q]] = [z[q],x[q]]; break;
-      case "S": case "S_DAG": x[q] ^= z[q]; break;
-      case "H_YZ": z[q] ^= x[q]; break;
-      case "CX": x[q] ^= x[t]; z[t] ^= z[q]; break;
-      case "CZ": x[q] ^= z[t]; x[t] ^= z[q]; break;
-      case "CY": x[q] ^= x[t]^z[t]; x[t] ^= z[q]; z[t] ^= z[q]; break;
       case "X_ERROR": add(x[q],rate); break;
       case "Z_ERROR": add(z[q],rate); break;
       case "DEPOLARIZE1":
@@ -209,10 +301,12 @@ export function errorModel({ops,detectors,obs,count}) {
         for (const u of a) for (const v of b) add(u^v,prob);
         break;
       }
-      default: throw Error("Unsupported operation "+op);
+      default: reverseClifford(op,q,t,x,z);
     }
   }
   const shift = BigInt(detectors.length), mask = (1n << shift)-1n;
   const columns = [...errors].map(([bits,p]) => ({bits,p,syndrome:bits & mask, logical:bits >> shift}));
-  return { columns, shift, mask };
+  const n=encoding?.verification?.detectors??0;
+  if(n && !detectors.every((d,i)=>(d.kind==="verification")===(i<n))) throw Error("Misplaced verification detectors.");
+  return { columns, shift, mask, ...(n?{postselect:(1n<<BigInt(n))-1n}:{}) };
 }

@@ -21,7 +21,7 @@ function checked(raw, hw, requested, request) {
 
 export async function importPlacement(data, graphs, parse, signal) {
   let raw, source;
-  if (data?.schema==="EasyQECC-project-v1") {
+  if (data?.schema==="EasyQECC-project-v1" || data?.schema==="EasyQECC-encoding-v1") {
     const g=data.hardware;
     const preset=graphs.find(x=>x.id===g.id && x.el===g.el);
     source=preset || { id:"custom", label:"Custom graph", el:g.el };

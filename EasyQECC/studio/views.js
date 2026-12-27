@@ -1,8 +1,9 @@
 import { $, button, el, icon, metric, note, number, pill, rate, show, svg } from "./ui.js";
 import { codeLabel, kinds, title, sharingUsage } from "./pcm.js?v=sharing1";
-import { decoders } from "./decode.js?v=lutbp1";
+import { decoders } from "./decode.js?v=verify1";
 import { papers } from "./planner.js?v=align1";
-import { labels, nativeGate } from "./noise.js?v=timing1";
+import { labels, nativeGate } from "./noise.js?v=enc1";
+import { verificationCount } from "./verification.js";
 
 export function summary(candidates,index,report,select) {
   const {p}=candidates[index];
@@ -254,27 +255,68 @@ function adaptiveResults(analysis) {
     note("The number of measured groups depends on earlier readouts. Export the branching plan in Extraction. A single fixed Stim circuit does not represent both paths."));
 }
 
+export const preparationLabels={product:"Product input",ideal:"Ideal encoded input",projected:"Noisy projection + frame",
+  hardware:"Hardware-aware encoding","verified-once":"Hardware · 1 verification pass",verified:"Hardware · 2 verification passes"};
+export function distanceText(d) {
+  if(!d) return "Not evaluated";
+  if(d.status==="no_logical_fault") return "No logical fault";
+  if(d.status==="bounded") return d.upper_bound==null?"≥ "+d.lower_bound:d.lower_bound+" ≤ d ≤ "+d.upper_bound;
+  return (d.status==="upper_bound"?"≤ ":d.status==="lower_bound"?"≥ ":"")+d.distance;
+}
+export function codeProofView(proof) {
+  $("analysisCode").textContent=proof ? distanceText(proof) : "Not verified";
+  for(const id of ["analysisWitness","codeProof"]) {
+    const box=$(id);
+    box.replaceChildren();
+    if(!proof) {
+      box.textContent=id==="codeProof"?"Check the PCM locally with DistQLDPC2.":"Data errors only";
+      continue;
+    }
+    const short=proof.method==="css"?"CSS CC":"Data-only CC";
+    if(id==="codeProof") box.append(el("strong","","Code d "+distanceText(proof)+" · "));
+    box.append(short+(proof.timed_out?" · Timeout":" · Exact"));
+    if(proof.pauli) box.append(el("code","",proof.pauli));
+    if(proof.previous!=null) box.append(el("small","", "Previous value "+proof.previous+" disagreed."));
+  }
+}
 function memoryResults(plan,analysis,distances) {
   const results=$("lerResults");
+  const verified=verificationCount(plan.preparation)>0;
   const label=plan.id==="geher" ? "Two readings" : "Three rounds";
-  results.replaceChildren(el("p","meta","Plan · "+plan.name+" · "+label+" · Final data readout"));
+  results.replaceChildren(el("p","meta","Plan · "+plan.name+" · "+preparationLabels[plan.preparation]+" · "+label+" · Final data readout"));
   if (plan.checkGroups) {
     const counts=plan.checkGroups.map(g=>g.rows.length+" "+title(g.kind));
     results.append(el("p","meta",counts.join(" · ")+(counts.length>1 ? " · Decoded together" : " checks")));
   }
+  if(verified) results.append(el("p","postselection-note","LER counts failures among accepted preparations only. Acceptance uses the verification bits before extraction."));
   const body=el("div","probes");
   for (const i of [0,1]) {
     const run=analysis?.runs[i];
-    const panel=el("div","probe",el("span","meta",probeLabel(plan,i)),el("strong","value",run ? rate(run.rate) : "—"));
+    const panel=el("div","probe",el("span","meta",probeLabel(plan,i)),el("strong","value",run?.rate!=null ? rate(run.rate) : "—"));
     if (run) {
-      panel.append(el("small","",number(run.failures)+" / "+number(run.shots)+" failures"),
+      const post=run.postselection, scored=post?.accepted??run.shots;
+      if(scored) panel.append(el("small","",number(run.failures)+" / "+number(scored)+(post?" failures among accepted":" failures")),
         el("small","","95% CI  "+run.interval.map(rate).join(" – ")));
-      if (run.lut) {
+      else panel.append(el("small","","No accepted inputs. LER unavailable."));
+      if(post) {
+        const acceptance=el("div","observed-acceptance",el("strong","","Accepted "+rate(post.rate)),
+          el("small","",number(scored)+" / "+number(post.attempts)+" attempts"),
+          el("small","",number(post.rejected)+" rejected"),
+          el("small","","95% CI  "+post.interval.map(rate).join(" – ")));
+        if(scored) {
+          const t=run.encoding.timing, n=post.attempts_per_accept;
+          acceptance.append(el("small","",n.toFixed(3)+" attempts per accepted input"),
+            el("small","", (n*t.layers).toFixed(1)+" preparation layers"+
+              (t.elapsed_ns!=null?" · "+(n*t.elapsed_ns/1000).toFixed(2)+" µs":"")+" per accepted input"));
+        }
+        panel.append(acceptance);
+      }
+      if (run.lut && scored) {
         const {hits,misses,miss_failures:failed}=run.lut;
-        const coverage=el("small","lut-coverage","LUT hit rate "+rate(hits/run.shots));
+        const coverage=el("small","lut-coverage","LUT hit rate "+rate(hits/scored));
         if (run.lut.miss_policy==="bp_osd0") {
           coverage.append(el("br",""),number(misses)+" sent to BP",
-            el("br",""),"LUT alone "+rate(run.lut.lut_only_failures/run.shots));
+            el("br",""),"LUT alone "+rate(run.lut.lut_only_failures/scored));
           if (misses) coverage.append(el("br",""),number(run.lut.rescued)+" fixed",
             el("br",""),number(run.lut.added_failures)+(run.lut.added_failures===1 ? " new error" : " new errors"));
         } else {
@@ -288,7 +330,7 @@ function memoryResults(plan,analysis,distances) {
   }
   results.append(body);
   if (analysis) {
-    results.append(note(decoders[analysis.decoder]+" · "+number(analysis.shots)+" shots per basis · Seed\u00a0"+analysis.seed));
+    results.append(note(decoders[analysis.decoder]+" · "+number(analysis.shots)+(verified?" attempts":" shots")+" per basis · Seed\u00a0"+analysis.seed));
     if (analysis.decoder==="lut" && analysis.runs.some(r=>r.lut.misses)) {
       results.append(note("A miss means the detector pattern was absent from the table. Those shots are scored without correction."));
     }
@@ -303,14 +345,25 @@ function memoryResults(plan,analysis,distances) {
   $("readout").replaceChildren(...view.axes.map((axes,i) => el("div","probe-description",
     el("strong","",probeLabel(plan,i)),el("code","",axes),
     note(view.checks[i]+" independent terminal checks · "+view.blindSingle[i]+" blind single readout flips"))),
-    note("The same axis is used for preparation and final readout at each data site, in PCM column order. The two probes have logical pairing rank "+view.rank+"."),
+    note("A and B are separate experiments on complementary logical bases. Final axes follow PCM column order. The logical pairing rank is "+view.rank+"."),
     note("A shot fails when any predicted logical bit differs from the final readout. Intervals use the 95% Wilson score method. Seeds for A and B differ by one."));
+  const faults=Object.values(distances).filter(d=>d.locations?.length);
+  show("faultDetails",faults.length>0);
+  $("faultLocations").replaceChildren(...faults.map(d=>{
+    const heading=d.axis+(d.status==="exact"?" · Minimum witness":" · Upper-bound witness");
+    return el("div","probe-description",el("strong","",heading),
+      ...d.locations.map(f=>el("code","", (f.phase?title(f.phase)+" · ":"")+"Line "+f.solver_line+" · "+f.pauli+" on q"+f.qubits.join(", q"))),
+      note("Flips "+d.logical_flips.map(i=>"L"+i).join(", ")+" without a detector event."));
+  }),note("Line numbers refer to A.cc.stim and B.cc.stim in Solver & result format. Each list describes one shot in the selected basis."));
   $("distances").replaceChildren(...[0,1].map(i => {
     const d=distances[i ? "B" : "A"];
-    const text = d ? (d.status==="upper_bound" ? "≤ " : d.status==="lower_bound" ? "≥ " : "")+d.distance : "Not evaluated";
-    const status={exact:"Exact",upper_bound:"Upper bound",lower_bound:"Lower bound",reported:"Reported"};
-    return el("div","distance-line",el("span","",probeLabel(plan,i)),el("strong","",text),
-      ...(d?[el("small","",status[d.status]+" · "+d.tool)]:[]));
+    const text=distanceText(d);
+    const status={exact:"Exact",upper_bound:"Upper bound",lower_bound:"Lower bound",reported:"Reported",
+      bounded:d?.timed_out?"Timeout · bounds":"Bounds",no_logical_fault:"Exhausted"};
+    const where=(d?.locations?.some(f=>f.phase==="encoding")?" · Includes encoder fault":"")+
+      (d?.locations?.some(f=>f.phase==="verification")?" · Includes verification fault":"");
+    return el("div","distance-line",el("span","","Circuit "+(i?"B":"A")),el("strong","",text),
+      ...(d?[el("small","",status[d.status]+" · "+d.tool+where)]:[]));
   }));
 }
 
@@ -327,7 +380,7 @@ function noiseDescription(noise) {
 
 function timingLine(report) {
   const {runs,noise,adaptive}=report;
-  const prefix=adaptive?"Mean per cycle":"Per shot";
+  const prefix=adaptive?"Mean per cycle":runs[0].postselection?"Accepted run before retries":"Per shot";
   function display(k,scale=1) {
     const values=runs.map(r=>Number((r.timing[k]/scale).toPrecision(5)));
     return values[0]===values[1] || adaptive?values[0]:"A "+values[0]+" / B "+values[1];
@@ -358,10 +411,11 @@ export function showAnalysis(plan,analysis,history,distances,restoreSettings) {
     const btn=button("Restore","mini",()=>restoreSettings(item));
     log.append(el("div","estimate",
       el("div","",el("strong","",report.adaptive ? "Flag-Bridge LUT" : decoders[report.decoder]),el("small","",noiseDescription(report.noise)),
+        ...(report.adaptive?[]:[el("small","",preparationLabels[report.preparation??"product"])]),
         ...(report.noise.model==="custom"?[el("small","",["1Q "+report.noise.single_qubit,"2Q "+report.noise.two_qubit,
           "Reset "+report.noise.reset,"Read "+report.noise.measurement].join(" · "))]:[]),
-        el("small","",number(report.shots)+(report.adaptive?" cycles":" shots")+" · Seed "+report.seed)),
-      el("div","",...report.runs.map((r,i) => el("strong","monospace",(report.adaptive ? "" : i ? "B " : "A ")+rate(r.rate)))),btn));
+        el("small","",number(report.shots)+(report.adaptive?" cycles":report.runs[0].postselection?" attempts":" shots")+" · Seed "+report.seed)),
+      el("div","",...report.runs.map((r,i) => el("strong","monospace",(report.adaptive ? "" : i ? "B " : "A ")+(r.rate==null?"—":rate(r.rate))))),btn));
   }
   $("history").replaceChildren(head,log);
 }
