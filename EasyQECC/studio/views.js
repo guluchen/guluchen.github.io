@@ -1,4 +1,6 @@
-import { $, button, el, icon, metric, note, number, pill, rate, show, svg } from "./ui.js";
+import { $, button, el, icon, metric, note, number, pill, rate, show } from "./ui.js";
+import { flippedLogicals, targetState } from "./memory-bases.js?v=wires1";
+import { drawTrace } from "./circuit-trace.js?v=wires1";
 import { codeLabel, kinds, title, sharingUsage } from "./pcm.js?v=sharing1";
 import { decoders } from "./decode.js?v=verify1";
 import { papers } from "./planner.js?v=align1";
@@ -85,23 +87,6 @@ export function references(sources) {
   }));
 }
 
-function gateSymbol(g, x, y, target) {
-  const group=svg("g",{"data-row":g.row});
-  const op=g.op.replace(/^(M|R)Z$/,"$1");
-  group.append(svg("title",{},"S"+(g.row+1)+" · "+op));
-  if (target != null) {
-    group.append(svg("line",{x1:x,x2:x,y1:y,y2:target,class:"control"}),
-      svg("circle",{cx:x,cy:y,r:4,class:"control"}),svg("circle",{cx:x,cy:target,r:9,class:"target"}));
-    if (op==="CX") group.append(svg("path",{d:"M"+x+" "+(target-6)+"v12m-6-6h12",class:"control"}));
-    else group.append(svg("text",{x,y:target+3.5},op[1]));
-  } else {
-    const cls=op.startsWith("R") ? "reset" : op.startsWith("M") ? "read" : op.startsWith("IF") ? "frame" : "single";
-    const text=op === "S_DAG" ? "S†" : op === "H_YZ" ? "Hᵧ" : op.replace("IF_","f");
-    group.append(svg("rect",{x:x-14,y:y-10,width:28,height:20,rx:5,class:cls}),svg("text",{x,y:y+3.6},text));
-  }
-  return group;
-}
-
 function alignmentSummary(result) {
   const area=$("alignment");
   show("alignment",!!result);
@@ -126,20 +111,16 @@ function alignmentSummary(result) {
 }
 
 export function circuitView() {
-  let plan, p, hw, round=0, tick=0, stage, current, positions;
+  let plan, p, hw, round=0, tick=0, highlight;
   const box=$("gateScroll"), range=$("tick");
   function select(layer,scroll=true) {
     const layers=plan.rounds[round];
     tick=Math.min(layers.length-1, Math.max(0,layer));
-    const {center,width}=positions[tick];
-    current.setAttribute("x",center-width/2+1); current.setAttribute("width",width-2);
+    highlight(tick,scroll);
     range.value=tick+1;
     $("tickCount").textContent="Layer "+(tick+1)+" / "+layers.length;
     $("prevTick").disabled=tick===0;
     $("nextTick").disabled=tick===layers.length-1;
-    if (scroll && (center < box.scrollLeft+82 || center+70 > box.scrollLeft+box.clientWidth)) {
-      box.scrollLeft = Math.max(0,center-box.clientWidth/2);
-    }
     $("tickGates").replaceChildren(...layers[tick].map(g => {
       const sites = hw.ids[g.q]+(g.target==null ? "" : " → "+hw.ids[g.target]);
       const route = plan.checkGroups?.length>1 ? " "+title(p.routes[g.row].kind) : "";
@@ -149,51 +130,8 @@ export function circuitView() {
   function draw(index) {
     round=index;
     const layers=plan.rounds[round];
-    const all=layers.flat();
-    const wires=p.data.concat([...new Set(all.flatMap(g => [g.q,g.target]).filter(v => v!=null && !p.data.includes(v)))].sort((a,b)=>a-b));
-    const y=new Map(wires.map((v,i) => [v,43+23*i]));
-    // Spread controls whose vertical spans cross within the same time step.
-    // The whole shaded group still represents a single parallel layer.
-    positions=[];
-    let x=12;
-    const height=23*wires.length+34, symbols=[];
-    layers.forEach((layer,i) => {
-      const lanes=[];
-      const assign=layer.map(g => {
-        const a=y.get(g.q), b=y.get(g.target) ?? a;
-        const lo=Math.min(a,b), hi=Math.max(a,b);
-        let idx=lanes.findIndex(lane => lane.every(([u,v]) => hi<u || lo>v));
-        if(idx===-1) {idx=lanes.length; lanes.push([]);}
-        lanes[idx].push([lo,hi]); return idx;
-      });
-      const width=lanes.length*27+12, center=x+width/2;
-      positions.push({center,width});
-      const group=svg("g",{"data-tick":i});
-      if(i) group.append(svg("line",{x1:x,x2:x,y1:7,y2:height-5,class:"layer-divider"}));
-      group.append(svg("rect",{x,y:0,height,width,class:"clickable-layer"}),
-        svg("text",{x:center,y:19,class:"scale-label"},i+1));
-      layer.forEach((g,j) => group.append(gateSymbol(g,x+19.5+assign[j]*27,y.get(g.q),y.get(g.target))));
-      symbols.push(group);
-      x+=width;
-    });
-    const total=x+10;
-    stage=svg("svg",{width:total,height,class:"trace","aria-label":"Circuit gates for round "+(index+1)});
-    const labels=svg("svg",{width:57,height,class:"trace-labels","aria-hidden":"true"});
-    current=svg("rect",{y:0,height,rx:4,class:"focus-layer"});
-    stage.append(current);
-    wires.forEach((v,i) => {
-      const pos=y.get(v);
-      stage.append(svg("line",{x1:0,x2:total,y1:pos,y2:pos,class:"wire"}));
-      labels.append(svg("circle",{cx:12,cy:pos,r:3.6,class:i<p.n ? "data-dot" : "ancilla-dot"}),
-        svg("text",{x:33,y:pos+4},hw.ids[v]));
-    });
-    stage.append(...symbols);
-    stage.onclick=e => {
-      const target=e.target.closest("[data-tick]");
-      if(target) select(Number(target.dataset.tick),false);
-    };
-    box.replaceChildren(labels,stage);
-    box.scrollTop=box.scrollLeft=0;
+    highlight=drawTrace(box,{layers,data:p.data,hardware:hw,
+      caption:"Circuit gates for round "+(index+1),onPick:i=>select(i,false)});
     range.max=layers.length;
     $("rounds").replaceChildren(...plan.rounds.map((_,i) => {
       const label = plan.id==="flag-bridge" ? (i ? "If triggered" : "First sweep") :
@@ -229,10 +167,6 @@ export function circuitView() {
   };
 }
 
-const probeLabel = (plan,i) => {
-  const axes=plan.probes.axes[i];
-  return (i ? "B" : "A")+" · "+(new Set(axes).size===1 ? axes[0]+" basis" : "Product basis");
-};
 function adaptiveResults(analysis) {
   const results=$("lerResults");
   results.replaceChildren(el("p","meta","Flag-Bridge · One adaptive cycle · Ideal exit"));
@@ -295,7 +229,7 @@ function memoryResults(plan,analysis) {
   const body=el("div","probes");
   for (const i of [0,1]) {
     const run=analysis?.runs[i];
-    const panel=el("div","probe",el("span","meta",probeLabel(plan,i)),el("strong","value",run?.rate!=null ? rate(run.rate) : "—"));
+    const panel=el("div","probe",el("span","meta",plan.memories[i].name+" · "+targetState(plan.memories[i])),el("strong","value",run?.rate!=null ? rate(run.rate) : "—"));
     if (run) {
       const post=run.postselection, scored=post?.accepted??run.shots;
       if(scored) panel.append(el("small","",number(run.failures)+" / "+number(scored)+(post?" failures among accepted":" failures")),
@@ -346,10 +280,12 @@ function memoryResults(plan,analysis) {
     results.append(el("p","caution","Some individual final readout flips can change a logical bit without changing a terminal check. A decoder may miss these errors."));
   }
   $("readout").replaceChildren(...view.axes.map((axes,i) => el("div","probe-description",
-    el("strong","",probeLabel(plan,i)),el("code","",axes),
+    el("strong","",plan.memories[i].name+" · "+plan.memories[i].axis+".stim"),
+    ...plan.memories[i].observables.map(({word},j)=>el("code","",plan.memories[i].pauli+(j+1)+" = "+word)),
+    note("Physical readout"),el("code","",axes),
     note(view.checks[i]+" independent terminal checks · "+view.blindSingle[i]+" blind single readout flips"))),
-    note("A and B are separate experiments on complementary logical bases. Final axes follow PCM column order. The logical pairing rank is "+view.rank+"."),
-    note("A shot fails when any predicted logical bit differs from the final readout. Intervals use the 95% Wilson score method. Seeds for A and B differ by one."));
+    note("X memory and Z memory test complementary logical bases. Final axes follow PCM column order. The logical pairing rank is "+view.rank+"."),
+    note("A shot fails when any predicted logical bit differs from the final readout. Intervals use the 95% Wilson score method. The seeds for the two tests differ by one."));
 }
 
 export function showDistances(plan,distances,noise,enabled) {
@@ -360,15 +296,16 @@ export function showDistances(plan,distances,noise,enabled) {
     "Circuit distance needs positive fault rates. Edit the noise model in Encoding.";
   $("solverVersion").textContent=Object.values(distances).find(d=>d.version)?.tool??"";
   $("distanceSummary").textContent=distances.A || distances.B ?
-    ["A","B"].map(axis=>axis+" "+distanceText(distances[axis])).join(" · ") : "Not evaluated";
+    plan.memories.map(m=>m.name+" "+distanceText(distances[m.axis])).join(" · ") : "Not evaluated";
   const faults=Object.values(distances).filter(d=>d.locations?.length);
   show("faultDetails",faults.length>0);
   $("faultLocations").replaceChildren(...faults.map(d=>{
-    const heading=d.axis+(d.status==="exact"?" · Minimum witness":" · Upper-bound witness");
+    const m=plan.memories.find(memory=>memory.axis===d.axis);
+    const heading=m.name+" · "+d.axis+".cc.stim"+(d.status==="exact"?" · Minimum witness":" · Upper-bound witness");
     return el("div","probe-description",el("strong","",heading),
       ...d.locations.map(f=>el("code","", (f.phase?title(f.phase)+" · ":"")+"Line "+f.solver_line+" · "+f.pauli+" on q"+f.qubits.join(", q"))),
-      note("Flips "+d.logical_flips.map(i=>"L"+i).join(", ")+" without a detector event."));
-  }),note("Line numbers refer to A.cc.stim and B.cc.stim in Stim files & solver details. Each list describes one shot in the selected basis."));
+      note("Flips "+flippedLogicals(m,d.logical_flips).map(i=>m.pauli+i).join(", ")+" without a detector event."));
+  }),note("Line numbers refer to the corresponding CC file under Stim files & solver details. Each list describes one shot."));
   $("distances").replaceChildren(...[0,1].map(i => {
     const d=distances[i ? "B" : "A"];
     const text=distanceText(d);
@@ -378,7 +315,7 @@ export function showDistances(plan,distances,noise,enabled) {
       (d?.locations?.some(f=>f.phase==="verification")?" · Includes verification fault":"");
     const axes=plan.probes.axes[i];
     const product=new Set(axes).size>1;
-    return el("div","distance-line",el("span","",probeLabel(plan,i)),
+    return el("div","distance-line",el("span","",plan.memories[i].name),
       ...(product && axes.length<=16?[el("code","",axes)]:[]),el("strong",d?"":"pending",text),
       ...(d?[el("small","",status[d.status]+(d.version?"":" · "+d.tool)+where)]:[]));
   }));
@@ -395,12 +332,12 @@ function noiseDescription(noise) {
   return noise.model==="noiseless" ? "Noiseless" : "Custom · Idle "+noise.idle;
 }
 
-function timingLine(report) {
+function timingLine(report,memories) {
   const {runs,noise,adaptive}=report;
   const prefix=adaptive?"Mean per cycle":runs[0].postselection?"Accepted run before retries":"Per shot";
   function display(k,scale=1) {
     const values=runs.map(r=>Number((r.timing[k]/scale).toPrecision(5)));
-    return values[0]===values[1] || adaptive?values[0]:"A "+values[0]+" / B "+values[1];
+    return values[0]===values[1] || adaptive?values[0]:memories[0].name+" "+values[0]+" / "+memories[1].name+" "+values[1];
   }
   const items=[prefix,display("layers")+" physical layers"];
   if (noise.timing) items.push(display("elapsed_ns",1000)+" µs");
@@ -416,7 +353,7 @@ export function showAnalysis(plan,analysis,history,restoreSettings) {
     plan.alignment.changed?"Grouped resets and measurements · SI1000 scheduling":"Grouping tried · Original schedule kept"));
   if (analysis) {
     const info=el("div","experiment-noise",el("strong","",noiseDescription(analysis.noise)));
-    if (analysis.runs[0].timing) info.append(el("small","",timingLine(analysis)));
+    if (analysis.runs[0].timing) info.append(el("small","",timingLine(analysis,plan.memories)));
     $("lerResults").append(info);
   }
   $("saveReport").disabled=!analysis;
@@ -432,7 +369,7 @@ export function showAnalysis(plan,analysis,history,restoreSettings) {
         ...(report.noise.model==="custom"?[el("small","",["1Q "+report.noise.single_qubit,"2Q "+report.noise.two_qubit,
           "Reset "+report.noise.reset,"Read "+report.noise.measurement].join(" · "))]:[]),
         el("small","",number(report.shots)+(report.adaptive?" cycles":report.runs[0].postselection?" attempts":" shots")+" · Seed "+report.seed)),
-      el("div","",...report.runs.map((r,i) => el("strong","monospace",(report.adaptive ? "" : i ? "B " : "A ")+(r.rate==null?"—":rate(r.rate))))),btn));
+      el("div","",...report.runs.map((r,i) => el("strong","monospace",(report.adaptive ? "" : plan.memories[i].name+" ")+(r.rate==null?"—":rate(r.rate))))),btn));
   }
   $("history").replaceChildren(head,log);
 }

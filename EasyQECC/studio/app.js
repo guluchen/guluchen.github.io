@@ -4,11 +4,12 @@ import { kinds, title, codeLabel, methods, candidates, graphInfo, noResult } fro
 import { makePlan, protocols, verifyAlignment } from "./planner.js?v=align1";
 import { solverStim } from "./cc-stim.js";
 import { acceptDistance, hasFaults, encodingStim } from "./analysis.js?v=verify1";
-import { encoderView, inputSummary } from "./encoder-view.js?v=steps1";
+import { pairMemories } from "./memory-bases.js?v=wires1";
+import { encoderView, inputSummary } from "./encoder-view.js?v=wires1";
 import { routedInput, verificationCount } from "./verification.js";
 import { $, all, el, icon, icons, routeIcon, show, enableGroup, download, saveJSON, basename, pill, options, number } from "./ui.js";
 import { network } from "./graph.js?v=enc1";
-import { summary, matrix, references, circuitView, showAnalysis, codeParameters, showDistances, preparationLabels } from "./views.js?v=steps1";
+import { summary, matrix, references, circuitView, showAnalysis, codeParameters, showDistances, preparationLabels } from "./views.js?v=wires1";
 import { importPlacement } from "./project.js?v=verify1";
 import { sizeRange, rangeProblem, searchSizes, attemptLabels, solverAttempt, searchDefaults } from "./size-search.js?v=presets1";
 
@@ -38,7 +39,7 @@ const $n=id => $(id).valueAsNumber;
 const mobile=()=>matchMedia("(max-width: 800px)").matches;
 let graphs, hardware, graphName, step=1, busy=null, lastResult, lastRequest, lastSweep;
 let list=[], index=0, check=null, siteIndex=null, plan=null, imported=false;
-let probes=null, report=null, history=[], distances={}, files=null;
+let probes=null, memories=null, report=null, history=[], distances={}, files=null;
 let prepared=null, inputChosen=false, inputBoundary="routed";
 const verified=new WeakMap();
 let codeCheck=null;
@@ -70,7 +71,7 @@ function clearAnalysis() {
 function clearPlan() { plan=null; clearAnalysis(); }
 function clearInput() {
   codeCheck?.abort(); codeCheck=null;
-  probes=null; prepared=null; inputChosen=false; inputBoundary="routed";
+  probes=null; memories=null; prepared=null; inputChosen=false; inputBoundary="routed";
 }
 function clearCode() {
   list=[]; index=0; imported=false; lastResult=lastRequest=lastSweep=null;
@@ -174,6 +175,7 @@ function renderControls() {
   $("nextLabel").textContent=step===1 ? "Encoding" : step===2 ? "Extraction" : "Analysis";
   show("run",!running && !(step===2 && prepared));
   show("next",canContinue && !running);
+  show("viewInput",step===2 && !!prepared && !prepared.encoders[0].deferred && !running);
   show("cancel",running);
   $("main").setAttribute("aria-busy",running);
   for(const id of ["stimA","stimB","ccA","ccB","saveJob","distanceInput",
@@ -209,15 +211,17 @@ function render() {
   show("distancePanel",step===3 && fixed);
   show("analysisDistance",step===4 && fixed);
   show("preparationPanel",step===2);
-  if(step===2) inputSummary(prepared,hardware);
+  if(step===2) inputSummary(prepared,hardware,memories);
   const preview=step===2?prepared?.encoders:files;
-  encoder.render(routedInput(preparation()) && (step===4 || step===2 && !!prepared),hardware,preview,report);
+  const inputReady=step===2 && !!prepared && preparation()!=="projected";
+  encoder.render(inputReady || step===4 && routedInput(preparation()),hardware,preview,report,
+    {step,method:preparation(),data:p?.data,memories});
   show("history",false);
   $("graphPanel").classList.toggle("compact",!!p);
   if(p) renderCode();
   if(fixed && (step===3 || step===4)) {
     const noise=distanceNoise();
-    showDistances(memoryPlan(),distances,noise,canTestDistance(noise));
+    showDistances({...memoryPlan(),memories},distances,noise,canTestDistance(noise));
   }
   if(step===3) {
     if($("protocol").value==="flag-bridge")
@@ -230,7 +234,7 @@ function render() {
   }
   if(step===4) {
     $("analysisMode").textContent=plan.id==="flag-bridge"?"Adaptive · ideal input":preparationLabels[preparation()];
-    showAnalysis(memoryPlan(),report,history,restore);
+    showAnalysis({...memoryPlan(),memories},report,history,restore);
   }
   else renderGraph();
   renderControls();
@@ -462,6 +466,13 @@ function buildInput(reveal=true) {
     const next=await workerTask(analysisURL,{type:"encoding",p,hw:hardware,plan:boundary,
       settings:{noise:formNoise(),preparation:method}},{label:"Input preparation",signal,budget:60000});
     signal.throwIfAborted();
+    memories=pairMemories(next.encoders);
+    for(const {axis,name} of memories) {
+      for(const [prefix,suffix] of [["encoder","encoding.stim"],["stim","stim"],["cc","cc.stim"]]) {
+        const control=$(prefix+axis);
+        control.replaceChildren(icon("download"),name+" · "+axis+"."+suffix);
+      }
+    }
     prepared=next; probes=next.probes; inputChosen=true; inputBoundary=next.inputBoundary;
     if(plan && routedInput(method)) plan=withInputBoundary(plan);
     refreshProtocols();
@@ -554,7 +565,7 @@ function analyze() {
   job("Estimating logical errors",async (signal,update)=>{
     const s=settings();
     const next=await workerTask(analysisURL,{type:"sample",p:candidate().p,plan:memoryPlan(),settings:s},
-      {label:"Memory experiment",signal,onEvent:e=>update((plan.id==="flag-bridge" ? "Cycles" : "Basis "+(e.basis?"B":"A"))+" · "+number(e.done)+" / "+number(s.shots))});
+      {label:"Memory experiment",signal,onEvent:e=>update((plan.id==="flag-bridge" ? "Cycles" : memories[e.basis].name)+" · "+number(e.done)+" / "+number(s.shots))});
     signal.throwIfAborted();
     report=next;
     history=history.filter(row=>JSON.stringify(row.settings)!==JSON.stringify(s));
@@ -674,11 +685,11 @@ $("computeDistance").onclick=()=>job("Checking circuit distance",async (signal,u
     return;
   }
   for(const file of inputs) {
-    const result=await ccTask({type:"cc-circuit",file},"Circuit "+file.axis+" · full CC",signal,update);
+    const result=await ccTask({type:"cc-circuit",file},memories.find(m=>m.axis===file.axis).name+" · full CC",signal,update);
     signal.throwIfAborted();
     if(result.stim_sha256!==file.stim_sha256 || result.axis!==file.axis) throw Error("Circuit fingerprint mismatch.");
     distances={...distances,[file.axis]:result};
-    if(file.axis==="A") showDistances(memoryPlan(),distances,formNoise(),true);
+    if(file.axis==="A") showDistances({...memoryPlan(),memories},distances,formNoise(),true);
   }
 });
 $("saveDistances").onclick=()=>saveJSON(fileStem()+"-distances.json",{
@@ -689,7 +700,6 @@ $("ccA").onclick=()=>withFiles(list=>download("A.cc.stim",solverStim(list[0].sti
 $("ccB").onclick=()=>withFiles(list=>download("B.cc.stim",solverStim(list[1].stim)));
 $("inspectEncoder").onclick=()=>{
   if(!$("encoderPreview").hidden) encoder.close();
-  else if(step===2) encoder.open(prepared.encoders,hardware);
   else withFiles(list=>encoder.open(list,hardware));
 };
 for(const [i,key] of ["A","B"].entries()) {
@@ -740,6 +750,10 @@ $("run").addEventListener("click",e=>{
   clearCode(); notice(""); updateForm(); render();
   scrollTo(0,0);
 });
+$("viewInput").onclick=()=>{
+  $("encodingScroll").focus({preventScroll:true});
+  $("encoderPanel").scrollIntoView({block:"start"});
+};
 $("next").onclick=()=>go(step+1);
 $("viewDistance").onclick=()=>{
   go(3);

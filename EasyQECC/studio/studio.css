@@ -289,10 +289,10 @@ footer svg{width:14px}
 .tabs{gap:5px}
 .tabs button{border-radius:var(--control);padding:6px 14px;color:var(--muted);font-size:14px;border:1px solid var(--edge);min-height:35px}
 .tabs button[aria-pressed=true]{background:var(--mint);border-color:var(--accent-edge);color:var(--deep)}
-#gateScroll{display:flex;align-items:flex-start;max-height:430px;overflow:auto;isolation:isolate;border-block:1px solid var(--soft)}
+.circuit-scroll{display:flex;align-items:flex-start;max-height:430px;overflow:auto;isolation:isolate;border-block:1px solid var(--soft)}
 .trace-labels{position:sticky;left:0;z-index:1;background:var(--surface);border-right:1px solid var(--soft)}
-#gateScroll text{font:600 11px var(--mono);text-anchor:middle;fill:var(--text);user-select:none}
-#gateScroll text.scale-label{font-weight:500;fill:var(--muted)}
+.circuit-scroll text{font:600 11px var(--mono);text-anchor:middle;fill:var(--text);user-select:none}
+.circuit-scroll text.scale-label{font-weight:500;fill:var(--muted)}
 .trace .focus-layer{fill:var(--mint)}
 .trace .wire{stroke:var(--line)}
 .trace .clickable-layer{fill:transparent}
@@ -455,7 +455,7 @@ dialog .panel-head{background:var(--surface);position:sticky;top:0;z-index:2}
   .code-info,.strip,#scrub,#tickGates,#audit,#checkDetail{padding-inline:16px}
   #matrixPanel .panel-head{gap:4px}
   .toolbar .plain{margin:0 17px 0 0}
-  #gateScroll{max-height:48vh}
+  .circuit-scroll{max-height:48vh}
   #lerResults{padding:16px}
   .probe{padding:13px}
   .probe .value{font-size:26px}
@@ -533,7 +533,7 @@ dialog .panel-head{background:var(--surface);position:sticky;top:0;z-index:2}
 @media(max-width:800px){
   .mast{position:sticky;top:-44px;z-index:7}
   html{scroll-padding-top:66px}
-  #gateScroll{max-height:51vh}
+  .circuit-scroll{max-height:51vh}
   .board,.graph-panel.compact .board{height:clamp(340px,104vw,470px)}
   #network{height:calc(100% - 47px)}
   .zoom{display:flex;right:12px;bottom:10px}
@@ -583,15 +583,45 @@ dialog .panel-head{background:var(--surface);position:sticky;top:0;z-index:2}
 #inspectEncoder{min-height:34px;white-space:nowrap}
 #encodingSummary{display:grid;gap:14px}
 .encoder-row{display:flex;gap:13px;font-size:14px;overflow-wrap:anywhere}
-.encoder-row strong{display:grid;place-items:center;width:29px;height:29px;flex:none;background:var(--mint);color:var(--deep);border-radius:50%}
+.encoder-row strong{min-width:82px;flex:none;color:var(--deep);font-size:14px;font-weight:620}
 .encoder-row b{font-weight:620}
 .encoder-row small{margin-top:2px}
 #encoderPreview{padding:15px;background:var(--tint);border-radius:10px;font-size:14px}
 #encoderPreview label{display:flex;align-items:center;gap:6px;margin:0;cursor:pointer;color:var(--muted)}
-#encoderPreview .tabs button{background:var(--surface)}
-#encoderPreview .tabs button[aria-pressed=true]{background:var(--mint)}
 #encodingTick{flex:1;min-width:0;width:100%;accent-color:var(--accent);padding:0}
-.encoder-track{margin:11px 0}
+@media(min-width:801px){#viewInput{display:none}}
+@media(max-width:350px){#viewInput svg{display:none}}
+#wireLegend{display:flex;align-items:center;gap:12px;font-size:13px;color:var(--muted)}
+#wireLegend .legend-item{gap:5px}
+#encodingDiagram{min-width:0}
+#encoderPanel .panel-head{flex-wrap:wrap;row-gap:6px}
+#encoderPanel .panel-body{min-width:0}
+.encoder-header,.encoder-footer,#encodingTarget,#encodingPasses{padding-inline:20px}
+.encoder-header{display:flex;gap:9px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding-top:15px}
+#encodingTarget{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 16px;margin:10px 0 14px;color:var(--muted);font-size:14px;max-height:116px;overflow:auto}
+#encodingTarget code{color:var(--text);font:13px/1.45 var(--mono);overflow-wrap:anywhere}
+#encodingPasses{flex-wrap:wrap;margin-bottom:12px}
+#encodingPasses button{font-size:13px;min-height:32px;padding:4px 12px}
+#encodingScroll{background:var(--canvas);max-height:min(47vh,430px);overscroll-behavior-inline:contain}
+#encodingScroll .trace-labels{background:var(--bar)}
+#encodingScroll .wire{stroke:var(--wire)}
+.trace-labels .helper-dot{fill:var(--bridge)}
+.trace .pass-divider{stroke:var(--deep);stroke-width:2}
+#encodingScroll:focus-visible{outline-offset:-3px}
+.encoder-track{margin:10px 0 5px}
+.layer-caption{align-items:center;flex-wrap:wrap;gap:6px 12px;font-size:14px}
+.layer-caption strong{font-weight:600;overflow-wrap:anywhere}
+#encodingOps{font:13px/1.6 var(--mono);margin-top:6px;overflow:auto;max-height:76px;color:var(--muted);overflow-wrap:anywhere}
+#layerDetails{font-size:14px;min-height:34px;color:var(--deep)}
+#encodingSummary:not(:empty){border-top:1px solid var(--soft);padding-top:14px}
+#encoderPanel .button-row button,#distanceFormat button{overflow-wrap:anywhere;white-space:normal;min-width:0}
+#distanceSummary{overflow-wrap:anywhere}
+@media(max-width:600px){
+  .encoder-header,.encoder-footer,#encodingTarget,#encodingPasses{padding-inline:14px}
+  #encodingPasses button{font-size:12px;padding-inline:10px}
+  .encoder-row{gap:6px}
+  .layer-caption{font-size:13px}
+}
 .encoder-stage{display:grid;grid-template-columns:1.2fr 1fr;gap:10px;margin:8px 0;container-type:inline-size}
 #encodingMap,#encodingGates{width:100%;min-width:0;height:215px;border:1px solid var(--edge);border-radius:8px;background:var(--surface)}
 #encodingMap line{stroke:var(--line);stroke-width:2.5}
@@ -610,7 +640,7 @@ dialog .panel-head{background:var(--surface);position:sticky;top:0;z-index:2}
   #encodingGates{height:95px;padding:6px 10px;line-height:1.5}
 }
 #encodingWires{overflow-wrap:anywhere}
-@media(max-width:400px){#encoderPreview{padding:12px}#encoderPreview .tabs button{padding:5px 10px}}
+@media(max-width:400px){#encoderPreview{padding:12px}#encodingDiagram .tabs button{padding:6px 10px}}
 
 /* The encoding and analysis forms share one validated noise editor. */
 #noiseSettings,#encodingNoiseSlot,#analysisNoiseSlot{display:contents}

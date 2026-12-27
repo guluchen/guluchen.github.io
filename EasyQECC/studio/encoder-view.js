@@ -1,9 +1,11 @@
-import { $, el, show, svg, rate, note } from "./ui.js";
+import { $, el, show, svg, rate, note, button } from "./ui.js";
 import { coordsFor } from "./graph.js?v=enc1";
 import { edgeKey } from "../hardware.js?v=20261223-placement1";
 import { encodingStim } from "./analysis.js?v=verify1";
+import { drawTrace, clearTrace } from "./circuit-trace.js?v=wires1";
+import { targetState } from "./memory-bases.js?v=wires1";
 
-function stateSummary(encoders,verified) {
+function stateSummary(encoders,verified,memories) {
   const detail=el("details","input-state",el("summary","","State before correction"));
   const rows=encoders.map(e=>e.input_state);
   if(!rows.some(Boolean)) {
@@ -11,7 +13,7 @@ function stateSummary(encoders,verified) {
     return detail;
   }
   detail.append(note(verified?"Predictions among accepted inputs, before any syndrome extraction.":"Predictions for all inputs, before any syndrome extraction."));
-  const table=el("table","",el("thead","",el("tr","",el("th","","State"),el("th","","A"),el("th","","B"))));
+  const table=el("table","",el("thead","",el("tr","",el("th","","State"),...memories.map(m=>el("th","",m.name)))));
   const body=el("tbody","");
   for(const [key,label] of [["target","Target state"],["nonzero_syndrome","Nonzero syndrome"],["wrong_in_codespace","Wrong logical value in code space"]]) {
     const tr=el("tr","",el("th","",label));
@@ -28,7 +30,7 @@ function stateSummary(encoders,verified) {
   return detail;
 }
 
-export function inputSummary(prepared,hw) {
+export function inputSummary(prepared,hw,memories) {
   const box=$("preparationPreview");
   if(!prepared) {
     box.replaceChildren(note("Build the input to see both logical bases and the preparation cost."));
@@ -37,10 +39,9 @@ export function inputSummary(prepared,hw) {
   const method=prepared.preparation;
   const grid=el("div","input-pair");
   const verified=!!prepared.encoders[0].encoding?.verification;
-  for(const file of prepared.encoders) {
-    const {axis,axes,logicals,encoding:e}=file;
-    const label=/^X+$/.test(axes)?"X basis":/^Z+$/.test(axes)?"Z basis":"Product basis";
-    const cell=el("div","input-basis",el("b","",axis+" · "+label));
+  for(const [i,file] of prepared.encoders.entries()) {
+    const {axes,encoding:e}=file, m=memories[i];
+    const cell=el("div","input-basis",el("b","",m.name+" · "+targetState(m)));
     if(verified) {
       const a=file.acceptance;
       cell.append(el("small","","Predicted acceptance"),el("strong","acceptance",a==null?"Estimate in Analysis":rate(a)));
@@ -51,18 +52,24 @@ export function inputSummary(prepared,hw) {
           " layers per accepted input"+(c.ns_per_accept!=null?" · "+(c.ns_per_accept/1000).toFixed(2)+" µs":"")));
       }
     }
-    cell.append(el("small","logical-label","Target logical "+(logicals.length===1?"observable":"observables")),
-      ...logicals.map(w=>el("code","","+"+w)));
+    cell.append(el("small","logical-label","Target logical "+(m.observables.length===1?"observable":"observables")),
+      ...m.observables.map(({word},j)=>el("code","",m.pauli+(j+1)+"  +"+word)),
+      el("small","logical-label","Physical readout"),el("code","",axes));
+    const mapping=el("details","verification-checks memory-mapping",el("summary","", "Stim readout mapping"));
+    mapping.append(note(m.axis+".stim · Raw observable indices start at 0."));
+    m.raw.forEach((w,j)=>mapping.append(el("code","","obs["+j+"]  +"+w)));
+    m.observables.forEach(({terms},j)=>mapping.append(el("code","",m.pauli+(j+1)+" = "+terms.map(t=>"obs["+t+"]").join(" ⊕ "))));
+    cell.append(mapping);
     if(verified) {
       const checks=e.verification.checks;
       const detail=el("details","verification-checks",el("summary","",e.verification.detectors+" verification bits"));
       for(const c of checks) {
         const kind=c.kind==="cat"?"Ancilla tree":"Routed parity";
-        detail.append(el("small","","Pass "+c.pass+" · L"+(c.logical+1)+" · "+kind),
+        detail.append(el("small","","Pass "+c.pass+" · obs["+c.logical+"] · "+kind),
           el("code","","+"+c.word),el("small","","Read sites "+c.sites.map(q=>hw.ids[q]).join(", ")));
       }
       for(const [i,s] of (e.verification.screen??[]).entries()) {
-        detail.append(el("small","","L"+(i+1)+" · "+s.candidates+" candidate checks · "+
+        detail.append(el("small","","obs["+i+"] · "+s.candidates+" candidate checks · "+
           s.after+" of "+s.conflicts+" ambiguous fault signatures missed"+
           (s.before>s.after?" (down from "+s.before+")":"")));
       }
@@ -70,7 +77,7 @@ export function inputSummary(prepared,hw) {
     }
     grid.append(cell);
   }
-  box.replaceChildren(grid,note("A and B are separate experiments. Each Pauli string follows PCM column order."));
+  box.replaceChildren(grid,note("X memory and Z memory are separate tests of the same code. Each Pauli string follows PCM column order. Matching logical indices form a complementary pair."));
   if(verified) {
     box.append(note("Each attempt completes all verification passes. Cost includes retries and excludes controller delay. Check circuit distance in Extraction."));
     if(prepared.encoders.some(e=>e.encoding.verification.screen?.some(s=>s.after)))
@@ -80,19 +87,16 @@ export function inputSummary(prepared,hw) {
   else if(method==="product") box.append(note("The input enters the code space during the first extraction round. No separate encoder runs."));
   else if(method==="ideal") box.append(note("The reference input has no physical preparation cost."));
   else box.append(note("All preparations are kept. Check circuit distance in Extraction and estimate logical error rates in Analysis."));
-  if(prepared.encoders[0].encoding)box.append(stateSummary(prepared.encoders,verified));
+  if(prepared.encoders[0].encoding)box.append(stateSummary(prepared.encoders,verified,memories));
 }
 
-// Parse physical gates only. Idle error locations in the transcript
-// must never highlight a wire as active or suggest an extra coupler.
-function layerMap(hw,layers,helpers) {
+// Only gates touch the hardware map. An idle channel must never light a wire.
+function layerMap(hw,ops,helpers) {
   const map=$("encodingMap"),{points,radius:r}=coordsFor(hw,320,260);
   const nodes=new Map(),links=new Map(),temporary=new Set(helpers);
-  const ops=layers.map(layer=>layer.trim().split("\n").filter(s=>/^(?:R|M|H|H_YZ|X|S|S_DAG|CX|CZ)(?:\([^)]*\))? /.test(s))
-    .map(s=>s.split(" ").slice(1).map(Number)));
-  const reset=new Set(ops.flat(2));
+  const activeWires=new Set(ops.flatMap(layer=>layer.flatMap(g=>g.target==null?[g.q]:[g.q,g.target])));
   map.replaceChildren();
-  for(const layer of ops) for(const [a,b] of layer) {
+  for(const layer of ops) for(const {q:a,target:b} of layer) {
     if(b==null || links.has(edgeKey(a,b))) continue;
     const [x1,y1]=points[a], [x2,y2]=points[b];
     const line=svg("line",{x1,y1,x2,y2});
@@ -100,7 +104,7 @@ function layerMap(hw,layers,helpers) {
     map.append(line);
   }
   points.forEach(([x,y],q)=>{
-    if(!reset.has(q)) {
+    if(!activeWires.has(q)) {
       map.append(svg("circle",{cx:x,cy:y,r:r*.27,fill:"var(--edge)"}));
       return;
     }
@@ -113,7 +117,7 @@ function layerMap(hw,layers,helpers) {
   });
   return i=>{
     for(const active of map.querySelectorAll(".active")) active.classList.remove("active");
-    for(const [a,b] of ops[i]) {
+    for(const {q:a,target:b} of ops[i]) {
       nodes.get(a).classList.add("active");
       if(b!=null) {
         nodes.get(b).classList.add("active");
@@ -123,87 +127,177 @@ function layerMap(hw,layers,helpers) {
   };
 }
 
-// The displayed layers come from the same file used for CC, including
-// physical basis changes and idle errors. No second client-side scheduler.
+// Read the generated prefix verbatim. The trusted reference has a single
+// TICK for the whole Clifford, so use gate order there instead of time.
+export function inputLayers(file,ideal) {
+  const stim=file.encoding?encodingStim(file):file.stim;
+  const text=ideal?stim.trim().split("\n").filter(s=>s!=="TICK"):
+    stim.split("TICK\n").slice(0,-1).map(s=>s.trim());
+  const ops=text.map(layer=>{
+    const gates=[];
+    for(const line of layer.split("\n")) {
+      const [name,a,b]=line.split(" ");
+      const op=name.split("(")[0];
+      if(op==="DETECTOR" || /^(?:[XYZ]_ERROR|DEPOLARIZE[12])$/.test(op)) continue;
+      if(!/^(?:R[XYZ]?|M[XYZ]?|H|H_YZ|X|S|S_DAG|CX|CZ)$/.test(op))
+        throw Error("Unknown preparation instruction "+op);
+      gates.push(b==null?{op,q:Number(a)}:{op,q:Number(a),target:Number(b)});
+    }
+    return gates;
+  });
+  return {text,ops};
+}
+
+function stages(verification) {
+  const groups=[{label:"Encode",start:0}];
+  let start=verification?.first_layer;
+  for(const c of verification?.checks??[]) {
+    if(c.pass!==groups.at(-1).pass) groups.push({label:"Verify "+c.pass,start,pass:c.pass});
+    start+=c.layers;
+  }
+  return groups;
+}
+
 export function encoderView() {
-  const slider=$("encodingTick"),inspect=$("inspectEncoder"),preview=$("encoderPreview");
-  let viewed=null, layers, hw, basis, highlight;
-  function selectLayer(value) {
+  const slider=$("encodingTick"), inspect=$("inspectEncoder"), preview=$("encoderPreview");
+  const chart=$("encodingScroll"), details=$("layerDetails"), passes=$("encodingPasses");
+  let viewed=null, layers, hw, basis, highlight, markColumn, groups, context;
+  const ideal=()=>context.method==="ideal";
+  function selectLayer(value,scroll=true) {
     if(!viewed) return;
-    const i=Math.max(0,Math.min(value-1,layers.length-1));
+    const i=Math.max(0,Math.min(value-1,layers.ops.length-1));
     slider.value=String(i+1);
     $("encodingPrev").disabled=i===0;
-    $("encodingNext").disabled=i===layers.length-1;
-    const verification=viewed[basis].encoding.verification;
+    $("encodingNext").disabled=i===layers.ops.length-1;
+    markColumn(i,scroll);
+    const verification=viewed[basis].encoding?.verification;
     let end=verification?.first_layer;
     const check=i>=end && verification.checks.find(c=>i<(end+=c.layers));
-    $("encodingLayer").textContent="Layer "+(i+1)+" of "+layers.length+" · Basis "+viewed[basis].axis+
-      (check?" · Verification "+check.pass+" · L"+(check.logical+1):"");
-    const lines=layers[i].trim().split("\n");
+    const caption=(ideal()?"Gate ":"Layer ")+(i+1)+" of "+layers.ops.length+" · "+context.memories[basis].name+
+      (check?" · Verification "+check.pass+" · obs["+check.logical+"]":"");
+    $("encodingLayer").textContent=caption;
+    slider.setAttribute("aria-valuetext",caption);
+    for(const [j,btn] of [...passes.children].entries()) {
+      btn.setAttribute("aria-pressed",i>=groups[j].start && i<(groups[j+1]?.start??Infinity));
+    }
+    const gates=layers.ops[i];
+    const uniform=gates.length && gates.every(g=>g.op===gates[0].op && g.target==null);
+    const names={R:"R · Reset",M:"M · Measure"};
+    $("encodingOps").textContent=uniform ?
+      (names[gates[0].op]??gates[0].op)+" "+gates.map(g=>"q"+g.q).join(", "):
+      gates.map(g=>g.op+" q"+g.q+(g.target==null?"":" q"+g.target)).join("  ·  ");
+    if(preview.hidden) return;
+    const lines=layers.text[i].split("\n");
     $("encodingGates").textContent=($("encodingNoise").checked?lines:lines
       .filter(s=>!s.includes("(")||s.startsWith("M(")).map(s=>s.replace(/^M\([^)]+\)/,"M"))).join("\n");
     $("encodingGates").scrollTop=0;
     highlight(i);
   }
-  function selectBasis(i) {
-    if(!viewed) return;
-    basis=i;
-    for(const [index,key] of ["A","B"].entries()) $("showEncoder"+key).setAttribute("aria-pressed",index===i);
-    const file=viewed[i];
-    layers=encodingStim(file).split("TICK\n").slice(0,-1);
-    slider.max=String(layers.length);
-    const helpers=file.encoding.helpers;
-    highlight=layerMap(hw,layers,helpers);
+  function buildMap() {
+    const helpers=viewed[basis].encoding?.helpers??[];
+    highlight=layerMap(hw,layers.ops,helpers);
     const wire=q=>hw.ids[q]===q?"q"+q:"q"+q+" (site "+hw.ids[q]+")";
     $("encodingWires").textContent="Temporary wires · "+(helpers.length?helpers.map(wire).join(", "):"None")+
       ". Numbers in Stim are zero-based wire indices.";
-    selectLayer(1);
+  }
+  function selectBasis(i) {
+    if(!viewed) return;
+    basis=i;
+    const file=viewed[i],memory=context.memories[i];
+    for(const [j,key] of ["A","B"].entries()) {
+      const tab=$("showEncoder"+key);
+      tab.textContent=context.memories[j].name;
+      tab.setAttribute("aria-pressed",j===i);
+    }
+    layers=inputLayers(file,ideal());
+    slider.max=String(layers.ops.length);
+    groups=stages(file.encoding?.verification);
+    passes.replaceChildren(...(groups.length===1?[]:groups.map(g=>
+      button(g.label,"",()=>selectLayer(g.start+1)))));
+    passes.hidden=groups.length===1;
+    const method=context.method;
+    show("wireLegend",context.step===2 && !!file.encoding?.helpers.length);
+    $("encodingCaption").textContent=ideal()?"Gate order · no physical timing":
+      method==="product"?"Projection in round 1":file.encoding.native+" · "+layers.ops.length+" layers";
+    $("encodingTarget").replaceChildren(el("span","", "Target "+targetState(memory)),
+      ...memory.observables.map(({word},j)=>el("code","",memory.pauli+(j+1)+" = "+word)));
+    markColumn=drawTrace(chart,{layers:layers.ops,data:context.data,hardware:hw,encoder:true,
+      caption:memory.name+" · "+$("encodingTitle").textContent,breaks:groups.slice(1).map(g=>g.start),
+      onPick:j=>selectLayer(j+1,false)});
+    if(!preview.hidden) buildMap();
+    selectLayer(1,false);
   }
   $("showEncoderA").onclick=()=>selectBasis(0);
   $("showEncoderB").onclick=()=>selectBasis(1);
   $("encodingPrev").onclick=()=>selectLayer(slider.valueAsNumber-1);
   $("encodingNext").onclick=()=>selectLayer(slider.valueAsNumber+1);
   slider.oninput=()=>selectLayer(slider.valueAsNumber);
-  $("encodingNoise").onchange=()=>selectLayer(slider.valueAsNumber);
+  $("encodingNoise").onchange=()=>selectLayer(slider.valueAsNumber,false);
   function expand(yes) {
     preview.hidden=!yes;
     inspect.setAttribute("aria-expanded",yes);
     inspect.textContent=yes?"Hide gates":"View gates";
+    details.setAttribute("aria-expanded",yes);
+    details.textContent=yes?"Hide details":"Map & gates";
+    if(yes) {buildMap();selectLayer(slider.valueAsNumber,false);}
   }
+  details.onclick=()=>{
+    expand(preview.hidden);
+    if(!preview.hidden) preview.scrollIntoView({block:"nearest"});
+  };
   function close() {
-    viewed=layers=hw=highlight=null;
+    viewed=layers=hw=highlight=markColumn=null;
+    clearTrace(chart);
     $("encodingMap").replaceChildren();
     $("encodingGates").textContent="";
+    $("encodingTarget").replaceChildren();
+    $("encodingOps").textContent="";
+    show("encodingDiagram",false);
+    show("wireLegend",false);
     expand(false);
   }
   function open(files,hardware) {
-    hw=hardware;viewed=files;
+    hw=hardware; viewed=files;
+    show("encodingDiagram",true);
     selectBasis(0);
-    expand(true);
+    if(context.step===4) expand(true);
   }
-  function render(active,hw,files,report) {
+  function render(active,hardware,files,report,next) {
+    if(viewed && (!active || viewed!==files || context.step!==next.step)) close();
+    context=next;
     show("encoderPanel",active);
-    if(viewed && (!active || viewed!==files)) close();
+    if(!active) return;
+    const physical=context.method!=="product" && !ideal();
+    $("encodingTitle").textContent=ideal()?"Ideal encoding circuit":physical?"Encoding circuit":"Product state preparation";
+    show("inspectEncoder",context.step===4);
+    show("layerDetails",context.step===2 && !ideal());
+    show("encoderExports",physical);
+    show("encodingEnd",physical);
+    if(context.step===2 && viewed!==files) open(files,hardware);
     const box=$("encodingSummary");
     box.replaceChildren();
-    if(!active) return;
+    if(!physical) {
+      box.append(note(ideal()?"Ideal reference. Columns follow the gate order with no routing, noise or time cost.":
+        "Only local preparation runs here. To see a routed encoding circuit, choose Hardware-aware encoding and press Build input."));
+      return;
+    }
     const info=files??report?.runs;
     if(!info?.every(f=>f.encoding)) {
-      box.append(el("small","","View the physical gates for each basis or run an analysis to see the preparation cost. No extra syndrome round is added."));
+      box.append(note("View the physical gates for each memory experiment or run an analysis to see the preparation cost."));
       return;
     }
     for(const [i,{encoding:e}] of info.entries()) {
       const primary=e.physical_pairs+" "+e.native+" · "+(e.locations.single_qubit??0)+" single-qubit gates";
       const t=e.timing;
       const duration=t.elapsed_ns!=null?" · "+Number((t.elapsed_ns/1000).toPrecision(5))+" µs":"";
-      const extra=e.additional_sites.length?" · Extra sites "+e.additional_sites.map(q=>hw.ids[q]).join(", "):"";
-      const details=e.locations.reset+" resets · "+t.layers+" layers · "+t.idle_locations+" waits"+duration;
+      const extra=e.additional_sites.length?" · Extra sites "+e.additional_sites.map(q=>hardware.ids[q]).join(", "):"";
+      const costs=e.locations.reset+" resets · "+t.layers+" layers · "+t.idle_locations+" waits"+duration;
       const v=e.verification;
-      box.append(el("div","encoder-row",el("strong","",i?"B":"A"),el("div","",
-        el("b","",primary),el("small","",details),
+      box.append(el("div","encoder-row",el("strong","",context.memories[i].name),el("div","",
+        el("b","",primary),el("small","",costs),
         ...(v?[el("small","",v.passes+" verification "+(v.passes===1?"pass":"passes")+" · "+v.detectors+" readouts included")]:[]),
         el("small","",e.helpers.length+" temporary wires · "+e.total_sites+" sites "+
-          ($("main").dataset.step==="2"?"with current placement":"with extraction")+extra))));
+          (context.step===2?"with current placement":"with extraction")+extra))));
     }
   }
   return {render,open,close};
