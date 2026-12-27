@@ -10,7 +10,7 @@ import { $, all, el, icon, icons, routeIcon, show, enableGroup, download, saveJS
 import { network } from "./graph.js?v=enc1";
 import { summary, matrix, references, circuitView, showAnalysis, codeProofView, preparationLabels } from "./views.js?v=verify1";
 import { importPlacement } from "./project.js?v=verify1";
-import { sizeRange, rangeProblem, searchSizes, attemptLabels, solverAttempt, searchDefaults } from "./size-search.js?v=sharing1";
+import { sizeRange, rangeProblem, searchSizes, attemptLabels, solverAttempt, searchDefaults } from "./size-search.js?v=presets1";
 
 const site=document.documentElement.dataset, catalogue=site.catalog==="true";
 const solveURL=new URL("../"+site.worker+"?v=sharing1",import.meta.url);
@@ -266,12 +266,15 @@ async function job(label, work, {reveal=false}={}) {
 }
 $("cancel").onclick=()=>busy?.abort();
 
-// New choices update untouched fields only. A user can still keep the
-// same n, weight limit, or other constraints across several methods.
+// Keep the whole 5 × 5 preset after the first edit. Explicit edits survive
+// graph and task changes, but preset sharing never leaks into Place PCM.
 const editedInputs=new Set();
+let gridPreset;
 const gridSynthesis=()=>synthesizing() && hardware?.graph.id==="grid-5x5";
 function applyDefaults() {
-  const values=searchDefaults(selectedMethod(),gridSynthesis());
+  const grid=gridSynthesis(), defaults=searchDefaults(selectedMethod(),grid);
+  if(!editedInputs.size) gridPreset=null;
+  const values=grid ? (gridPreset ??= defaults) : defaults;
   for(const [id,value] of Object.entries(values)) {
     if(editedInputs.has(id)) continue;
     if(typeof value==="boolean") $(id).checked=value;
@@ -279,33 +282,17 @@ function applyDefaults() {
   }
 }
 $("resetSearch").onclick=()=>{
-  if(busy || !gridSynthesis()) return;
+  if(busy || !synthesizing()) return;
   editedInputs.clear();
   clearCode(); notice(""); applyDefaults(); updateForm(); render();
 };
 
-// Only an explicit click on this shortcut changes the sharing limit.
-$("exampleSharing").onclick=()=>{
-  const field=$("maxSharedAncilla");
-  field.value=$("exampleSharing").dataset.limit;
-  field.dispatchEvent(new Event("input",{bubbles:true}));
-  field.focus();
-};
-function sharingHint(method) {
+function sharingHint() {
   const limit=$n("maxSharedAncilla"), valid=$("maxSharedAncilla").validity.valid;
   $("sharingHint").textContent=!valid ? "Enter a whole number from 0 to 255." :
     (limit===0 ? "No sharing. Set 1 to allow two checks per site." :
       "Up to "+(limit+1)+" checks per site. Set 0 to disable sharing.")+
     " Includes bridges, Tangled pairs and flags.";
-  const button=$("exampleSharing");
-  const demo={bridge:4,tangled:3,mixed:5}[method];
-  const offer=gridSynthesis() && demo && limit===0 && !editedInputs.size &&
-    $n("n")===searchDefaults(method,true).n;
-  show("exampleSharing",!!offer);
-  if(offer) {
-    button.dataset.limit=demo;
-    button.textContent="5 × 5 example · Set max to "+demo;
-  }
 }
 
 function updateForm() {
@@ -326,10 +313,13 @@ function updateForm() {
   const cap=$("weight").value;
   const details=[];
   if($("css").checked) details.push("CSS checks only");
-  sharingHint(method);
+  sharingHint();
+  if($n("maxSharedAncilla")>0 && $("maxSharedAncilla").validity.valid)
+    details.push("Sharing limit "+$n("maxSharedAncilla"));
   if(cap) details.push("Max. weight "+cap);
   $("methodInfo").textContent=info[method]+(details.length ? " "+details.join(" · ")+".":"");
-  show("resetSearch",gridSynthesis() && (editedInputs.size>0 || $("n").valueAsNumber!==searchDefaults(method,true).n));
+  show("manualSearch",synth && editedInputs.size>0);
+  $("resetSearchLabel").textContent=gridSynthesis() ? "Restore "+title(method)+" defaults" : "Restore defaults";
   show("cssField",synth || auto);
   $("css").disabled=!synth && !auto;
   for (const label of all(".synth-only")) { label.hidden=!synth; label.querySelector("input").disabled=!synth; }
