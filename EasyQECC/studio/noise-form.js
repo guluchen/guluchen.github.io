@@ -1,15 +1,56 @@
 import { $, el, enableGroup, show } from "./ui.js";
 import { defaults } from "../memory-noise.js?v=20261223-placement1";
-import { durations, defaultCustom, gateNames, physicalRates, validateRates } from "./noise.js?v=enc1";
+import { durations, defaultCustom, gateNames, physicalRates, validateRates, pLimits } from "./noise.js?v=curve1";
+import { scientific, shiftDecade } from "./probability.js?v=curve1";
 
 const operations=Object.keys(durations);
 const names={single_qubit:"1Q gate",two_qubit:"2Q gate",reset:"Reset",measurement:"Readout",
   idle:"Idle",resonator_idle:"Resonator",S_DAG:"S†",H_YZ:"H_YZ"};
 const n=id=>$(id).valueAsNumber;
-const percent=p=>Number((100*p).toPrecision(4))+"%";
 const customTiming=()=>$("noiseModel").value==="custom" && $("autoIdle").checked;
+const fields=["p",...operations,"idle"];
+
+function stepValue(change) {
+  const value=n("p"), next=shiftDecade(value,change);
+  return next>0 && next!==value && next<=Number($("p").max)?next:null;
+}
+
+function adjustP(change) {
+  const input=$("p"), next=stepValue(change);
+  if(next==null || input.matches(":disabled")) return;
+  input.value=String(next);
+  input.dispatchEvent(new Event("input",{bubbles:true}));
+}
+
+function refreshNumbers() {
+  for(const id of fields) {
+    const value=n(id), label=$(id+"Scientific");
+    label.textContent=Number.isFinite(value) && value>=0 ? scientific(value,8) : "";
+    label.classList.toggle("long",label.textContent.length>11);
+    label.parentNode.classList.toggle("formatted",!!label.textContent);
+  }
+  $("pLower").disabled=$("p").disabled || stepValue(-1)==null;
+  $("pHigher").disabled=$("p").disabled || stepValue(1)==null;
+}
 
 export function setupNoiseForm() {
+  // Keep the actual numeric controls for decimal entry, validation and
+  // project restore. Only the resting label is typeset and rounded.
+  for(const id of fields) {
+    const input=$(id), wrapper=el("span","probability-input");
+    const label=el("span","probability-number");
+    label.id=id+"Scientific";
+    label.setAttribute("aria-hidden","true");
+    input.replaceWith(wrapper);
+    wrapper.append(input,label);
+  }
+  $("pLower").onclick=()=>adjustP(-1);
+  $("pHigher").onclick=()=>adjustP(1);
+  $("pControl").addEventListener("keydown",e=>{
+    if(e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !["ArrowLeft","ArrowRight"].includes(e.key)) return;
+    e.preventDefault();
+    adjustP(e.key==="ArrowLeft"?-1:1);
+  });
   $("gateTimes").addEventListener("invalid",()=>{ $("gateTimes").open=true; },true);
   for (const op of gateNames) {
     const input=el("input");
@@ -62,7 +103,7 @@ function preview(noise) {
     [...operations,"idle","resonator_idle"].filter(k=>noise[k]!=null).map(k=>[k,noise[k]]);
   const grid=el("div","probabilities");
   for(const [key,p] of entries) {
-    const val=el("strong","",percent(p));
+    const val=el("strong","",scientific(p));
     val.dataset.probability=String(p);
     val.title=String(p);
     grid.append(el("div","",el("span","",names[key]??key),val));
@@ -89,7 +130,8 @@ export function updateNoiseForm(plan) {
   const preset=model==="sd6" || model==="si1000";
   enableGroup("pField",preset);
   $("pLabel").textContent=model==="si1000"?"CZ error probability p":"Error probability p";
-  $("p").max=model==="si1000"?"0.1":"0.5";
+  $("p").max=pLimits[model]??0.5;
+  refreshNumbers();
   enableGroup("rates",custom);
   enableGroup("coherenceField",timed);
   enableGroup("fixedIdle",custom && !timed);
@@ -107,7 +149,7 @@ export function updateNoiseForm(plan) {
   $("noiseInfo").textContent={
     sd6:"Standard depolarizing. CX gates, single-qubit gates, resets, readouts and idle steps use p. Basis changes count as gates.",
     si1000:"Superconducting model. CZ gates use p. Readout or reset adds a 2p resonator channel once per layer to every other live qubit, even during gates.",
-    custom:(timed?"Enter probabilities as decimals. Each layer lasts as long as its longest operation.":
+    custom:(timed?"Tap a rate to edit its decimal value. Each layer lasts as long as its longest operation.":
       "Set a fixed idle probability for each unused live qubit per layer.")+
       (plan?.id==="geher" ? " The planned CZ circuit uses the Gehér reset and readout channels." : ""),
     noiseless:"All physical error probabilities are zero. This gives an ideal baseline.",

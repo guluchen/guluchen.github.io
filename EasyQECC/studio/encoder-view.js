@@ -4,6 +4,7 @@ import { edgeKey } from "../hardware.js?v=20261223-placement1";
 import { encodingStim } from "./analysis.js?v=verify1";
 import { drawTrace, clearTrace } from "./circuit-trace.js?v=wires1";
 import { targetState } from "./memory-bases.js?v=wires1";
+import { scientific } from "./probability.js?v=curve1";
 
 function stateSummary(encoders,verified,memories) {
   const detail=el("details","input-state",el("summary","","State before correction"));
@@ -19,7 +20,7 @@ function stateSummary(encoders,verified,memories) {
     const tr=el("tr","",el("th","",label));
     for(const row of rows) {
       const v=row?.[key];
-      const value=v==null?"—":v>0 && v<1e-6?(v*100).toPrecision(3)+"%":rate(v);
+      const value=v==null?"—":key==="target"?rate(v):scientific(v);
       tr.append(el("td","",value));
     }
     body.append(tr);

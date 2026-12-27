@@ -13,8 +13,8 @@
     }
   </script>
   <link rel="icon" href="./studio/mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./studio/studio.css?v=adaptive1">
-  <script type="module" src="./studio/app.js?v=adaptive1"></script>
+  <link rel="stylesheet" href="./studio/studio.css?v=curve1">
+  <script type="module" src="./studio/app.js?v=curve1"></script>
 </head>
 <body>
   <header class="mast"><div class="wrap top">
@@ -213,7 +213,15 @@
               <option value="noiseless">Noiseless</option>
             </select></label>
             <small id="noiseInfo"></small>
-            <label id="pField"><span id="pLabel">Error probability p</span><input id="p" type="number" step="any" min="0" max="0.5" inputmode="decimal" value="0.001" required></label>
+            <div id="pField">
+              <label id="pLabel" for="p">Error probability p</label>
+              <div id="pControl" role="group" aria-labelledby="pLabel">
+                <button type="button" id="pLower" aria-label="Divide p by 10" title="Divide p by 10"><span data-icon="left"></span>÷10</button>
+                <input id="p" type="number" step="any" min="0" max="0.5" inputmode="decimal" value="0.001" required aria-describedby="pHelp" aria-keyshortcuts="ArrowLeft ArrowRight">
+                <button type="button" id="pHigher" aria-label="Multiply p by 10" title="Multiply p by 10">×10<span data-icon="right"></span></button>
+              </div>
+              <small id="pHelp">Use the arrows for powers of ten or tap the value to enter a probability.</small>
+            </div>
             <div id="rates" hidden>
               <div class="line">
                 <label class="auto-idle"><input type="checkbox" id="autoIdle" checked>Auto idle from timing</label>
@@ -256,12 +264,24 @@
               </label>
               <label>Seed<input name="seed" id="seed" type="number" min="0" max="4294967294" inputmode="numeric" required value="0"></label>
             </div>
+            <small id="trialHelp" hidden>Each trial runs the full protocol. A nonzero check or flag stops the first sweep and starts a full second sweep.</small>
+            <div class="border" id="sweepOptions" hidden>
+              <label for="sweepCount">Sweep p</label>
+              <select id="sweepCount" aria-describedby="sweepRange">
+                <option value="3">3 points</option>
+                <option value="5" selected>5 points</option>
+                <option value="9">9 points</option>
+              </select>
+              <small id="sweepRange"></small>
+            </div>
+            <small id="sweepModels" hidden>Choose SD6 or SI1000 to sweep p.</small>
           </fieldset>
         </form>
         <div class="run-area">
           <div id="runStatus" role="status" aria-live="polite"></div>
           <div class="run-buttons">
             <button class="primary" id="run" type="submit" form="synthesis" disabled><span data-icon="play"></span><span id="runLabel">Synthesize PCM</span></button>
+            <button class="secondary" id="runSweep" type="button" hidden aria-controls="curvePanel"><span data-icon="chart"></span>Sweep p</button>
             <button class="stop" id="cancel" type="button" hidden><span data-icon="stop"></span>Cancel</button>
             <button class="secondary" id="viewInput" type="button" hidden aria-controls="encoderPanel"><span data-icon="circuit"></span>View circuit</button>
             <button class="primary" id="next" type="button" hidden><span id="nextLabel"></span><span data-icon="right"></span></button>
@@ -296,7 +316,7 @@
             </details>
             <details id="adaptiveFormat" hidden><summary>Adaptive test &amp; Stim file</summary>
               <div class="inset">
-                <p>One cycle starts with an ideal encoded state and ends with ideal recovery for scoring. Only faults in the extraction gates, resets, measurements and waits count. One faulty two-qubit gate counts once.</p>
+                <p>Each trial starts with an ideal encoded state and ends with ideal recovery for scoring. Only faults in the extraction gates, resets, measurements and waits count. One faulty two-qubit gate counts once.</p>
                 <p>Any nonzero syndrome or flag triggers the second sweep. An undetected fault must stay on the first sweep, with every readout and final check zero. DistQLDPC2 tests this path with ideal Bell references for all logical qubits.</p>
                 <p>The decoder search follows both paths. After a trigger, the lookup table uses the first flag pattern and the full second syndrome. Missing entries give no correction. The second sweep runs only after a trigger.</p>
                 <p>The Stim file covers the no-trigger path. Download Results for both tests and the fault traces.</p>
@@ -373,6 +393,24 @@
           <div class="panel-head"><h2>Logical error rate</h2><button class="plain" id="saveReport" disabled><span data-icon="download"></span>Report</button></div>
           <div id="lerResults"></div>
           <details class="explain"><summary>Readout &amp; scoring</summary><div id="readout" class="inset"></div></details>
+        </section>
+        <section class="panel" id="curvePanel" aria-labelledby="curveTitle" hidden>
+          <div class="panel-head">
+            <h2 id="curveTitle">LER vs p</h2>
+            <div class="button-row" id="curveActions" hidden>
+              <button type="button" class="plain" id="saveCSV" aria-label="Download LER values as CSV"><span data-icon="download"></span>CSV</button>
+              <button type="button" class="plain" id="saveSVG" aria-label="Download LER chart as SVG"><span data-icon="download"></span>SVG</button>
+            </div>
+          </div>
+          <div class="panel-body" id="curveBody">
+            <p class="meta" id="curveMeta"></p>
+            <div id="curveResults" hidden>
+              <div id="curveLegend"></div>
+              <div id="curvePlot" tabindex="0" role="slider" aria-label="Inspect a simulated p value" aria-describedby="curveHint"></div>
+              <div id="curveReadout"></div>
+              <small id="curveHint"></small>
+            </div>
+          </div>
         </section>
         <section class="panel" id="encoderPanel" aria-labelledby="encodingTitle" hidden>
           <div class="panel-head">
@@ -470,7 +508,9 @@
       <p><b>Group resets and measurements</b> tries several ways to line up independent operations within each round. It keeps the gate order on each wire and both Tangled readouts. For serial and adaptive plans, each check stays separate. The planner keeps the original schedule if none reduces the SI1000 waiting cost.</p>
       <p>To compare, run the same placement with the option off and on. Choose SI1000 in Analysis and keep the decoder, noise strength, shots and seed fixed. The circuit summary covers extraction after conversion to native CZ gates. Analysis also includes the experiment boundaries.</p>
       <h3>4 &nbsp; Analysis</h3>
-      <p>Estimate the probability that any logical observable is wrong after final data readout. Compare decoders on the same shots by keeping the seed and noise fixed. Changing the decoder, shots or seed preserves circuit distance.</p>
+      <p>LER measures the probability of a logical failure at the end of the protocol. Fixed circuits use decoded final data readout. Adaptive Flag-Bridge scores each complete trial once after any second sweep, lookup correction and ideal recovery. Triggering a second sweep alone does not count as a failure.</p>
+      <p>For SD6 and SI1000, the left arrow divides <var>p</var> by 10 and the right arrow multiplies it by 10. Tap the number to enter a decimal. <b>Estimate LER</b> runs one value. <b>Sweep p</b> samples 3, 5 or 9 values with the same shot budget and seed at each point. Cancel keeps completed points. Run the sweep again to finish the rest.</p>
+      <p>The log plot combines estimates from the same plan, input, model, decoder, shot count and seed. Use the pointer or arrow keys to inspect a point. Export raw values as CSV or save the plot as SVG. Changing decoder, shots or seed preserves circuit distance.</p>
       <p>With verification enabled, shots count attempts. LER is the fraction of accepted attempts with at least one logical error. A rejected preparation costs time but does not enter the LER denominator. Circuit distance includes the noisy preparation and requires all verification and memory detectors to stay silent.</p>
       <p><b>SD6</b> uses CX and a uniform probability. <b>SI1000</b> uses CZ and adds noise to other qubits during measurement and reset. Analysis counts the basis gates needed to run the same checks. See <a href="https://arxiv.org/pdf/2108.10457#page=4" target="_blank" rel="noopener noreferrer">Gidney et al., Tables 1–2</a>.</p>
       <p><b>Custom</b> accepts error probabilities per operation. Enter durations in ns and one effective coherence time in µs. For a wait of t, idle error is 1 − exp(−t/T), using matching units. Parallel gates start together. A qubit finishing early waits for the rest of the layer. <a href="https://par.nsf.gov/servlets/purl/10383202#page=9" target="_blank" rel="noopener noreferrer">Surf-Stitch §5.1</a> describes this estimate. Switch off Auto idle for a fixed probability per layer. The supported range is 0–50% per channel, so SI1000 accepts p up to 0.1.</p>

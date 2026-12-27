@@ -6,6 +6,7 @@ import { decoders } from "./decode.js?v=shots1";
 import { papers } from "./planner.js?v=align1";
 import { labels, nativeGate } from "./noise.js?v=enc1";
 import { verificationCount } from "./verification.js";
+import { scientific, intervalText } from "./probability.js?v=curve1";
 
 export function summary(candidates,index,report,select) {
   const {p}=candidates[index];
@@ -169,22 +170,23 @@ export function circuitView() {
 
 function adaptiveResults(analysis) {
   const results=$("lerResults");
-  results.replaceChildren(el("p","meta","Flag-Bridge · One adaptive cycle · Ideal exit"));
+  results.replaceChildren(el("p","meta","Adaptive Flag-Bridge · Ideal input and recovery"));
   const run=analysis?.runs[0];
   if (run) {
     const a=run.audit;
     results.append(el("div","probes",
-      el("div","probe",el("span","meta","Logical failure per cycle"),el("strong","value",rate(run.rate)),
-        el("small","",number(run.failures)+" / "+number(run.shots)+" failures"),
-        el("small","","95% CI  "+run.interval.map(rate).join(" – "))),
+      el("div","probe",el("span","meta","LER after protocol"),el("strong","value",scientific(run.rate)),
+        el("small","",number(run.failures)+" failures / "+number(run.shots)+" trials"),
+        el("small","","95% CI  "+intervalText(run))),
       el("div","probe",el("span","meta","Second sweep triggered"),el("strong","value",rate(run.triggered/run.shots)),
-        el("small","",number(run.flags)+" flagged first sweeps"),el("small","",number(run.misses)+" LUT misses"))));
+        el("small","",number(run.triggered)+" triggers / "+number(run.shots)+" trials"),
+        el("small","",number(run.flags)+" flagged · "+number(run.misses)+" LUT misses"))));
     results.append(a.passed ? note(number(a.cases)+" single-fault cases passed the lookup-table audit.") :
       el("p","caution",a.cases ? "Diagnostic only. The single-fault audit failed. "+a.ambiguous+
       " ambiguous addresses, "+a.missed+" missed triggers, "+a.wrong+" incorrect corrections and "+
       a.input+" input failures." : "No nonzero fault rates to audit."));
   }
-  results.append(note("This adaptive experiment uses an ideal input and final recovery. Compare it only with other runs using the same boundaries."));
+  results.append(note("Each trial is scored once at the end of the protocol, after any second sweep, LUT correction and ideal recovery. A trigger alone adds no failure."));
   $("readout").replaceChildren(note("On the first nonzero outcome, use its flag string and the full second syndrome for lookup. Unknown entries get identity. The ideal exit syndrome is used only for scoring."),
     note("The number of measured groups depends on earlier readouts. Export the branching plan in Extraction. A single fixed Stim circuit does not represent both paths."));
 }
@@ -231,11 +233,11 @@ function memoryResults(plan,analysis) {
   const body=el("div","probes");
   for (const i of [0,1]) {
     const run=analysis?.runs[i];
-    const panel=el("div","probe",el("span","meta",plan.memories[i].name+" · "+targetState(plan.memories[i])),el("strong","value",run?.rate!=null ? rate(run.rate) : "—"));
+    const panel=el("div","probe",el("span","meta",plan.memories[i].name+" · "+targetState(plan.memories[i])),el("strong","value",scientific(run?.rate)));
     if (run) {
       const post=run.postselection, scored=post?.accepted??run.shots;
-      if(scored) panel.append(el("small","",number(run.failures)+" / "+number(scored)+(post?" failures among accepted":" failures")),
-        el("small","","95% CI  "+run.interval.map(rate).join(" – ")));
+      if(scored) panel.append(el("small","",number(run.failures)+" failures / "+number(scored)+(post?" accepted":" shots")),
+        el("small","","95% CI  "+intervalText(run)));
       else panel.append(el("small","","No accepted inputs. LER unavailable."));
       if(post) {
         const acceptance=el("div","observed-acceptance",el("strong","","Accepted "+rate(post.rate)),
@@ -255,7 +257,7 @@ function memoryResults(plan,analysis) {
         const coverage=el("small","lut-coverage","LUT hit rate "+rate(hits/scored));
         if (run.lut.miss_policy==="bp_osd0") {
           coverage.append(el("br",""),number(misses)+" sent to BP",
-            el("br",""),"LUT alone "+rate(run.lut.lut_only_failures/scored));
+            el("br",""),"LUT alone "+scientific(run.lut.lut_only_failures/scored));
           if (misses) coverage.append(el("br",""),number(run.lut.rescued)+" fixed",
             el("br",""),number(run.lut.added_failures)+(run.lut.added_failures===1 ? " new error" : " new errors"));
         } else {
@@ -379,13 +381,13 @@ function noiseDescription(noise) {
     const extra=Object.entries(t.overrides_ns).map(([op,ns])=>op+" "+ns+" ns");
     return ["Custom · T "+t.coherence_us+" µs", "1Q / 2Q / reset / readout · "+ops+" ns",...extra].join(" · ");
   }
-  if (nativeGate(noise)) return labels[noise.model]+" · Simulated with "+nativeGate(noise)+" · p = "+noise.p;
-  return noise.model==="noiseless" ? "Noiseless" : "Custom · Idle "+noise.idle;
+  if (nativeGate(noise)) return labels[noise.model]+" · Simulated with "+nativeGate(noise)+" · p = "+scientific(noise.p,8);
+  return noise.model==="noiseless" ? "Noiseless" : "Custom · Idle "+scientific(noise.idle);
 }
 
 function timingLine(report,memories) {
   const {runs,noise,adaptive}=report;
-  const prefix=adaptive?"Mean per cycle":runs[0].postselection?"Accepted run before retries":"Per shot";
+  const prefix=adaptive?"Mean per trial":runs[0].postselection?"Accepted run before retries":"Per shot";
   function display(k,scale=1) {
     const values=runs.map(r=>Number((r.timing[k]/scale).toPrecision(5)));
     return values[0]===values[1] || adaptive?values[0]:memories[0].name+" "+values[0]+" / "+memories[1].name+" "+values[1];
@@ -417,10 +419,10 @@ export function showAnalysis(plan,analysis,history,restoreSettings) {
     log.append(el("div","estimate",
       el("div","",el("strong","",report.adaptive ? "Flag-Bridge LUT" : decoders[report.decoder]),el("small","",noiseDescription(report.noise)),
         ...(report.adaptive?[]:[el("small","",preparationLabels[report.preparation??"product"])]),
-        ...(report.noise.model==="custom"?[el("small","",["1Q "+report.noise.single_qubit,"2Q "+report.noise.two_qubit,
-          "Reset "+report.noise.reset,"Read "+report.noise.measurement].join(" · "))]:[]),
-        el("small","",number(report.shots)+(report.adaptive?" cycles":report.runs[0].postselection?" attempts":" shots")+" · Seed "+report.seed)),
-      el("div","",...report.runs.map((r,i) => el("strong","monospace",(report.adaptive ? "" : plan.memories[i].name+" ")+(r.rate==null?"—":rate(r.rate))))),btn));
+        ...(report.noise.model==="custom"?[el("small","",["1Q "+scientific(report.noise.single_qubit),"2Q "+scientific(report.noise.two_qubit),
+          "Reset "+scientific(report.noise.reset),"Read "+scientific(report.noise.measurement)].join(" · "))]:[]),
+        el("small","",number(report.shots)+(report.adaptive?" trials":report.runs[0].postselection?" attempts":" shots")+" · Seed "+report.seed)),
+      el("div","",...report.runs.map((r,i) => el("strong","monospace",(report.adaptive ? "" : plan.memories[i].name+" ")+scientific(r.rate)))),btn));
   }
   $("history").replaceChildren(head,log);
 }

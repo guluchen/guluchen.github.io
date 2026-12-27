@@ -8,6 +8,7 @@ export const labels = Object.freeze({
 });
 export const durations = Object.freeze({single_qubit:20, two_qubit:40, reset:500, measurement:500});
 export const coherenceUs = 100;
+export const pLimits=Object.freeze({sd6:0.5,si1000:0.1});
 export const gateNames = ["H","S","S_DAG","H_YZ","X","CX","CY","CZ"];
 
 function probability(x,name,ceiling=0.5) {
@@ -58,11 +59,11 @@ export function physicalRates(model,p,custom={}) {
   }
   if (model==="noiseless") return {model,single_qubit:0,two_qubit:0,reset:0,measurement:0,idle:0};
   if (model==="sd6") {
-    probability(p,"SD6");
+    probability(p,"SD6",pLimits.sd6);
     return {model,p,single_qubit:p,two_qubit:p,reset:p,measurement:p,idle:p};
   }
   if (model==="si1000") {
-    probability(p,"SI1000",0.1);
+    probability(p,"SI1000",pLimits.si1000);
     return {model,p,single_qubit:p/10,two_qubit:p,reset:2*p,measurement:5*p,idle:p/10,resonator_idle:2*p};
   }
   throw Error("Unknown noise model.");

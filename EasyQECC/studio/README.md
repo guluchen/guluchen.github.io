@@ -74,7 +74,7 @@ Supply a trusted **Circuit JSON** or **Report** to preserve its exact input sche
 
 ### Adaptive Flag-Bridge
 
-On the 5 × 5 grid, select **Bridge** and synthesize the PCM. In Encoding, choose **Ideal encoded state** or keep the default. In Extraction, select **Flag-Bridge · adaptive → Plan circuit → Compute both metrics**. Both tests use the same noisy operations as one adaptive LER cycle. This protocol always starts from an ideal encoded input and ends with ideal recovery for scoring. Older projects using the default Product state selection follow this same convention. Noisy preparation options are incompatible with the adaptive protocol.
+On the 5 × 5 grid, select **Bridge** and synthesize the PCM. In Encoding, choose **Ideal encoded state** or keep the default. In Extraction, select **Flag-Bridge · adaptive → Plan circuit → Compute both metrics**. Both tests use the same noisy operations as a complete run of this protocol. This protocol always starts from an ideal encoded input and ends with ideal recovery for scoring. Older projects using the default Product state selection follow this same convention. Noisy preparation options are incompatible with the adaptive protocol.
 
 | Metric | What counts as failure | How Studio checks it |
 |---|---|---|
@@ -85,11 +85,11 @@ Every nonzero first-sweep readout starts a second sweep, so an undetected fault 
 
 The decoder search stops the first sweep at the first nonzero group and then executes a full second sweep. The existing Flag-Bridge LUT uses the triggering flags and the second syndrome. If there is no trigger or no entry, the data gets no correction. The final ideal recovery uses the same minimum-weight syndrome table as LER. At a fixed point in the schedule, paths with the same decoder record and data Pauli modulo stabilizers have the same continuations. Keeping the cheapest such path preserves the minimum failure weight. A verified silent logical fault is also an upper bound on this weight. Each nonidentity channel outcome costs one fault, including a two-qubit Pauli at one location. Mutually exclusive alternatives at a location cannot be combined.
 
-Use **Fault traces** for the physical faults, trigger, lookup and residual Pauli. **Results** exports both tests as JSON. In the CLI, save the planned Circuit JSON as `cycle.json` and run the following commands from the directory containing `distance.mjs`.
+Use **Fault traces** for the physical faults, trigger, lookup and residual Pauli. **Results** exports both tests as JSON. In the CLI, save the planned Circuit JSON as `protocol.json` and run the following commands from the directory containing `distance.mjs`.
 
 ```sh
-node distance.mjs cycle.json --model sd6 --p 0.001 --export-dir results > distances.json
-node analyze.mjs cycle.json --model sd6 --p 0.001 --shots 10000 --seed 0 > ler.json
+node distance.mjs protocol.json --model sd6 --p 0.001 --export-dir results > distances.json
+node analyze.mjs protocol.json --model sd6 --p 0.001 --shots 10000 --seed 0 > ler.json
 ```
 
 `circuits[0].distance` and `decoder_failure.weight` are present only for exact results. Each metric has up to 600 seconds. The decoder stops after 200,000 retained states. Interrupted searches report proven bounds and any verified witness. A zero-rate model skips both tests. `no-trigger.cc.stim` reproduces the CC test. For decoder replay, `adaptive.json` includes the path and a sweep template. Sweep, layer and Stim line numbers start at 1. Rows and sites start at 0. A second-sweep fault uses the same template line in a new pass. Flag strings place the first auxiliary readout at the right. The `residual` field uses PCM column order.
@@ -201,14 +201,27 @@ Custom uses the gates in the plan. The Gehér CZ protocol retains its depolarizi
 
 **Report** includes `report.noise` and `report.runs[].timing`. Timed runs record `elapsed_ns` for the experiment and `idle_qubit_ns` summed over qubits. **Open placement** restores the noise settings from a report or a project saved in Analysis, checks placement and asks for a fresh circuit. A saved circuit can also be reused directly in the terminal.
 
+### End-of-protocol LER and sweeps
+
+Each trial contributes one final outcome. A fixed circuit tests whether any decoded logical bit is wrong at final readout. X memory and Z memory are separate experiments. A verified input contributes to LER only after acceptance. Adaptive Flag-Bridge runs the first sweep until an alarm or completion. An alarm causes a full second sweep followed by lookup correction. Both paths end with ideal recovery for scoring. Divide the final logical failures by the number of trials. Trigger frequency and time spent on each branch are separate diagnostics.
+
+**Estimate LER** evaluates the current setting. For SD6 or SI1000, change the exponent with the left arrow (÷10) and right arrow (×10), or tap the value to enter a decimal. Error rates appear in scientific notation. Input rounding is for display only. The simulator and exported data retain full numeric precision.
+
+**Sweep p** evaluates 3, 5 or 9 positive probabilities, including the selected p. Three points use whole decades. The denser grids add intermediate values. With p = 1 × 10⁻³, the five points are 1 × 10⁻⁴, 3 × 10⁻⁴, 1 × 10⁻³, 3 × 10⁻³ and 1 × 10⁻². A grid near the model limit shifts to stay within range. Custom defines rates separately. Noiseless and p = 0 support a single estimate.
+
+The plot combines completed points for the same placement, plan, input, noise model, decoder, shots and seed. A sweep reuses those points. Stop with **Cancel** and run it again to finish the missing values during this session. Inspect a point with touch, mouse or the arrow keys. This leaves the form and the selected p unchanged. The primary report stays at the selected p.
+
+Both axes are logarithmic. Bars show pointwise 95% Wilson intervals. A hollow downward triangle marks the upper end of the interval when no failures were observed. The measured LER in the data remains zero. With no accepted inputs the LER and interval are undefined. The graph leaves a gap and CSV uses empty fields. A **Report** contains the single estimate in `report`, completed runs in `history` and matching plot data in `curve`. CSV includes the scoring boundary, actual seed, attempted and scored counts, failures and confidence bounds. SVG saves a standalone plot. For the same p grid, the starting seed is reused at each p. The second memory uses the next seed.
+
 ### Repeat an analysis locally
 
-**Shots / basis** and the CLI option `--shots` accept 1 to 100,000,000 whole shots. The default is 10,000. X memory and Z memory each run the selected count. Verified encoding counts preparation attempts per basis. Adaptive Flag-Bridge uses a single count of cycles. The simulator processes bounded batches. For a long browser run, keep the tab open or use **Cancel** to stop without saving a partial estimate.
+**Shots / basis** and the CLI option `--shots` accept 1 to 100,000,000 whole shots. The default is 10,000. X memory and Z memory each run the selected count. Verified encoding counts preparation attempts per basis. Adaptive Flag-Bridge uses a single count of complete trials. The simulator processes bounded batches. For a long browser run, keep the tab open or use **Cancel** to stop without saving a partial estimate.
 
 Use the same checkout as [Run a search locally](#run-a-search-locally). Download **Circuit JSON** or **Report** from Studio. Use a trusted local export. The runner checks placement and physical gate conflicts, recomputes readouts and starts a fresh estimate. It carries over the saved shots, seed and decoder unless overridden. An explicit model selects its defaults. With no model argument it reuses saved noise, falling back to SD6 at p = 0.001.
 
 ```sh
 node EasyQECC/studio/analyze.mjs circuit.json --model si1000 --p 0.001 --shots 100000 > si.json
+node EasyQECC/studio/analyze.mjs circuit.json --model sd6 --p 0.001 --sweep 5 --shots 10000 > curve.json
 node EasyQECC/studio/analyze.mjs report.json --noise custom.json > timed.json
 node EasyQECC/studio/analyze.mjs report.json --model noiseless > clean.json
 ```
@@ -241,7 +254,7 @@ The table maps the full detector record to a predicted logical flip mask. It use
 
 The hypotheses are no events, one event, or two distinct independent terms in the circuit's detector error model. Terms with identical effects are merged first. For probabilities p and q, the relative weights are 1, p/(1−p), and p/(1−p) × q/(1−q). Sum weights for identical detector and logical masks, then choose the logical mask with the most weight. Numerical ties favor the smallest mask, with L0 as the low bit. Larger models use a single-event index to construct the same rows on demand.
 
-All shots count toward LER. A hit can also fail if the most likely logical mask is wrong. The two-event cutoff does not guarantee correction of two physical faults. These choices apply to fixed circuits. Adaptive Flag-Bridge keeps its separate lookup and experiment boundaries.
+All accepted shots count toward LER. A hit can also fail if the most likely logical mask is wrong. The two-event cutoff does not guarantee correction of two physical faults. These choices apply to fixed circuits. Adaptive Flag-Bridge keeps its separate lookup and experiment boundaries.
 
 ## Run a search locally
 

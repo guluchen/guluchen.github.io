@@ -7,7 +7,7 @@ export const MAX_SHOTS = 100_000_000;
 
 export function checkShots(shots) {
   if (!Number.isInteger(shots) || shots < 1 || shots > MAX_SHOTS)
-    throw Error("Use a whole number of shots or cycles from 1 to " + MAX_SHOTS.toLocaleString("en-US") + ".");
+    throw Error("Use a whole number of shots or trials from 1 to " + MAX_SHOTS.toLocaleString("en-US") + ".");
 }
 
 export const decoders = {
