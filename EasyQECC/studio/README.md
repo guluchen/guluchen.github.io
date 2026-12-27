@@ -70,11 +70,33 @@ Supply a trusted **Circuit JSON** or **Report** to preserve its exact input sche
 - **X memory and Z memory** count the fewest independent allowed fault locations that leave every detector unchanged and flip at least one requested logical observable. The two memory experiments test complementary logical bases. Each has its own initial conditions and measurements. Circuit distance does not depend on the decoder or the number of samples. A specific decoder can fail even when the available information would permit recovery.
 - **Undetected faults** gives a witness in each basis and the one-based line numbers in the corresponding CC download. For example, IX on q16, q17 means identity on 16 and an X error on 17 at the same noisy two-qubit operation. The measurement probabilities set the supported faults. A zero channel contributes no faults. Noiseless mode still verifies the code.
 - Each CC run has a 600-second budget. Completed results require a matching lower bound and a verified witness. An interrupted search can report a lower bound and an optional verified upper bound. A hard abort may have no result. **No logical fault** means the allowed channels cannot produce an undetected logical flip in this experiment.
-- Changing the plan, preparation or noise clears circuit distances. A verified code result stays associated with its PCM. Adaptive Flag-Bridge branches on measurement results and has no fixed pair of Stim circuits here. Its code parameters remain visible in Encoding.
+- Changing the plan, preparation or noise clears circuit distances. A verified code result stays associated with its PCM.
+
+### Adaptive Flag-Bridge
+
+On the 5 × 5 grid, select **Bridge** and synthesize the PCM. In Encoding, choose **Ideal encoded state** or keep the default. In Extraction, select **Flag-Bridge · adaptive → Plan circuit → Compute both metrics**. Both tests use the same noisy operations as one adaptive LER cycle. This protocol always starts from an ideal encoded input and ends with ideal recovery for scoring. Older projects using the default Product state selection follow this same convention. Noisy preparation options are incompatible with the adaptive protocol.
+
+| Metric | What counts as failure | How Studio checks it |
+|---|---|---|
+| Circuit distance | A logical flip with all first-sweep readouts and final stabilizer checks zero | DistQLDPC2 full CC on the no-trigger path |
+| Minimum decoder-failure weight | A logical error after the actual lookup-table correction and ideal exit, with or without a trigger | Increasing fault weight on all reachable adaptive paths |
+
+Every nonzero first-sweep readout starts a second sweep, so an undetected fault must complete the first sweep with no trigger. The CC probe includes one detector per root or flag readout, ideal terminal checks, and two Bell observables per logical qubit. A noiseless reference per logical qubit makes both logical Pauli components visible without adding hardware sites. The result is one circuit distance across all logical qubits. This test has different boundaries from the fixed X and Z memory experiments.
+
+The decoder search stops the first sweep at the first nonzero group and then executes a full second sweep. The existing Flag-Bridge LUT uses the triggering flags and the second syndrome. If there is no trigger or no entry, the data gets no correction. The final ideal recovery uses the same minimum-weight syndrome table as LER. At a fixed point in the schedule, paths with the same decoder record and data Pauli modulo stabilizers have the same continuations. Keeping the cheapest such path preserves the minimum failure weight. A verified silent logical fault is also an upper bound on this weight. Each nonidentity channel outcome costs one fault, including a two-qubit Pauli at one location. Mutually exclusive alternatives at a location cannot be combined.
+
+Use **Fault traces** for the physical faults, trigger, lookup and residual Pauli. **Results** exports both tests as JSON. In the CLI, save the planned Circuit JSON as `cycle.json` and run the following commands from the directory containing `distance.mjs`.
+
+```sh
+node distance.mjs cycle.json --model sd6 --p 0.001 --export-dir results > distances.json
+node analyze.mjs cycle.json --model sd6 --p 0.001 --shots 10000 --seed 0 > ler.json
+```
+
+`circuits[0].distance` and `decoder_failure.weight` are present only for exact results. Each metric has up to 600 seconds. The decoder stops after 200,000 retained states. Interrupted searches report proven bounds and any verified witness. A zero-rate model skips both tests. `no-trigger.cc.stim` reproduces the CC test. For decoder replay, `adaptive.json` includes the path and a sweep template. Sweep, layer and Stim line numbers start at 1. Rows and sites start at 0. A second-sweep fault uses the same template line in a new pass. Flag strings place the first auxiliary readout at the right. The `residual` field uses PCM column order.
 
 ### Initial state
 
-The method in Encoding applies to LER, the two Stim files and circuit distance. Each basis fixes k commuting logical observables. These are memory tests of known eigenstates. They do not implement fault-tolerant encoding of an arbitrary unknown input.
+For fixed schedules, the method in Encoding applies to LER, the two Stim files and circuit distance. Each basis fixes k commuting logical observables. These are memory tests of known eigenstates. They do not implement fault-tolerant encoding of an arbitrary unknown input.
 
 | Initial state | What happens before the scheduled rounds | First syndrome checks |
 |---|---|---|

@@ -13,8 +13,8 @@
     }
   </script>
   <link rel="icon" href="./studio/mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./studio/studio.css?v=shots1">
-  <script type="module" src="./studio/app.js?v=shots1"></script>
+  <link rel="stylesheet" href="./studio/studio.css?v=adaptive1">
+  <script type="module" src="./studio/app.js?v=adaptive1"></script>
 </head>
 <body>
   <header class="mast"><div class="wrap top">
@@ -195,7 +195,7 @@
               <button type="button" class="mini" id="editEncoding"><span data-icon="edit"></span>Edit</button>
             </div>
             <div class="encoding-link" id="analysisDistance" hidden>
-              <div><small>Circuit distance</small><strong id="distanceSummary"></strong></div>
+              <div><small id="distanceSummaryLabel">Circuit distance</small><strong id="distanceSummary"></strong></div>
               <button type="button" class="mini" id="viewDistance">Extraction<span data-icon="arrow"></span></button>
             </div>
             <label>Decoder<select id="decoder" name="decoder">
@@ -288,11 +288,23 @@
           <div class="panel-body stack">
             <div class="distance-test">
               <div id="distances" aria-live="polite"></div>
-              <button class="secondary" id="computeDistance" aria-describedby="distanceHelp"><span data-icon="play"></span>Compute circuit distance</button>
+              <button class="secondary" id="computeDistance" aria-describedby="distanceHelp"><span data-icon="play"></span><span id="computeLabel">Compute circuit distance</span></button>
             </div>
             <small id="distanceHelp"></small>
-            <details id="faultDetails" hidden><summary>Undetected faults</summary>
+            <details id="faultDetails" hidden><summary id="faultHeading">Undetected faults</summary>
               <div class="inset" id="faultLocations"></div>
+            </details>
+            <details id="adaptiveFormat" hidden><summary>Adaptive test &amp; Stim file</summary>
+              <div class="inset">
+                <p>One cycle starts with an ideal encoded state and ends with ideal recovery for scoring. Only faults in the extraction gates, resets, measurements and waits count. One faulty two-qubit gate counts once.</p>
+                <p>Any nonzero syndrome or flag triggers the second sweep. An undetected fault must stay on the first sweep, with every readout and final check zero. DistQLDPC2 tests this path with ideal Bell references for all logical qubits.</p>
+                <p>The decoder search follows both paths. After a trigger, the lookup table uses the first flag pattern and the full second syndrome. Missing entries give no correction. The second sweep runs only after a trigger.</p>
+                <p>The Stim file covers the no-trigger path. Download Results for both tests and the fault traces.</p>
+                <small id="adaptiveVersion"></small>
+                <div class="button-row">
+                  <button class="mini" id="silentStim" disabled><span data-icon="download"></span>no-trigger.cc.stim</button>
+                </div>
+              </div>
             </details>
             <details id="distanceFormat"><summary>Stim files &amp; solver details</summary>
               <div class="inset">
@@ -453,6 +465,7 @@
       <p>For postselection, keep an attempt only if every verifier bit is zero. The preview predicts the acceptance probability from the noise model for up to 18 bits. Larger checks use the measured fraction in Analysis. The expected number of preparations per accepted input is 1 divided by the acceptance probability. Each attempt completes all passes. The estimate excludes classical feedback delay.</p>
       <h3>3 &nbsp; Syndrome extraction</h3>
       <p>After <b>Plan circuit</b>, choose <b>Compute circuit distance</b> to test both complementary readouts. Each distance counts the fewest physical faults that flip a logical result without triggering a detector. This includes noisy preparation, verification and final readout. Changing the input, circuit or noise clears these results.</p>
+      <p>For <b>Flag-Bridge · adaptive</b>, choose <b>Compute both metrics</b>. Circuit distance counts faults that cause an undetected logical error. Minimum decoder-failure weight counts faults that defeat the lookup table, even when an alarm triggers a second sweep. Both tests and adaptive LER use an ideal encoded input and ideal recovery. Choose Ideal encoded state or keep the default Product state to enable this protocol.</p>
       <p>The PCM, data sites and syndrome roots stay fixed. Plan a circuit, then scroll through the actual gate layers. Basic and Boris offer three-round schedules. The routed protocols follow the contacts selected by SAT. Only compatible choices are available.</p>
       <p><b>Group resets and measurements</b> tries several ways to line up independent operations within each round. It keeps the gate order on each wire and both Tangled readouts. For serial and adaptive plans, each check stays separate. The planner keeps the original schedule if none reduces the SI1000 waiting cost.</p>
       <p>To compare, run the same placement with the option off and on. Choose SI1000 in Analysis and keep the decoder, noise strength, shots and seed fixed. The circuit summary covers extraction after conversion to native CZ gates. Analysis also includes the experiment boundaries.</p>

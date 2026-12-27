@@ -354,6 +354,21 @@ footer svg{width:14px}
 #saveDistances{flex-shrink:0}
 #distancePanel p{font-size:14px}
 #distancePanel .inset p{margin-bottom:9px}
+#distances.adaptive{flex-basis:100%;gap:12px}
+#distances.adaptive .distance-line{grid-template-rows:auto auto 1fr;gap:5px;padding:13px;background:var(--soft);border-radius:10px}
+#distances.adaptive .distance-line span{font-weight:560;color:var(--text);line-height:1.35}
+#distances.adaptive .distance-line strong{color:var(--accent)}
+#distances.adaptive .distance-line strong.pending{color:var(--muted);font-size:14px}
+#distances.adaptive .distance-line small{line-height:1.45}
+#distances.adaptive + #computeDistance{flex:0 1 auto}
+#adaptiveVersion{display:block;margin-bottom:8px}
+#faultLocations code{overflow-wrap:anywhere;white-space:normal}
+@media(max-width:550px){
+  #distances.adaptive{flex-direction:column;gap:8px}
+  #distances.adaptive .distance-line{grid-template-columns:1fr auto;grid-template-rows:auto auto;align-items:center;gap:4px 10px}
+  #distances.adaptive .distance-line small{grid-column:1/-1}
+  #distances.adaptive + #computeDistance{flex:1}
+}
 .history-list{overflow-y:auto;max-height:370px}
 .estimate{display:grid;grid-template-columns:minmax(0,1fr) minmax(86px,auto) auto;align-items:center;gap:18px;padding:14px 22px;font-size:14px}
 .estimate+.estimate{border-top:1px solid var(--soft)}

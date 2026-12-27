@@ -110,27 +110,34 @@ export function cssMatrices(p) {
   return [checks("X"),checks("Z"),logicals("Z"),logicals("X")];
 }
 
-// Code-distance probe only. Each of the k free inputs is maximally entangled
-// with a clean reference. After ideal decoding and undoing the Bell pairs,
-// a flipped pivot is a syndrome and either decoded Bell bit is a logical.
-// There is exactly one cost-one XYZ channel per DATA qubit and no others.
-export function bellProbe(p) {
+// Clean boundary for tests of an arbitrary logical state. The extra k
+// reference wires never interact with the hardware between the boundaries.
+export function bellBoundary(p) {
   validate(p);
   const {n,k}=p;
   const {pivots,free,inverse,gates}=diagonalize(p.pcm,n,{strict:false});
   if(free.length!==k || !pivots.length) throw Error("Expected a stabilizer code with checks.");
-  const sites=Array.from({length:n+k},(_,i)=>i);
   const bell=free.flatMap((q,i)=>[["H",q],["CX",q,n+i]]);
-  const lines=["R "+sites.join(" "), ...bell.concat(inverse).map(g=>g.join(" ")),"TICK",
+  return {pivots,free,prepare:bell.concat(inverse),decode:gates.concat(bell.slice().reverse())};
+}
+
+// Code-distance probe only. There is exactly one cost-one XYZ channel per
+// DATA qubit and no others. A flipped pivot is a syndrome, either decoded
+// Bell bit is a logical flip.
+export function bellProbe(p) {
+  const {n,k}=p;
+  const {pivots,free,prepare,decode}=bellBoundary(p);
+  const sites=Array.from({length:n+k},(_,i)=>i);
+  const lines=["R "+sites.join(" "), ...prepare.map(g=>g.join(" ")),"TICK",
     "DEPOLARIZE1(0.001) "+sites.slice(0,n).join(" "),"TICK",
-    ...gates.concat(bell.slice().reverse()).map(g=>g.join(" ")),"M "+sites.join(" ")];
+    ...decode.map(g=>g.join(" ")),"M "+sites.join(" ")];
   const rec=q=>" rec["+(q-n-k)+"]";
   pivots.forEach(q=>lines.push("DETECTOR"+rec(q)));
   free.forEach((q,i)=>{
     lines.push("OBSERVABLE_INCLUDE("+(2*i)+")"+rec(q));
     lines.push("OBSERVABLE_INCLUDE("+(2*i+1)+")"+rec(n+i));
   });
-  return {stim:lines.join("\n")+"\n", firstFault:n+k+bell.length+inverse.length};
+  return {stim:lines.join("\n")+"\n", firstFault:n+k+prepare.length};
 }
 
 export function verifyCodeWord(p,word,weight) {
