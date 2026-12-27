@@ -70,6 +70,11 @@ export function layoutFromPoint(p, hw) {
     h_x:part("XY"), h_z:part("ZY"), data:hw.vertices.map(v => Number(dataIndex.has(v))),
     data_of_qubit:data, ancilla_of_stab:routes.map(r => r.sites[0]), flags_of_stab:routes.map(r => r.flags),
     active_couplers:[...active].filter(e => !hw.hard.has(e)).map(e => e.split(":").map(Number)) };
+  // assertPlacement already enforced the per-site limit and disjoint roles.
+  // A saved point loses the legacy flag policy. Boris treats an omitted
+  // value as exclusive, so restore sharing only for flags actually reused.
+  const flags=layout.flags_of_stab.flat();
+  if (new Set(flags).size < flags.length) layout.distinct_ancilla=false;
   if (kinds(p).includes("bridge")) {
     layout.bridge_of_stab = routes.map(r => ({ members:r.sites, edges:r.tree,
       controls:[...r.controls].sort((a,b) => dataIndex.get(a[1])-dataIndex.get(b[1])).map(c => c[0]) }));

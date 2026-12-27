@@ -1,12 +1,12 @@
 import { workerTask } from "../worker-task.js?v=20261223-placement1";
 import { setupNoiseForm, formNoise, updateNoiseForm, restoreNoise, resetCustom } from "./noise-form.js?v=timing1";
-import { kinds, title, codeLabel, methods, candidates, graphInfo, noResult } from "./pcm.js?v=sharing1";
+import { kinds, title, codeLabel, methods, candidates, graphInfo, noResult } from "./pcm.js?v=align2";
 import { makePlan, protocols, verifyAlignment } from "./planner.js?v=align1";
 import { acceptDistance } from "./analysis.js?v=timing1";
 import { $, all, el, icon, icons, routeIcon, show, enableGroup, download, saveJSON, basename, pill, options, number } from "./ui.js";
 import { network } from "./graph.js?v=range1";
 import { summary, matrix, references, circuitView, showAnalysis } from "./views.js?v=align1";
-import { importPlacement } from "./project.js?v=sharing1";
+import { importPlacement } from "./project.js?v=align2";
 import { sizeRange, rangeProblem, searchSizes, attemptLabels, bridgeExample, solverAttempt, searchDefaults } from "./size-search.js?v=sharing1";
 
 const site=document.documentElement.dataset, catalogue=site.catalog==="true";
