@@ -1,4 +1,4 @@
-import { assertPlacement, layoutFromPoint, pcmMethod, routeSites } from "./pcm.js?v=sharing1";
+import { assertPlacement, layoutFromPoint, pcmMethod, routeSites } from "./pcm.js?v=align2";
 
 // A saved experiment can be read as a *placement*. Never treat imported
 // gates, LER samples, distances or decoder output as fresh measurements.
