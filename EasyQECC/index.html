@@ -13,8 +13,8 @@
     }
   </script>
   <link rel="icon" href="./studio/mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./studio/studio.css?v=steps1">
-  <script type="module" src="./studio/app.js?v=steps1"></script>
+  <link rel="stylesheet" href="./studio/studio.css?v=wires1">
+  <script type="module" src="./studio/app.js?v=wires1"></script>
 </head>
 <body>
   <header class="mast"><div class="wrap top">
@@ -260,6 +260,7 @@
           <div class="run-buttons">
             <button class="primary" id="run" type="submit" form="synthesis" disabled><span data-icon="play"></span><span id="runLabel">Synthesize PCM</span></button>
             <button class="stop" id="cancel" type="button" hidden><span data-icon="stop"></span>Cancel</button>
+            <button class="secondary" id="viewInput" type="button" hidden aria-controls="encoderPanel"><span data-icon="circuit"></span>View circuit</button>
             <button class="primary" id="next" type="button" hidden><span id="nextLabel"></span><span data-icon="right"></span></button>
           </div>
         </div>
@@ -292,7 +293,7 @@
             </details>
             <details id="distanceFormat"><summary>Stim files &amp; solver details</summary>
               <div class="inset">
-                <p>A and B test complementary logical bases. Each result counts the fewest faults that flip a logical readout without triggering a detector, including faults during noisy preparation.</p>
+                <p>X memory and Z memory test complementary logical bases. The file letters identify the original Stim exports. Each result counts the fewest faults that flip a logical readout without triggering a detector, including faults during noisy preparation.</p>
                 <div class="button-row">
                   <button class="secondary" id="stimA"><span data-icon="download"></span>A.stim</button>
                   <button class="secondary" id="stimB"><span data-icon="download"></span>B.stim</button>
@@ -317,7 +318,7 @@
           <div id="planStats" class="metrics"></div>
           <div id="alignment" aria-live="polite" hidden></div>
           <div class="line strip"><div id="rounds" class="tabs" aria-label="Round"></div><span class="meta" id="tickCount"></span></div>
-          <div id="gateScroll" tabindex="0" aria-label="Scrollable circuit"></div>
+          <div id="gateScroll" class="circuit-scroll" tabindex="0" aria-label="Scrollable circuit"></div>
           <div id="scrub">
             <button id="prevTick" class="square" aria-label="Previous layer"><span data-icon="left"></span></button>
             <input id="tick" type="range" aria-label="Selected layer" min="1" max="2" value="1">
@@ -353,39 +354,50 @@
           <div class="table-scroll" id="matrixGrid"></div>
           <div id="checkDetail"></div>
         </section>
-        <section class="panel" id="preparationPanel" hidden>
-          <div class="panel-head">
-            <h2>Logical inputs</h2>
-            <button class="plain" id="saveEncoding" disabled><span data-icon="download"></span>Encoding JSON</button>
-          </div>
-          <div class="panel-body stack" id="preparationPreview" aria-live="polite"></div>
-        </section>
         <section class="panel" id="lerPanel" hidden>
           <div class="panel-head"><h2>Logical error rate</h2><button class="plain" id="saveReport" disabled><span data-icon="download"></span>Report</button></div>
           <div id="lerResults"></div>
           <details class="explain"><summary>Readout &amp; scoring</summary><div id="readout" class="inset"></div></details>
         </section>
-        <section class="panel" id="encoderPanel" hidden>
+        <section class="panel" id="encoderPanel" aria-labelledby="encodingTitle" hidden>
           <div class="panel-head">
-            <h2>Encoding circuit</h2>
+            <h2 id="encodingTitle">Encoding circuit</h2>
+            <div id="wireLegend" hidden>
+              <span class="legend-item"><i class="dot data"></i>Data</span>
+              <span class="legend-item"><i class="dot bridge"></i>Temporary</span>
+            </div>
             <button class="mini" id="inspectEncoder" aria-expanded="false" aria-controls="encoderPreview">View gates</button>
           </div>
-          <div class="panel-body stack">
-            <div id="encodingSummary" aria-live="polite"></div>
-            <div id="encoderPreview" hidden>
-              <div class="line">
-                <div class="tabs" role="group" aria-label="Encoding basis">
-                  <button id="showEncoderA" aria-pressed="true">A</button>
-                  <button id="showEncoderB" aria-pressed="false">B</button>
-                </div>
-                <label><input type="checkbox" id="encodingNoise"> Show noise</label>
+          <div id="encodingDiagram" hidden>
+            <div class="encoder-header">
+              <div class="tabs" role="group" aria-label="Encoding basis">
+                <button id="showEncoderA" aria-pressed="true"></button>
+                <button id="showEncoderB" aria-pressed="false"></button>
               </div>
+              <span id="encodingCaption" class="meta"></span>
+            </div>
+            <div id="encodingTarget"></div>
+            <div id="encodingPasses" class="tabs" role="group" aria-label="Jump to stage" hidden></div>
+            <div id="encodingScroll" class="circuit-scroll" tabindex="0" role="region" aria-label="Scrollable input circuit"></div>
+            <div class="encoder-footer">
               <div class="line encoder-track">
                 <button id="encodingPrev" class="square" aria-label="Previous encoding layer"><span data-icon="left"></span></button>
                 <input id="encodingTick" type="range" aria-label="Encoding layer" min="1" value="1">
                 <button id="encodingNext" class="square" aria-label="Next encoding layer"><span data-icon="right"></span></button>
               </div>
-              <strong id="encodingLayer"></strong>
+              <div class="line layer-caption">
+                <strong id="encodingLayer"></strong>
+                <button id="layerDetails" class="plain" aria-controls="encoderPreview" aria-expanded="false">Map &amp; gates</button>
+              </div>
+              <div id="encodingOps"></div>
+            </div>
+          </div>
+          <div class="panel-body stack">
+            <div id="encoderPreview" hidden>
+              <div class="line">
+                <strong>Layer details</strong>
+                <label><input type="checkbox" id="encodingNoise"> Show noise</label>
+              </div>
               <div class="encoder-stage">
                 <svg id="encodingMap" role="img" viewBox="0 0 320 260" aria-label="Encoder couplers and active wires"></svg>
                 <pre id="encodingGates" tabindex="0" aria-label="Encoder operations"></pre>
@@ -397,12 +409,20 @@
               </div>
               <small id="encodingWires"></small>
             </div>
-            <div class="button-row">
+            <div id="encodingSummary" aria-live="polite"></div>
+            <div class="button-row" id="encoderExports">
               <button class="secondary" id="encoderA"><span data-icon="download"></span>A.encoding.stim</button>
               <button class="secondary" id="encoderB"><span data-icon="download"></span>B.encoding.stim</button>
             </div>
-            <small>These files end before the first check. Download the full memory circuits in Extraction.</small>
+            <small id="encodingEnd">These files stop before syndrome extraction. Download full memory circuits in Extraction.</small>
           </div>
+        </section>
+        <section class="panel" id="preparationPanel" hidden>
+          <div class="panel-head">
+            <h2>Logical inputs</h2>
+            <button class="plain" id="saveEncoding" disabled><span data-icon="download"></span>Encoding JSON</button>
+          </div>
+          <div class="panel-body stack" id="preparationPreview" aria-live="polite"></div>
         </section>
         <section class="panel" id="history" hidden></section>
       </div>
@@ -424,7 +444,8 @@
       <h3>2 &nbsp; Encoding</h3>
       <p>The selected PCM fixes the number of data qubits <var>n</var>, logical qubits <var>k</var> and code distance <var>d</var>. Studio shows these values automatically. It checks imported and custom codes in the background. A question mark means the exact distance is unknown.</p>
       <p><a href="?demo=boris" target="_blank" rel="noopener">Open the Boris encoding demo ↗</a> to try two verification passes on a fixed nine-qubit code. Choose Extraction, then Plan circuit and Analysis. The browser recomputes every result.</p>
-      <p>A and B are separate memory experiments. Each targets known +1 logical observables. Product state uses the first extraction round to project the input. Noisy projection adds a separate copy of that round and a virtual Pauli frame. Ideal encoding prepares a reference state without routing, time or noise.</p>
+      <p>X memory and Z memory test complementary logical bases in separate runs. Each measures all k logical qubits. X memory targets logical |+⟩ states and Z memory targets logical |0⟩ states. The physical readout may mix X, Y and Z. Matching logical indices anticommute. The Stim mapping shows how the raw outcomes combine for each logical observable. Product state uses the first extraction round to project the input. Noisy projection adds a separate copy of that round and a virtual Pauli frame. Ideal encoding prepares a reference state without routing, time or noise.</p>
+      <p>After <b>Build input</b>, select either basis and scroll the circuit from left to right. A column shows operations in one layer. R resets a wire to |0⟩ and M measures it in Z. The q labels match the Stim wire indices. Tap a layer or use the slider to inspect its gates. <b>Map &amp; gates</b> shows hardware sites and optional noise. For a verified encoder, jump to a verification pass to see its readouts. The ideal reference shows gate order without physical timing.</p>
       <p>Hardware-aware encoding routes the preparation gates on the selected graph and counts resets, interactions and waiting errors. A single fault can flip the logical value. Choose one or two verification passes to check each logical observable before starting extraction. For two passes, the compiler tries equivalent observables that detect ambiguous encoding faults without adding two-qubit gates. This test requires a known input. The fault screen cannot certify the full circuit.</p>
       <p>For postselection, keep an attempt only if every verifier bit is zero. The preview predicts the acceptance probability from the noise model for up to 18 bits. Larger checks use the measured fraction in Analysis. The expected number of preparations per accepted input is 1 divided by the acceptance probability. Each attempt completes all passes. The estimate excludes classical feedback delay.</p>
       <h3>3 &nbsp; Syndrome extraction</h3>
