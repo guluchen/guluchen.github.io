@@ -10,7 +10,7 @@ import { $, all, el, icon, icons, routeIcon, show, enableGroup, download, saveJS
 import { network } from "./graph.js?v=enc1";
 import { summary, matrix, references, circuitView, showAnalysis, codeProofView, preparationLabels } from "./views.js?v=verify1";
 import { importPlacement } from "./project.js?v=verify1";
-import { sizeRange, rangeProblem, searchSizes, attemptLabels, bridgeExample, solverAttempt, searchDefaults } from "./size-search.js?v=sharing1";
+import { sizeRange, rangeProblem, searchSizes, attemptLabels, solverAttempt, searchDefaults } from "./size-search.js?v=sharing1";
 
 const site=document.documentElement.dataset, catalogue=site.catalog==="true";
 const solveURL=new URL("../"+site.worker+"?v=sharing1",import.meta.url);
@@ -139,8 +139,6 @@ function renderControls() {
   $("saveEncoding").disabled=running || !prepared;
   $("saveGraph").disabled=!hardware;
   $("load").disabled=running || !graphs;
-  $("bridgeDemo").disabled=running || !hardware;
-  show("bridgeDemo",step===1 && !imported && synthesizing() && !candidate());
   $("run").setAttribute("form",forms[step]);
   $("run").type=imported && step===1 ? "button" : "submit";
   $("run").disabled=running || !hardware;
@@ -440,28 +438,6 @@ function solve() {
   },{reveal:true});
 }
 
-async function runBridgeDemo() {
-  if(busy || step!==1) return;
-  const example=bridgeExample;
-  if(hardware?.graph.id!==example.graph) await chooseGraph(example.graph);
-  if(hardware?.graph.id!==example.graph || busy) return;
-  clearCode();
-  const form=$("synthesis");
-  form.elements.task.value="synth";
-  form.elements.method.value=example.synth.method;
-  editedInputs.clear();
-  $("fixedSize").checked=false;
-  $("m").value=example.n-example.k_min;
-  $("css").checked=example.css;
-  $("maxSharedAncilla").value=example.max_shared_ancilla;
-  const settings={n:example.n,kMin:example.k_min,dMin:example.synth.d_min,
-    flags:example.flags_per_ancilla,extra:example.bridge_qubits,time:example.timeout_secs,
-    weight:example.synth.max_weight ?? "",models:example.synth.models,solutions:example.synth.solutions};
-  for (const [key,value] of Object.entries(settings)) $(key).value=value;
-  updateForm(); render();
-  return solve();
-}
-$("bridgeDemo").onclick=runBridgeDemo;
 $("exportSearch").onclick=()=>{
   if (busy || !synthesizing() || !$("synthesis").reportValidity()) return;
   try {
@@ -900,7 +876,6 @@ async function init() {
   graphs=await response.json();
   graphMenu();
   const params=new URLSearchParams(location.search);
-  if(params.get("demo")==="bridge") return runBridgeDemo();
   const example=$("offlineExample");
   if(example || params.get("demo")==="boris") {
     if(example) await openPlacement(example.textContent);

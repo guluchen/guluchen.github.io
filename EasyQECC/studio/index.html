@@ -7,14 +7,14 @@
   <meta name="theme-color" content="#131c23">
   <title>EasyQECC · PCM &amp; placement</title>
   <link rel="icon" href="./mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./studio.css?v=classic1">
+  <link rel="stylesheet" href="./studio.css?v=classic2">
   <script>
     // Preserve previously shared examples, including their original controls.
     if (new URLSearchParams(location.search).has("example")) {
       location.replace("../" + location.search + location.hash);
     }
   </script>
-  <script type="module" src="./app.js?v=verify1"></script>
+  <script type="module" src="./app.js?v=classic2"></script>
 </head>
 <body>
   <header class="mast"><div class="wrap top">
@@ -47,7 +47,6 @@
     <div class="heading">
       <div><h1 id="title" tabindex="-1">PCM &amp; placement</h1>
         <p id="intro">Design a parity-check matrix for a hardware graph or place an existing code.</p></div>
-      <button class="demo" id="bridgeDemo" type="button" disabled><span data-icon="play"></span>Run 5-qubit demo<span>Bridge · sharing 3</span></button>
       <div class="context" id="context" hidden></div>
     </div>
     <noscript>Enable JavaScript to run EasyQECC in this browser.</noscript>
@@ -410,7 +409,6 @@
       <p>Direct uses one syndrome site. Bridge allows a connected group. Tangled allows a pair of sites sharing two data qubits. Mixed can choose independently for each row. All four allow direct checks.</p>
       <p><b>Max shared ancilla</b> counts extra checks per physical ancilla or flag. The default 0 keeps all checks separate. Set 1 to let a site serve up to two checks. A site used as a bridge in one row and as a syndrome ancilla in another counts twice. Repeating a measurement in later rounds counts once.</p>
       <p>On the 5 × 5 grid, choosing a method sets a starting size and search options. Edited values stay in place when you switch methods. Select <b>Restore 5 × 5 defaults</b> to start fresh with the current method.</p>
-      <p>The <a href="?demo=bridge" target="_blank" rel="noopener noreferrer">Bridge demo</a> starts a live search on a 5 × 5 grid with minimum <var>n</var> = 5, <var>k</var> ≥ 1, <var>d</var> ≥ 3, one optional bridge per check and a sharing limit of 3. CSS checks are optional. It supplies no PCM or data sites. Select a check in the resulting matrix to inspect its contacts.</p>
       <p>For longer runs, choose <b>Search options → Save search settings</b> and follow the <a href="https://github.com/guluchen/guluchen.github.io/tree/main/EasyQECC/studio#run-a-search-locally" target="_blank" rel="noopener noreferrer">GitHub instructions</a>. Use <b>Open placement</b> to bring a result back here.</p>
       <p>Use Place PCM for a bundled matrix or your own Pauli strings. A placement alone does not establish its code distance. The workspace menu also opens a saved placement from this interface.</p>
       <h3>2 &nbsp; Encoding</h3>
