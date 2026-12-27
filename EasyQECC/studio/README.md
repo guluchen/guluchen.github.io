@@ -6,13 +6,13 @@ Studio searches for a parity-check matrix (PCM) and a placement on a connectivit
 
 ## Try all four methods on the 5 × 5 grid
 
-**Max shared ancilla** defaults to **0** for every method, including Place PCM. Each physical ancilla or flag can serve one check. Enter **1** for up to two checks per site, **2** for three, and so on. The same cap applies to syndrome roots, all bridge sites, both Tangled readouts and flags. Each check counts once, even when it is measured repeatedly. Data sites remain separate. Flags cannot double as measurement sites.
+**Max shared ancilla** counts the extra checks allowed on each physical ancilla or flag. Set **0** for one check per site. Enter **1** for up to two checks per site, **2** for three, and so on. The same cap applies to syndrome roots, all bridge sites, both Tangled readouts and flags. Each check counts once, even when it is measured repeatedly. Data sites remain separate. Flags cannot double as measurement sites.
 
 The solver keeps the limit at every size, even after a timeout. Results show the number of shared sites and the largest number of checks on one site. Once a placement is selected, changing circuit options does not move these sites.
 
-Select a method and press **Synthesize PCM**. For the shared examples in the table, first choose **5 × 5 example** below the sharing field. This sets the displayed limit for the example. Without that step, non-Direct searches can take much longer or run out of space. Each link opens the same form with that method selected. The solver chooses the rows, sites and routes from scratch. It starts at the size shown and tries larger sizes when needed.
+Choose a method and press **Synthesize PCM**. On the 5 × 5 grid, choosing a method loads the settings below. Each link opens a ready-to-run form. The solver chooses the rows, sites and routes from scratch when you press the button. It tries larger sizes when needed.
 
-| Method | Minimum n | CSS checks only | Example sharing limit | Maximum bridges per check | Maximum weight |
+| Method | Minimum n | CSS checks only | Max shared ancilla | Maximum bridges per check | Maximum weight |
 | --- | ---: | --- | --- | ---: | ---: |
 | [Direct](https://guluchen.github.io/EasyQECC/studio/?method=direct) | 9 | Yes | 0 | 0 | n |
 | [Bridge](https://guluchen.github.io/EasyQECC/studio/?method=bridge) | 6 | No | 4 | 1 | n |
@@ -21,7 +21,7 @@ Select a method and press **Synthesize PCM**. For the shared examples in the tab
 
 Each search uses k ≥ 1, d ≥ 3, zero flags, 30 seconds and at most 1,000 SAT models per size. It stops at the first accepted solution. The presets illustrate different geometry choices. To compare runtimes under identical constraints, enter matching values for all methods.
 
-Switching methods preserves your edits. **Restore 5 × 5 defaults** restores the selected method's settings. Other graphs keep the general search defaults.
+Editing any search field activates **Manual settings**. Switching methods now preserves all search values, including the ones you left untouched. Only the fields relevant to the new method are used. Choose **Restore Bridge defaults** (or the corresponding button for the selected method) to resume automatic presets. Changing the graph or task keeps explicitly edited values. Place PCM and other graphs default to **0** sharing.
 
 For Direct with CSS checks and distinct ancillas, small-chip searches at d ≥ 3 can reject some short logical errors during SAT. The solver looks for a pair of anticommuting logical operators. Single-qubit errors with equal syndromes must have the same commutation signs with that pair. It permits degenerate stabilizers and does not require a check to use every neighbor. The full distance check still runs on candidates.
 

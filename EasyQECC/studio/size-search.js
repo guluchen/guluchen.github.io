@@ -3,9 +3,9 @@ import { workerTask } from "../worker-task.js?v=20261223-placement1";
 // Only form fields vary. Neither the PCM nor its layout is supplied.
 const gridInputs = {
   direct: {n:9, css:true},
-  bridge: {n:6},
-  tangled: {n:5},
-  mixed: {n:7, extra:4, weight:4},
+  bridge: {n:6, maxSharedAncilla:4},
+  tangled: {n:5, maxSharedAncilla:3},
+  mixed: {n:7, maxSharedAncilla:5, extra:4, weight:4},
 };
 export function searchDefaults(method, grid) {
   const values={n:9,css:false,maxSharedAncilla:0,extra:1,weight:"",time:30,

@@ -7,14 +7,14 @@
   <meta name="theme-color" content="#131c23">
   <title>EasyQECC · PCM &amp; placement</title>
   <link rel="icon" href="./mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./studio.css?v=classic2">
+  <link rel="stylesheet" href="./studio.css?v=presets1">
   <script>
     // Preserve previously shared examples, including their original controls.
     if (new URLSearchParams(location.search).has("example")) {
       location.replace("../" + location.search + location.hash);
     }
   </script>
-  <script type="module" src="./app.js?v=classic2"></script>
+  <script type="module" src="./app.js?v=presets1"></script>
 </head>
 <body>
   <header class="mast"><div class="wrap top">
@@ -67,8 +67,11 @@
               <fieldset class="methods">
                 <legend>Measurement geometry</legend>
                 <div class="method-grid" id="methods"></div>
-                <small id="methodInfo"></small>
-                <button class="mini" id="resetSearch" type="button" hidden><span data-icon="reset"></span>Restore 5 × 5 defaults</button>
+                <small id="methodInfo" aria-live="polite"></small>
+                <div class="line" id="manualSearch" hidden>
+                  <small>Manual<span> settings</span></small>
+                  <button class="mini" id="resetSearch" type="button"><span data-icon="reset"></span><span id="resetSearchLabel">Restore defaults</span></button>
+                </div>
               </fieldset>
             </div>
             <div id="knownCode" class="stack" hidden>
@@ -106,7 +109,6 @@
                 <input type="number" id="maxSharedAncilla" name="max_shared_ancilla" value="0" min="0" max="255" step="1" inputmode="numeric" aria-describedby="sharingHint" required>
               </div>
               <small id="sharingHint" aria-live="polite"></small>
-              <button class="mini" type="button" id="exampleSharing" hidden></button>
             </div>
             <div class="tick-list" id="cssField">
               <label><input type="checkbox" name="css" id="css">CSS checks only</label>
@@ -407,8 +409,8 @@
       <p>Pick a chip and set minimum values for <var>n</var>, <var>k</var> and <var>d</var>. Each size gets its own time and model budget. SAT chooses sites and Pauli rows together, using <var>m</var> = <var>n</var> − <var>k</var><sub>min</sub> checks. Actual <var>k</var> is <var>n</var> minus the binary stabilizer rank. The browser checks code distance using the exact Pauli search.</p>
       <p>The search skips sizes below the quantum Singleton bound, then increases <var>n</var> by one until a size succeeds or the graph runs out of room for data, ancillas and flags. Open the size history for individual outcomes. Earlier timeouts leave the smallest feasible size unknown. For a single size, enable <b>Use fixed n and m</b> in Search options.</p>
       <p>Direct uses one syndrome site. Bridge allows a connected group. Tangled allows a pair of sites sharing two data qubits. Mixed can choose independently for each row. All four allow direct checks.</p>
-      <p><b>Max shared ancilla</b> counts extra checks per physical ancilla or flag. The default 0 keeps all checks separate. Set 1 to let a site serve up to two checks. A site used as a bridge in one row and as a syndrome ancilla in another counts twice. Repeating a measurement in later rounds counts once.</p>
-      <p>On the 5 × 5 grid, choosing a method sets a starting size and search options. Edited values stay in place when you switch methods. Select <b>Restore 5 × 5 defaults</b> to start fresh with the current method.</p>
+      <p><b>Max shared ancilla</b> counts extra checks per physical ancilla or flag. Set 0 to keep all checks separate. Set 1 to let a site serve up to two checks. A site used as a bridge in one row and as a syndrome ancilla in another counts twice. Repeating a measurement in later rounds counts once.</p>
+      <p>On the 5 × 5 grid, each method sets its own starting size and sharing limit. Direct uses 0, Bridge 4, Tangled 3 and Mixed 5. Once you edit a search setting, switching methods keeps the whole set of values. Use the button next to <b>Manual settings</b> to restore the selected method’s defaults.</p>
       <p>For longer runs, choose <b>Search options → Save search settings</b> and follow the <a href="https://github.com/guluchen/guluchen.github.io/tree/main/EasyQECC/studio#run-a-search-locally" target="_blank" rel="noopener noreferrer">GitHub instructions</a>. Use <b>Open placement</b> to bring a result back here.</p>
       <p>Use Place PCM for a bundled matrix or your own Pauli strings. A placement alone does not establish its code distance. The workspace menu also opens a saved placement from this interface.</p>
       <h3>2 &nbsp; Encoding</h3>
