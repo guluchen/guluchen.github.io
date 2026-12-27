@@ -1,6 +1,6 @@
 # EasyQECC Studio
 
-[Open the workspace](https://guluchen.github.io/EasyQECC/studio/) · [Try verified encoding with Boris](https://guluchen.github.io/EasyQECC/studio/?demo=boris) · [Run the Bridge demo](https://guluchen.github.io/EasyQECC/studio/?demo=bridge)
+[Open the workspace](https://guluchen.github.io/EasyQECC/studio/) · [Try verified encoding with Boris](https://guluchen.github.io/EasyQECC/studio/?demo=boris)
 
 Studio searches for a parity-check matrix (PCM) and a placement on a connectivity graph. The four steps are **PCM & placement → Encoding → Syndrome extraction → Analysis**. Prepare a known logical input, schedule the measurements and compare decoders on the same circuit. The browser and the terminal runner use the same WebAssembly solver. Your graph and results stay on your machine.
 
@@ -209,24 +209,17 @@ The hypotheses are no events, one event, or two distinct independent terms in th
 
 All shots count toward LER. A hit can also fail if the most likely logical mask is wrong. The two-event cutoff does not guarantee correction of two physical faults. These choices apply to fixed circuits. Adaptive Flag-Bridge keeps its separate lookup and experiment boundaries.
 
-## Try the five-qubit code
-
-**Run 5-qubit demo** starts a live SAT search. The preset gives the solver a 5 × 5 grid, a minimum of five data qubits, k ≥ 1 and d ≥ 3. It allows one bridge per check and sets **Max shared ancilla** to **3**, so up to four checks can use a site. CSS checks are optional. There are zero extra flags and the search budget is ten seconds per size. SAT chooses the matrix, data sites and measurement routes.
-
-In a test run, the solver found a non-CSS `[[5,1,3]]` code with four Bridge checks on seven physical sites. A split blue and orange circle marks a qubit that measures one check and acts as a bridge for another. Select a matrix row to see the roles for that check. Choose **Encoding → Extraction → Plan circuit → Analysis → Estimate LER** to continue. The displayed code distance applies to the PCM. Choose **Compute distances** in Analysis to compare it with both memory experiments.
-
 ## Run a search locally
 
-Use Node.js 22.12 or newer and Git. The runner needs the shared files one directory above `studio/`. The following commands fetch the EasyQECC web distribution and run the demo without a browser. No npm packages are needed.
+Use Node.js 22.12 or newer and Git. The runner needs the shared files one directory above `studio/`. Fetch the EasyQECC web distribution with the commands below. No npm packages are needed.
 
 ```sh
 git clone --depth 1 --filter=blob:none --sparse https://github.com/guluchen/guluchen.github.io.git easyqecc-web
 cd easyqecc-web
 git sparse-checkout set EasyQECC
-node EasyQECC/studio/synth.mjs --bridge-demo > placement.json
 ```
 
-To run your own search, select **Synthesize** in Studio, choose a graph, set **Seconds per n** and choose **Search options → Save search settings**. The file includes the graph and search parameters. The integer `request.max_shared_ancilla` ranges from 0 to 255. Older files with `distinct_ancilla: true` still require disjoint sites. An explicit legacy `false` preserves unrestricted sharing. Save it as `search.json` in the checkout and run the following command.
+To run a search locally, select **Synthesize** in Studio, choose a graph, set **Seconds per n** and choose **Search options → Save search settings**. The file includes the graph and search parameters. The integer `request.max_shared_ancilla` ranges from 0 to 255. Older files with `distinct_ancilla: true` still require disjoint sites. An explicit legacy `false` preserves unrestricted sharing. Save it as `search.json` in the checkout and run the following command.
 
 ```sh
 node EasyQECC/studio/synth.mjs search.json > placement.json
