@@ -1,3 +1,4 @@
+import { alignPlan } from "./align.js?v=align1";
 import { extractionCircuit } from "../basic-circuit.js?v=20261223-placement1";
 import { borisGraph, borisUnavailable, request } from "../boris-protocol.js?v=20261223-placement1";
 import { defaults } from "../memory-noise.js?v=20261223-placement1";
@@ -139,7 +140,7 @@ function physicalLayers(p, circuit, rowMap) {
   return layers;
 }
 
-async function rustSchedule(candidate, hw, id, strategy, signal) {
+async function rustSchedule(candidate, hw, id, strategy, signal, runRequest) {
   const {p, layout} = candidate;
   const rows = p.pcm.map((_,i) => i);
   // An adaptive profile can also be represented by its fixed check trees.
@@ -155,7 +156,7 @@ async function rustSchedule(candidate, hw, id, strategy, signal) {
     { layout, graph:borisGraph(hw.graph, hw.el) };
   // No shots here. The planner has fixed reference costs. Step 3 only
   // reweights the resulting operations and never calls the scheduler.
-  const report = await request({ ...input, memory:{
+  const report = await runRequest({ ...input, memory:{
     basis:"X", rounds:3, noise:defaults, scheduling:strategy, idle:true,
   } }, signal);
   if (!basic && !report.mapping?.ok) throw Error(report.mapping?.reason || "Boris could not place its interval flags.");
@@ -204,14 +205,32 @@ export function verifyPlan(hw, p, plan) {
   return { gates, pairs, ticks, reads, frames, sites:used.size };
 }
 
-export async function makePlan(candidate, hw, id, strategy, signal) {
+// Validate the unchanged input first. Recompute all schedule-dependent
+// counts and do not carry the previous gate depth into a new export.
+export function finalizePlan(hw,p,source,align=false) {
+  const stats=verifyPlan(hw,p,source);
+  if(source.id==="flag-bridge" && JSON.stringify(source.rounds[0])!==JSON.stringify(source.rounds[1]))
+    throw Error("Flag-Bridge requires matching sweeps.");
+  if(!align) return {...source,stats};
+  return verifyAlignment(hw,p,stats,alignPlan(p,source));
+}
+
+export function verifyAlignment(hw,p,stats,next) {
+  const plan={...next,stats:verifyPlan(hw,p,next)};
+  for(const key of ["gates","pairs","reads","frames","sites"]) {
+    if(plan.stats[key]!==stats[key]) throw Error("Alignment changed "+key+".");
+  }
+  return plan;
+}
+
+export async function makePlan(candidate, hw, id, strategy, signal, {align=false,runRequest=request}={}) {
   const protocol = protocols(candidate).find(q => q.id === id);
   if (!protocol || protocol.disabled || !protocol.options.some(([s]) => s === strategy)) {
     throw Error(protocol?.disabled || "Choose an available extraction method.");
   }
   const { p } = candidate;
   let details;
-  if (id === "basic" || id === "boris") details = await rustSchedule(candidate, hw, id, strategy, signal);
+  if (id === "basic" || id === "boris") details = await rustSchedule(candidate, hw, id, strategy, signal, runRequest);
   else if (id === "flag-bridge") {
     const order=flagOrder(p);
     const round=sequential(p.layers,p.pcm.length,order);
@@ -225,6 +244,5 @@ export async function makePlan(candidate, hw, id, strategy, signal) {
   const plan = { id, strategy, pcmMethod:pcmMethod(p,candidate.pcmMethod),
     name:protocol.name, sources:protocol.sources, ...details };
   if (protocol.checkGroups) plan.checkGroups = protocol.checkGroups;
-  plan.stats = verifyPlan(hw,p,plan);
-  return plan;
+  return finalizePlan(hw,p,plan,align);
 }

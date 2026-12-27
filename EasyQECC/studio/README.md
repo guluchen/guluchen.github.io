@@ -35,6 +35,29 @@ In each of three rounds, Direct checks use a single syndrome ancilla and Bridge 
 
 For the 5 × 5 Mixed example, S1 uses Tangled and S2–S6 use Bridge. A single decoder uses the syndrome history, bridge readouts and differences between Tangled readings together. Placement exports preserve `pcmMethod`. The default **Circuit** and **Analysis** exports include `plan.checkGroups`. Each group lists the route kind, zero-based PCM row indices and number of readings per check per round. The existing plan IDs `basic`, `routed` and `geher` still identify the Basic, CX and CZ schedules.
 
+### Group resets and measurements
+
+In **Circuit**, choose your protocol and schedule, then enable **Group resets and measurements** and click **Plan circuit**. The option starts off. It belongs to the circuit, so changing the noise model or decoder later leaves the plan fixed. To try it on the 5 × 5 examples, first use **5 × 5 example · Set max to 4** for Bridge or **Set max to 3** for Tangled.
+
+The planner tests earlier and later batches within each round. It keeps the same placement, two-qubit layers, gate order on every wire, and both Tangled readings before any conditional frame update. Reusing a site requires a measurement before its next reset. **One check at a time** and adaptive Flag-Bridge only group operations within a check. Independent sites can reset and measure in the same layer. The model assumes the hardware permits these simultaneous operations.
+
+The summary compares the original and grouped schedules after converting both to the SI1000 native gate set. **Plan layers** counts the layers in the circuit drawing. **Total physical layers** counts the converted layers, including basis changes. Each **resonator noise location** is one live qubit exposed to the extra SI1000 channel in a reset or measurement layer. These are opportunities for error. Preparation and final data readout enter the fixed memory experiment in Analysis. The adaptive comparison covers one full sweep and preserves all early stopping points.
+
+Studio minimizes an estimate of waiting noise among the schedules it tries. Ordinary idle has rate `p/10` and the extra channel has rate `2p`, so the score is `idle_locations + 20 × resonator_idle_locations`. The planner requires a lower score and no increase in either the number of reset/measurement layers or the extra channel count. Otherwise it retains the original. This heuristic can add gate layers. Check LER with the intended noise model, especially for SD6, which has no extra resonator channel. Grouping makes no claim about fault tolerance or circuit distance.
+
+#### Run the circuit planner locally
+
+Use the [web checkout](#run-a-search-locally) with Node.js 22.12 or newer. Both the browser and CLI use the same grouping logic. To isolate the change, group a copy of the exact circuit you saved.
+
+```sh
+node EasyQECC/studio/schedule.mjs placement.json > circuit.json
+node EasyQECC/studio/schedule.mjs circuit.json --align > grouped.json
+node EasyQECC/studio/analyze.mjs circuit.json --model si1000 --p 0.001 --shots 100000 --seed 0 --decoder lut-bp > before.json
+node EasyQECC/studio/analyze.mjs grouped.json --model si1000 --p 0.001 --shots 100000 --seed 0 --decoder lut-bp > after.json
+```
+
+Supply a trusted **Circuit JSON** or **Report** to preserve its exact input schedule. You may also pass `--align` to `analyze.mjs` directly. A repeated `--align` keeps the original `plan.alignment.before` and `after` comparison. Old analysis and distance results are discarded. `schedule.mjs --help` lists protocol and strategy choices. Specifying either, or selecting a ranked placement with `--solution 1`, rebuilds a schedule. Adaptive Flag-Bridge uses its own decoder, so omit `--decoder` for that experiment.
+
 ## Noise models
 
 In **Analysis**, select a noise model before estimating LER. Editing it clears the current estimate and any attached distance results. **Previous estimates → Restore** recovers the settings and LER of a prior run on this plan. The compiled Stim files and the local decoders use the same noise locations.
