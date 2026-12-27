@@ -1,6 +1,6 @@
 import { alignPlan } from "./align.js?v=align1";
 import { chooseReadout } from "./readout.js?v=verify1";
-import { runMemory, circuitFiles, prepareInputs } from "./analysis.js?v=verify1";
+import { runMemory, circuitFiles, prepareInputs } from "./analysis.js?v=shots1";
 
 self.onmessage = async ({data}) => {
   const {type,p,plan,settings} = data;

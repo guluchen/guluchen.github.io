@@ -85,7 +85,11 @@ export function basename(name) {
   return name.replace(/[^a-zA-Z0-9_-]/g,"-").slice(0,96) || "custom";
 }
 export function rate(value) {
-  return (100*value).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:4})+"%";
+  // One failure in 100 million shots is 0.000001%. Keep rare events visible.
+  // Wilson endpoints can differ from zero by floating-point roundoff.
+  if (value > Number.EPSILON && value < 1e-5) return Number((100*value).toPrecision(3)) + "%";
+  const digits = value > 0.99999 ? 8 : 4;
+  return (100*value).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:digits})+"%";
 }
 export function number(value) { return value.toLocaleString("en-US"); }
 export function note(content) { return el("p","hint",content); }

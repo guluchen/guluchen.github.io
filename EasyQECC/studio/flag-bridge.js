@@ -2,7 +2,7 @@
 // A clean encoded input and ideal exit are for scoring. Neither the residual
 // data error nor the second flag string is given to the physical decoder.
 import { bit, high, parity, pauliWord } from "./readout.js";
-import { random, wilson } from "./decode.js";
+import { checkShots, random, wilson } from "./decode.js?v=shots1";
 import { noiseLayers, timingStats, waits } from "./noise.js?v=timing1";
 
 export function flagEligibility(p) {
@@ -160,7 +160,7 @@ function idealExit(c) {
 }
 
 export function runFlagCycle(p,plan,{shots,seed,noise},progress) {
-  if(!Number.isInteger(shots) || shots<1 || shots>1000000) throw Error("Invalid cycle count.");
+  checkShots(shots);
   const { code:c, table, audit }=buildFlagDecoder(p,plan,noise);
   const exit=idealExit(c), rng=random(seed);
   let failures=0, triggered=0, misses=0, flags=0, visits=0;

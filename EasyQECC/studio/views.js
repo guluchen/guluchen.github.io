@@ -1,8 +1,8 @@
-import { $, button, el, icon, metric, note, number, pill, rate, show } from "./ui.js";
+import { $, button, el, icon, metric, note, number, pill, rate, show } from "./ui.js?v=shots1";
 import { flippedLogicals, targetState } from "./memory-bases.js?v=wires1";
 import { drawTrace } from "./circuit-trace.js?v=wires1";
 import { codeLabel, kinds, title, sharingUsage } from "./pcm.js?v=sharing1";
-import { decoders } from "./decode.js?v=verify1";
+import { decoders } from "./decode.js?v=shots1";
 import { papers } from "./planner.js?v=align1";
 import { labels, nativeGate } from "./noise.js?v=enc1";
 import { verificationCount } from "./verification.js";

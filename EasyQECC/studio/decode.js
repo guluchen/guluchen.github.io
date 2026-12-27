@@ -3,6 +3,13 @@
 import { high, indices } from "./readout.js?v=verify1";
 import { buildLookup } from "./lut.js";
 
+export const MAX_SHOTS = 100_000_000;
+
+export function checkShots(shots) {
+  if (!Number.isInteger(shots) || shots < 1 || shots > MAX_SHOTS)
+    throw Error("Use a whole number of shots or cycles from 1 to " + MAX_SHOTS.toLocaleString("en-US") + ".");
+}
+
 export const decoders = {
   bp:"BP + OSD-0",
   osd:"OSD-0 · channel priors",
@@ -127,8 +134,8 @@ export function acceptance(attempts,accepted) {
 }
 
 export function score(model, {decoder, shots, seed}, progress = () => {}) {
-  if (!Number.isInteger(shots) || shots < 1 || shots > 1000000 ||
-      !Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) throw Error("Invalid shots or seed.");
+  checkShots(shots);
+  if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) throw Error("Invalid seed.");
   const rng = random(seed), decode = decoderWithStatus(model,decoder);
   const cache = new Map();
   let failures = 0, misses = 0, missFailures = 0, accepted=0;

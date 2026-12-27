@@ -3,19 +3,19 @@ import { setupNoiseForm, formNoise, updateNoiseForm, restoreNoise, resetCustom }
 import { kinds, title, codeLabel, methods, candidates, graphInfo, noResult } from "./pcm.js?v=align2";
 import { makePlan, protocols, verifyAlignment } from "./planner.js?v=align1";
 import { solverStim } from "./cc-stim.js";
-import { acceptDistance, hasFaults, encodingStim } from "./analysis.js?v=verify1";
+import { acceptDistance, hasFaults, encodingStim } from "./analysis.js?v=shots1";
 import { pairMemories } from "./memory-bases.js?v=wires1";
 import { encoderView, inputSummary } from "./encoder-view.js?v=wires1";
 import { routedInput, verificationCount } from "./verification.js";
 import { $, all, el, icon, icons, routeIcon, show, enableGroup, download, saveJSON, basename, pill, options, number } from "./ui.js";
 import { network } from "./graph.js?v=enc1";
-import { summary, matrix, references, circuitView, showAnalysis, codeParameters, showDistances, preparationLabels } from "./views.js?v=wires1";
+import { summary, matrix, references, circuitView, showAnalysis, codeParameters, showDistances, preparationLabels } from "./views.js?v=shots1";
 import { importPlacement } from "./project.js?v=verify1";
 import { sizeRange, rangeProblem, searchSizes, attemptLabels, solverAttempt, searchDefaults } from "./size-search.js?v=presets1";
 
 const site=document.documentElement.dataset, catalogue=site.catalog==="true";
 const solveURL=new URL("../"+site.worker+"?v=sharing1",import.meta.url);
-const analysisURL=new URL("./analysis-worker.js?v=verify1",import.meta.url);
+const analysisURL=new URL("./analysis-worker.js?v=shots1",import.meta.url);
 const forms=["","synthesis","encoding","extraction","analysis"];
 const titles=["","PCM & placement","Encoding","Syndrome extraction","Analysis"];
 const descriptions=["","Design a parity-check matrix for a hardware graph or place an existing code.",
