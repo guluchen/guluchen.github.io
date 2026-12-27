@@ -1,15 +1,18 @@
 import { workerTask } from "../worker-task.js?v=20261223-placement1";
-import { setupNoiseForm, formNoise, updateNoiseForm, restoreNoise, resetCustom } from "./noise-form.js?v=enc1";
+import { setupNoiseForm, formNoise, updateNoiseForm, restoreNoise, resetCustom } from "./noise-form.js?v=curve1";
+import { scientific } from "./probability.js?v=curve1";
+import { sweepValues, atProbability, matchingEstimates, curveData, curveCSV } from "./ler-curve.js?v=curve1";
+import { lerPlot } from "./ler-plot.js?v=curve1";
 import { kinds, title, codeLabel, methods, candidates, graphInfo, noResult } from "./pcm.js?v=align2";
 import { makePlan, protocols, verifyAlignment } from "./planner.js?v=align1";
 import { solverStim } from "./cc-stim.js";
 import { acceptDistance, hasFaults, encodingStim } from "./analysis.js?v=adaptive1";
 import { pairMemories } from "./memory-bases.js?v=wires1";
-import { encoderView, inputSummary } from "./encoder-view.js?v=wires1";
+import { encoderView, inputSummary } from "./encoder-view.js?v=curve1";
 import { routedInput, verificationCount } from "./verification.js";
 import { $, all, el, icon, icons, routeIcon, show, enableGroup, download, saveJSON, basename, pill, options, number } from "./ui.js";
 import { network } from "./graph.js?v=enc1";
-import { summary, matrix, references, circuitView, showAnalysis, codeParameters, showDistances, preparationLabels } from "./views.js?v=adaptive1";
+import { summary, matrix, references, circuitView, showAnalysis, codeParameters, showDistances, preparationLabels } from "./views.js?v=curve1";
 import { importPlacement } from "./project.js?v=verify1";
 import { sizeRange, rangeProblem, searchSizes, attemptLabels, solverAttempt, searchDefaults } from "./size-search.js?v=presets1";
 
@@ -55,6 +58,7 @@ const selectedMethod=()=>$("synthesis").elements.method.value;
 const plot=network(focusSite);
 const timeline=circuitView();
 const encoder=encoderView();
+const curve=lerPlot();
 
 function notice(text,warning=true) {
   $("notice").textContent=text;
@@ -152,7 +156,7 @@ function scheduleHelp() {
     joint:"Optimize the three rounds together using the default gate costs. Analysis keeps this order fixed.",
     repeat:"Use the same optimized order in each of the three rounds.",
     serial:"Finish one check before starting the next, in PCM order.",
-    adaptive:"Score one adaptive cycle using an ideal input and final recovery. This has a different boundary from the three-round memory experiment.",
+    adaptive:"Score once at the end of the protocol using an ideal input and final recovery.",
     parallel:"Compile the selected contacts into layers. Disjoint gates can run together.",
   })[$("strategy").value];
 }
@@ -182,6 +186,7 @@ function renderControls() {
   $("run").querySelector("svg").replaceWith(icon(canContinue ? "reset" : "play"));
   $("nextLabel").textContent=step===1 ? "Encoding" : step===2 ? "Extraction" : "Analysis";
   show("run",!running && !(step===2 && prepared));
+  show("runSweep",step===4 && !running && !$("sweepOptions").hidden);
   show("next",canContinue && !running);
   show("viewInput",step===2 && !!prepared && !prepared.encoders[0].deferred && !running);
   show("cancel",running);
@@ -216,6 +221,7 @@ function render() {
   show("matrixPanel",(step===1 || step===3) && p);
   show("timeline",step===3 && plan);
   show("lerPanel",step===4);
+  show("curvePanel",false);
   show("distancePanel",step===3 && plan);
   show("analysisDistance",step===4 && plan);
   show("preparationPanel",step===2);
@@ -233,7 +239,7 @@ function render() {
   }
   if(step===3) {
     if($("protocol").value==="flag-bridge")
-      $("intro").textContent="Plan one adaptive cycle. Check for undetected logical errors and failures of the Flag-Bridge decoder.";
+      $("intro").textContent="Plan adaptive extraction. Check for undetected logical errors and failures of the Flag-Bridge decoder.";
     $("extractionMode").textContent=$("protocol").value==="flag-bridge"?"Adaptive · ideal input":preparationLabels[preparation()];
     $("frozen").replaceChildren(icon("lock"),el("div","",el("strong","",title(c.pcmMethod)+" · Placement locked"),
       el("small","",p.n+" data · "+p.pcm.length+" checks · "+p.total_sites+" sites")));
@@ -243,6 +249,7 @@ function render() {
   if(step===4) {
     $("analysisMode").textContent=plan.id==="flag-bridge"?"Adaptive · ideal input":preparationLabels[preparation()];
     showAnalysis({...memoryPlan(),memories},report,history,restore);
+    refreshCurve();
   }
   else renderGraph();
   renderControls();
@@ -287,7 +294,8 @@ async function job(label, work, {reveal=false}={}) {
     if (busy===token) {
       busy=null; render();
       if(success && reveal) {
-        if (mobile()) $("output").scrollIntoView({block:"start"});
+        if (reveal==="curve") $("curvePanel").scrollIntoView({block:"start"});
+        else if (mobile()) $("output").scrollIntoView({block:"start"});
         else if ($("output").getBoundingClientRect().top<10) scrollTo(0,0);
       }
     }
@@ -541,10 +549,11 @@ function noiseInputs() {
     "verified-once":"Prepare the encoded state on this chip and measure each known logical observable once. Include faults during verification.",
     verified:"Check each known logical observable twice after hardware encoding. The second pass favors different data sites. Both passes include noise.",
   }[preparation()];
-  $("shotLabel").textContent=adaptive ? "Cycles" : verificationCount(preparation()) ? "Attempts / basis" : "Shots / basis";
+  $("shotLabel").textContent=adaptive ? "Trials" : verificationCount(preparation()) ? "Attempts / basis" : "Shots / basis";
+  show("trialHelp",adaptive);
   updateNoiseForm(plan);
   $("decoderInfo").textContent={
-    flag:"The adaptive protocol uses its own lookup table with the first flags and the second syndrome.",
+    flag:"Use the first flags and the second syndrome for lookup. Each trial is scored once at the end, with ideal recovery.",
     bp:"Min-sum belief propagation for up to 20 iterations, followed by order-zero decoding if needed.",
     osd:"Order-zero decoding based on prior error probabilities, without belief propagation.",
     lut:"Lookup table weighted by your noise model. Uses up to two detector error events. A miss applies no correction.",
@@ -571,17 +580,69 @@ function restore(row) {
   noiseInputs(); notice(""); render();
   $("lerPanel").scrollIntoView({block:"nearest"});
 }
+function sweepGrid(noise) {
+  return sweepValues(noise,Number($("sweepCount").value));
+}
+function refreshCurve() {
+  const preset=["sd6","si1000"].includes($("noiseModel").value);
+  show("sweepOptions",preset);
+  show("sweepModels",!preset);
+  show("curvePanel",preset);
+  if(!preset) return;
+  let s,grid;
+  try {
+    s=settings();
+    grid=sweepGrid(s.noise);
+  } catch(e) {
+    $("sweepRange").textContent=e.message;
+  }
+  $("runSweep").disabled=!grid;
+  const rows=matchingEstimates(history,s);
+  if(grid) {
+    const cached=grid.filter(p=>rows.has(p)).length;
+    $("sweepRange").textContent=scientific(grid[0])+" – "+scientific(grid.at(-1))+
+      ". Same budget per point."+(cached?" "+cached+" of "+grid.length+" saved.":"");
+  }
+  curve.render(curveData(rows,memories,plan),s?.noise.p,plan.name);
+}
+async function sample(s,signal,update) {
+  const next=await workerTask(analysisURL,{type:"sample",p:candidate().p,plan:memoryPlan(),settings:s},
+    {label:"Memory experiment",signal,onEvent:e=>update((plan.id==="flag-bridge" ? "Trials" : memories[e.basis].name)+" · "+number(e.done)+" / "+number(s.shots))});
+  signal.throwIfAborted();
+  history=history.filter(row=>JSON.stringify(row.settings)!==JSON.stringify(s));
+  history.unshift({settings:s,report:next});
+  return next;
+}
 function analyze() {
   job("Estimating logical errors",async (signal,update)=>{
-    const s=settings();
-    const next=await workerTask(analysisURL,{type:"sample",p:candidate().p,plan:memoryPlan(),settings:s},
-      {label:"Memory experiment",signal,onEvent:e=>update((plan.id==="flag-bridge" ? "Cycles" : memories[e.basis].name)+" · "+number(e.done)+" / "+number(s.shots))});
-    signal.throwIfAborted();
-    report=next;
-    history=history.filter(row=>JSON.stringify(row.settings)!==JSON.stringify(s));
-    history.unshift({settings:s,report});
+    report=await sample(settings(),signal,update);
   },{reveal:true});
 }
+function sweep() {
+  job("Sweeping p",async (signal,update)=>{
+    const s=settings(), anchor=s.noise.p, grid=sweepGrid(s.noise);
+    const cached=matchingEstimates(history,s);
+    // Score the selected p first and keep its report and distance results
+    // in place. A cancelled worker cannot add a partial point to history.
+    const ordered=[anchor,...grid.filter(p=>p!==anchor)];
+    for(const [i,p] of ordered.entries()) {
+      const label=(i+1)+" / "+grid.length+" · p = "+scientific(p);
+      update(label);
+      const result=cached.get(p)?.report??await sample(atProbability(s,p),signal,text=>update(label+" · "+text));
+      if(p===anchor) {
+        report=result;
+        showAnalysis({...memoryPlan(),memories},report,history,restore);
+        renderControls();
+      }
+      refreshCurve();
+    }
+  },{reveal:"curve"});
+}
+$("runSweep").onclick=()=>{
+  if(!busy && step===4 && $("analysis").reportValidity()) sweep();
+};
+$("saveCSV").onclick=()=>download(fileStem()+"-ler.csv",curveCSV(curve.data()),"text/csv;charset=utf-8");
+$("saveSVG").onclick=()=>download(fileStem()+"-ler.svg",curve.exportSVG(),"image/svg+xml");
 
 function project(full) {
   const proof=codeRecord(candidate().p);
@@ -590,7 +651,8 @@ function project(full) {
       {stats:lastResult.synth.stats,counts:lastResult.synth.counts,elapsed_ms:lastResult.synth.elapsed_ms,
         sweep:lastResult.sweep} : null,
     ...(proof && !proof.error?{verifiedCode:proof}:{}),
-    ...(full ? {plan,probes,history,distances,analysisPreparation:planInput()} : {})};
+    ...(full ? {plan,probes,history,distances,analysisPreparation:planInput()} : {}),
+    ...(full && step===4 && !$("curvePanel").hidden && curve.data()?{curve:curve.data()}:{})};
 }
 function fileStem() { return "easyqecc-"+basename(hardware.graph.id); }
 function saveProject() {
@@ -854,7 +916,11 @@ function analysisEdited(id) {
   noiseInputs(); notice(""); render();
 }
 $("encoding").oninput=e=>{ if(!busy) analysisEdited(e.target.id); };
-$("analysis").oninput=e=>{ if(!busy) analysisEdited(e.target.id); };
+$("analysis").oninput=e=>{
+  if(busy) return;
+  if(e.target.id==="sweepCount") refreshCurve();
+  else analysisEdited(e.target.id);
+};
 $("restore").onclick=()=>{
   resetCustom();
   analysisEdited("reset");
