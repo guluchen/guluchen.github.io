@@ -9,7 +9,7 @@ import { indices, readout } from "./readout.js?v=verify1";
 import { fixedCustom, nativeGate, noiseLayers, timingStats, waits } from "./noise.js?v=enc1";
 
 const change = { X:"Z_ERROR", Y:"X_ERROR", Z:"X_ERROR" };
-export function memory(p, plan, axes, noise, preparation="product", {inputOnly=false}={}) {
+export function memory(p, plan, axes, noise, preparation="product", {inputOnly=false,captureProjection=false}={}) {
   if (!["product","ideal","projected"].includes(preparation) && !routedInput(preparation)) throw Error("Unknown state preparation.");
   const { products, logicals } = readout(p, axes);
   const cz = plan.id === "geher";
@@ -149,12 +149,19 @@ export function memory(p, plan, axes, noise, preparation="product", {inputOnly=f
     tick();
     rotate();
   }
-  if(inputOnly) return {ops,lines,locations,detectors,obs,count,ticks,axes,timing,encoding};
+  const projected=preparation==="projected";
+  if(inputOnly && !projected) return {ops,lines,locations,detectors,obs,count,ticks,axes,timing,encoding};
+  if(projected && (!plan.rounds?.[0]?.length || !plan.probes?.axes || plan.id==="flag-bridge"))
+    throw Error("Noisy projection needs a fixed first extraction round.");
+  // Capture the actual prefix from the same stream as the memory experiment.
+  // The viewer must distinguish virtual controls from physical gates, even
+  // when a Tangled frame update occurs between two physical ticks.
+  const projection=projected && (inputOnly || captureProjection) ? {product_layers:timing.layers,frames:[]} : null;
   paperCZ=cz && useCustom;
   zBoundary=cz || nativeGate(noise)!=null;
   // The extra noisy projection repeats the first scheduled round. Every
   // measurement is retained, including readouts used for the virtual frame.
-  for (let round=preparation==="projected"?-1:0;round<plan.rounds.length;round++) {
+  for (let round=projected?-1:0;round<plan.rounds.length;round++) {
     const layers=plan.rounds[Math.max(0,round)];
     const readings = p.routes.map(() => [new Map(), new Map()]);
     for (const layer of noiseLayers(layers,noise)) {
@@ -166,6 +173,7 @@ export function memory(p, plan, axes, noise, preparation="product", {inputOnly=f
           const ids = readings[row].map(m => m.get(root));
           if (!ids.every(i => i < first)) throw Error("Frame update precedes its two readouts.");
           const axis = op.at(-1);
+          if(round<0 && projection) projection.frames.push({line:lines.length+1,size:ids.length+1,axis,q,row,whenEqual:true});
           lines.push(axis+" "+q);
           for (const i of ids) lines.push("C"+axis+" "+record([i])+" "+q);
           ops.push({op:"FRAME",axis,ids,q});
@@ -223,11 +231,23 @@ export function memory(p, plan, axes, noise, preparation="product", {inputOnly=f
         const ids=previous[row];
         for(const [axis,col] of corrections) {
           const q=p.data[col];
+          if(projection) projection.frames.push({line:lines.length+1,size:ids.length,axis,q,row});
           for (const i of ids) lines.push("C"+axis+" "+record([i])+" "+q);
           ops.push({op:"FRAME",axis,ids,q});
         }
       }
       previous=null;
+      if(projection) {
+        const data=new Set(p.data);
+        const helpers=[...new Set(ops.filter(g=>g.op==="R" && !data.has(g.q)).map(g=>g.q))].sort((a,b)=>a-b);
+        const gates=new Set(ops.filter(g=>["CX","CY","CZ"].includes(g.op)).map(g=>g.op));
+        encoding={native:gates.size===1?[...gates][0]:"2Q",physical_pairs:extraPairs??0,
+          helpers,total_sites:p.n+helpers.length,additional_sites:[],locations:{...locations},timing:{...timing},
+          prefix_lines:lines.length,projection:{...projection,readouts:count,detectors:detectors.length}};
+        // No TICK after the frame. The record-controlled Paulis take no
+        // extra hardware time and must not add idle faults at the boundary.
+        if(inputOnly) return {ops,lines,locations,detectors,obs,count,ticks,axes,timing,encoding};
+      }
     }
   }
   rotate();
@@ -255,7 +275,7 @@ export function stimText(experiment) {
 
 // Exact prefix of the physical experiment, before the first extraction.
 export function encodingStim(file) {
-  if(!file.encoding) throw Error("Choose hardware encoding first.");
+  if(!file.encoding) throw Error("Build a hardware encoder or noisy projection circuit first.");
   return file.stim.split("\n",file.encoding.prefix_lines).join("\n")+"\n";
 }
 

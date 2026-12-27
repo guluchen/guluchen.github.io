@@ -50,7 +50,7 @@ function gateSymbol(g,x,y,target) {
   return group;
 }
 
-export function drawTrace(box,{layers,data,hardware,caption,encoder=false,breaks=[],onPick}) {
+export function drawTrace(box,{layers,data,hardware,caption,encoder=false,breaks=[],frameColumn=null,onPick}) {
   clearTrace(box);
   if(!layers.length) return ()=>{};
   const wires=new Set(data);
@@ -81,7 +81,7 @@ export function drawTrace(box,{layers,data,hardware,caption,encoder=false,breaks
     const group=svg("g",{"data-tick":i});
     if(i) group.append(svg("line",{x1:x,x2:x,y1:7,y2:height-5,class:separators.has(i)?"pass-divider":"layer-divider"}));
     group.append(svg("rect",{x,y:0,height,width,class:"clickable-layer"}),
-      svg("text",{x:x+width/2,y:19,class:"scale-label"},i+1));
+      svg("text",{x:x+width/2,y:19,class:"scale-label"},i===frameColumn?"F":i+1));
     layers[i].forEach((g,j)=>group.append(gateSymbol(g,offsets[j],y.get(g.q),y.get(g.target))));
     return group;
   }

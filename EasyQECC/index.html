@@ -13,8 +13,8 @@
     }
   </script>
   <link rel="icon" href="./studio/mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./studio/studio.css?v=curve1">
-  <script type="module" src="./studio/app.js?v=curve1"></script>
+  <link rel="stylesheet" href="./studio/studio.css?v=projection1">
+  <script type="module" src="./studio/app.js?v=projection1"></script>
 </head>
 <body>
   <header class="mast"><div class="wrap top">
@@ -421,6 +421,7 @@
             </div>
             <button class="mini" id="inspectEncoder" aria-expanded="false" aria-controls="encoderPreview">View gates</button>
           </div>
+          <div id="projectionInfo" hidden></div>
           <div id="encodingDiagram" hidden>
             <div class="encoder-header">
               <div class="tabs" role="group" aria-label="Encoding basis">
@@ -499,6 +500,7 @@
       <p><a href="?demo=boris" target="_blank" rel="noopener">Open the Boris encoding demo ↗</a> to try two verification passes on a fixed nine-qubit code. Choose Extraction, then Plan circuit and Analysis. The browser recomputes every result.</p>
       <p>X memory and Z memory test complementary logical bases in separate runs. Each measures all k logical qubits. X memory targets logical |+⟩ states and Z memory targets logical |0⟩ states. The physical readout may mix X, Y and Z. Matching logical indices anticommute. The Stim mapping shows how the raw outcomes combine for each logical observable. Product state uses the first extraction round to project the input. Noisy projection adds a separate copy of that round and a virtual Pauli frame. Ideal encoding prepares a reference state without routing, time or noise.</p>
       <p>After <b>Build input</b>, select either basis and scroll the circuit from left to right. A column shows operations in one layer. R resets a wire to |0⟩ and M measures it in Z. The q labels match the Stim wire indices. Tap a layer or use the slider to inspect its gates. <b>Map &amp; gates</b> shows hardware sites and optional noise. For a verified encoder, jump to a verification pass to see its readouts. The ideal reference shows gate order without physical timing.</p>
+      <p>For <b>Noisy projection</b>, tap <b>View circuit</b> on a phone. Use <b>Prepare</b>, <b>Measure</b> and <b>Frame</b> to inspect the data resets, the extra measurement round and the virtual Pauli updates. The F column takes no physical time. Changing the extraction schedule rebuilds the projection. In Extraction or Analysis, choose <b>View gates</b> to see the scheduled circuit.</p>
       <p>Hardware-aware encoding routes the preparation gates on the selected graph and counts resets, interactions and waiting errors. A single fault can flip the logical value. Choose one or two verification passes to check each logical observable before starting extraction. For two passes, the compiler tries equivalent observables that detect ambiguous encoding faults without adding two-qubit gates. This test requires a known input. The fault screen cannot certify the full circuit.</p>
       <p>For postselection, keep an attempt only if every verifier bit is zero. The preview predicts the acceptance probability from the noise model for up to 18 bits. Larger checks use the measured fraction in Analysis. The expected number of preparations per accepted input is 1 divided by the acceptance probability. Each attempt completes all passes. The estimate excludes classical feedback delay.</p>
       <h3>3 &nbsp; Syndrome extraction</h3>

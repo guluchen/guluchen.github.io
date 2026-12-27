@@ -654,6 +654,10 @@ dialog .panel-head{background:var(--surface);position:sticky;top:0;z-index:2}
 
 /* Initial-state circuit, separate from the extraction timeline. */
 #encoderPanel .panel-body{gap:13px}
+#projectionInfo{padding:12px 20px;background:var(--mint);color:var(--deep);font-size:14px}
+#projectionInfo strong{font-weight:580}
+#projectionInfo small{margin-top:4px;color:var(--text);font-size:13px}
+@media(max-width:600px){#projectionInfo{padding:11px 14px}}
 #encoderPanel .button-row button{flex:1 1 auto}
 #inspectEncoder{min-height:34px;white-space:nowrap}
 #encodingSummary{display:grid;gap:14px}

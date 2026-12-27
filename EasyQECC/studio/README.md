@@ -121,7 +121,11 @@ The display respects pure X and Z logical representatives. With two mixed sets a
 
 In **Encoding → Method**, choose **Hardware-aware encoding**, then **Build input**. The circuit appears automatically. On a phone, **View circuit** jumps past the settings. Select **X memory** or **Z memory** and scroll across the wires. Select a layer or move the slider. **Map & gates** shows the active sites and the matching operations, with optional noise. **Verify 1** and **Verify 2** jump to the enabled passes. Wire numbers match the zero-based Stim indices. R resets a wire to |0⟩ and M reads it in the Z basis.
 
-The product option shows its local preparation gates. The ideal reference shows gate order without routing or timing. Noisy projection uses the first scheduled extraction round and its circuit becomes available during Extraction. **A.encoding.stim** and **B.encoding.stim** stop before extraction. Use the full memory circuits for distance or logical error analysis.
+The product option shows its local preparation gates. The ideal reference shows gate order without routing or timing. **A.encoding.stim** and **B.encoding.stim** stop before the scheduled memory rounds. Use the full memory circuits for distance or logical error analysis.
+
+For **Noisy projection**, select **Build input** and then **View circuit** on a phone. Encoding previews one extra copy of the current first extraction round. **Prepare** jumps to the local input gates. **Measure** shows the projection round, including any flags or bridges. **Frame** shows how the readouts control virtual Pauli updates. The F column takes no physical time. Select **Map & gates** to inspect the exact Stim records. Every shot counts, including preparation faults.
+
+Extraction reuses the preview when the settings match. Changing the protocol, order or reset and measurement grouping rebuilds the circuit. Use **View gates** in Extraction or Analysis to inspect the scheduled version. Each exported preparation is the exact beginning of its matching memory circuit. The full circuit already includes this preparation.
 
 The compiler keeps the final data placement fixed. It starts from the signed stabilizers and the selected positive logical eigenvalues. It combines consecutive CX gates with the same target, routes the parity over a weighted shortest-path tree, and checks the reversible map on arbitrary data with clean helpers. Paths use fixed edges and optional edges already selected by the experiment. Disconnected routes and conflicting optional couplers are rejected. A route can borrow an otherwise unused chip site. The summary lists those extra sites.
 
@@ -156,7 +160,17 @@ node EasyQECC/studio/distance.mjs circuit.json --export-dir full > distance.json
 node EasyQECC/studio/analyze.mjs circuit.json --decoder lut-bp --seed 0 --shots 10000 > estimate.json
 ```
 
-The encoding, analysis and distance commands accept `--preparation product|ideal|projected|hardware|verified-once|verified`. The last two run one and two verification passes respectively. A saved report restores its choice. Old files default to product. For a saved placement without a schedule use `distance.mjs placement.json --code-only` or `encode.mjs placement.json` to compile a physical prefix without an extraction plan. Noisy projection defers its circuit until the first round is available. The encoder CLI defaults to hardware for new placements. Include `--geher` to request the CZ input convention under Custom. All three tools accept `--noise settings.json` in place of model and rate options. The optional `--limit` in the distance command is per search and can shorten the 600-second cap. A value of zero exercises the incomplete-result path.
+The encoding, analysis and distance commands accept `--preparation product|ideal|projected|hardware|verified-once|verified`. The last two run one and two verification passes respectively. A saved report restores its choice. Old files default to product. For a saved placement without a schedule use `distance.mjs placement.json --code-only` to test the code or `encode.mjs placement.json` to compile a physical prefix. The encoder CLI defaults to hardware for new placements. Include `--geher` to request the CZ input convention under Custom. All three tools accept `--noise settings.json` in place of model and rate options. The optional `--limit` in the distance command is per search and can shorten the 600-second cap. A value of zero exercises the incomplete-result path.
+
+To preview a projection and export the preparation that goes with the final schedule, run the following commands in the Studio directory.
+
+```sh
+node encode.mjs placement.json --preparation projected --model si1000 --p 0.001 --preview > input.json
+node schedule.mjs input.json > circuit.json
+node encode.mjs circuit.json --preparation projected --export-dir projection > projection.json
+```
+
+For a bare placement, `--export-dir` also requests a preview. Omitting both flags defers projection until scheduling. The CLI checks that an unchanged schedule reproduces the preview and allows a changed schedule to regenerate the preparation. A saved circuit supplies its actual first round.
 
 A.stim and B.stim retain the original feedback and basis rotations. A.cc.stim and B.cc.stim are equivalent full-solver inputs. The translator carries record-controlled Paulis into later measurement parities, expands ideal gates unsupported by the parser, and leaves the noisy channels in place. SHA-256 digests identify both forms. Run the native binary in the DistQLDPC2 checkout after replacing the paths below.
 
