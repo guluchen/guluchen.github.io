@@ -30,7 +30,7 @@ async function run() {
   const {hw,...circuit}=await preparePlan(record,{...values,withHardware:true});
   const prep=record.report?.preparation??record.analysisPreparation;
   if(prep!=null) {
-    if(circuit.plan.id==="flag-bridge" && prep!=="product")
+    if(circuit.plan.id==="flag-bridge" && !["product","ideal"].includes(prep))
       throw Error("Adaptive Flag-Bridge has its own ideal input. Select a fixed schedule for this encoder.");
     const rates=noiseSettings({},record);
     if(circuit.plan.id!=="flag-bridge") {
@@ -42,7 +42,7 @@ async function run() {
           e.stim_sha256!==record.encoders?.[i]?.stim_sha256))
         throw Error("The preparation changed. Regenerate the encoding for this placement and native gate set.");
     }
-    circuit.analysisPreparation=prep;
+    circuit.analysisPreparation=circuit.plan.id==="flag-bridge"?"ideal":prep;
     circuit.analysisNoise=rates;
   }
   const a=circuit.plan.alignment;

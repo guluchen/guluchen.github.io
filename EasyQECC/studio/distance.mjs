@@ -7,12 +7,14 @@ import {chooseReadout,pauliWord,rank} from "./readout.js";
 import {noiseSettings} from "./cli-noise.mjs";
 import {circuitFiles,hasFaults,encodingStim} from "./analysis.js";
 import {build,codeDistance,circuitDistance,loadDistance} from "./distance.js";
+import {adaptiveExperiment,adaptiveDistances} from "./adaptive-distance.js";
 import {solverStim} from "./cc-stim.js";
 import {bellProbe} from "./encoding.js";
 import {routedInput} from "./verification.js";
 
 const usage="node distance.mjs circuit.json [--code-only] [--preparation product|ideal|projected|hardware|verified-once|verified]\n"+
   "  [--model sd6|si1000|custom|noiseless] [--p 0.001] [--noise settings.json] [--limit 600] [--export-dir DIR]\n"+
+  "  Adaptive Flag-Bridge returns silent circuit distance and minimum LUT failure weight.\n"+
   "node distance.mjs code.pcm   # One Pauli string per row, code distance only.";
 function readCode(path) {
   const pcm=readFileSync(path,"utf8").split(/\r?\n/).map(s=>s.split("#")[0].trim().toUpperCase()).filter(Boolean);
@@ -40,8 +42,18 @@ async function run() {
   if(!raw && !o["code-only"]) {
     const {point,plan,hw}=await preparePlan(record,{requireSaved:true,withHardware:true});
     if(plan.id==="flag-bridge") {
-      if(o.preparation && o.preparation!=="product") throw Error("Adaptive Flag-Bridge uses its own ideal input and exit.");
-      out.skipped="Adaptive Flag-Bridge has no single fixed circuit.";
+      const prep=o.preparation??record.report?.preparation??record.analysisPreparation??"product";
+      if(!["product","ideal"].includes(prep)) throw Error("Adaptive Flag-Bridge uses its own ideal input and exit.");
+      if(code.status==="exact") {
+        if(code.distance!==3) throw Error("Adaptive Flag-Bridge requires code distance three.");
+        point.d=code.distance;
+      }
+      const exp=await adaptiveExperiment(point,plan,noiseSettings(o,record),hw);
+      Object.assign(out,await adaptiveDistances(exp,options));
+      if(dest) {
+        if(!out.skipped) writeFileSync(join(dest,"no-trigger.cc.stim"),solverStim(exp.file.stim));
+        writeFileSync(join(dest,"adaptive.json"),JSON.stringify(out,null,2)+"\n");
+      }
     }
     else {
       const noise=noiseSettings(o,record);

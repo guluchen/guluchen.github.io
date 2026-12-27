@@ -3,7 +3,7 @@ export { physicalRates, validateRates } from "./noise.js?v=enc1";
 import { score } from "./decode.js?v=shots1";
 import { errorModel, memory, stimText } from "./memory.js?v=verify1";
 export { encodingStim } from "./memory.js?v=verify1";
-import { runFlagCycle } from "./flag-bridge.js?v=shots1";
+import { runFlagCycle } from "./flag-bridge.js?v=adaptive1";
 import { bit, chooseReadout, readout } from "./readout.js?v=verify1";
 
 // Only the verifier's readouts matter for acceptance. For a parity w,
@@ -98,7 +98,7 @@ export function runMemory(p, plan, setting, progress) {
   const { decoder, shots, seed, preparation="product" } = setting;
   const noise = validateRates(setting.noise);
   if (plan.id === "flag-bridge") {
-    if (preparation!=="product") throw Error("Flag-Bridge uses its own ideal input and exit.");
+    if (!["product","ideal"].includes(preparation)) throw Error("Flag-Bridge uses its own ideal input and exit.");
     const cycle = runFlagCycle(p,plan,{shots,seed,noise},progress);
     return {noise,decoder:"flag",shots,seed,runs:[cycle],adaptive:true};
   }

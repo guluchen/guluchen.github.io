@@ -3,19 +3,19 @@ import { setupNoiseForm, formNoise, updateNoiseForm, restoreNoise, resetCustom }
 import { kinds, title, codeLabel, methods, candidates, graphInfo, noResult } from "./pcm.js?v=align2";
 import { makePlan, protocols, verifyAlignment } from "./planner.js?v=align1";
 import { solverStim } from "./cc-stim.js";
-import { acceptDistance, hasFaults, encodingStim } from "./analysis.js?v=shots1";
+import { acceptDistance, hasFaults, encodingStim } from "./analysis.js?v=adaptive1";
 import { pairMemories } from "./memory-bases.js?v=wires1";
 import { encoderView, inputSummary } from "./encoder-view.js?v=wires1";
 import { routedInput, verificationCount } from "./verification.js";
 import { $, all, el, icon, icons, routeIcon, show, enableGroup, download, saveJSON, basename, pill, options, number } from "./ui.js";
 import { network } from "./graph.js?v=enc1";
-import { summary, matrix, references, circuitView, showAnalysis, codeParameters, showDistances, preparationLabels } from "./views.js?v=shots1";
+import { summary, matrix, references, circuitView, showAnalysis, codeParameters, showDistances, preparationLabels } from "./views.js?v=adaptive1";
 import { importPlacement } from "./project.js?v=verify1";
 import { sizeRange, rangeProblem, searchSizes, attemptLabels, solverAttempt, searchDefaults } from "./size-search.js?v=presets1";
 
 const site=document.documentElement.dataset, catalogue=site.catalog==="true";
 const solveURL=new URL("../"+site.worker+"?v=sharing1",import.meta.url);
-const analysisURL=new URL("./analysis-worker.js?v=shots1",import.meta.url);
+const analysisURL=new URL("./analysis-worker.js?v=adaptive1",import.meta.url);
 const forms=["","synthesis","encoding","extraction","analysis"];
 const titles=["","PCM & placement","Encoding","Syndrome extraction","Analysis"];
 const descriptions=["","Design a parity-check matrix for a hardware graph or place an existing code.",
@@ -39,11 +39,13 @@ const $n=id => $(id).valueAsNumber;
 const mobile=()=>matchMedia("(max-width: 800px)").matches;
 let graphs, hardware, graphName, step=1, busy=null, lastResult, lastRequest, lastSweep;
 let list=[], index=0, check=null, siteIndex=null, plan=null, imported=false;
-let probes=null, memories=null, report=null, history=[], distances={}, files=null;
+let probes=null, memories=null, report=null, history=[], distances={}, files=null, silentStim=null;
 let prepared=null, inputChosen=false, inputBoundary="routed";
 const verified=new WeakMap();
 let codeCheck=null;
 const preparation=()=>$("preparation").value;
+const adaptiveInput=()=>["product","ideal"].includes(preparation());
+const planInput=()=>plan?.id==="flag-bridge"?"ideal":preparation();
 const memoryPlan=()=>({...plan,probes,preparation:preparation(),
   ...(routedInput(preparation())?{hw:hardware}:{})});
 const candidate=()=>list[index];
@@ -63,10 +65,11 @@ function error(e) {
   notice(e?.message || String(e));
   $("notice").scrollIntoView({block:"nearest"});
 }
+function clearDistances() {distances={};files=null;silentStim=null;}
 function clearAnalysis() {
   // The two readout bases depend only on the PCM. Extraction needs them
   // before the first visit to Analysis, even after a schedule change.
-  report=null; history=[]; distances={}; files=null;
+  report=null; history=[]; clearDistances();
 }
 function clearPlan() { plan=null; clearAnalysis(); }
 function clearInput() {
@@ -101,6 +104,7 @@ function protocolsForPoint() {
   clearInput();
   $("codeDetails").open=false;
   $("distanceFormat").open=false;
+  $("adaptiveFormat").open=false;
   $("faultDetails").open=false;
   const entries=protocols(candidate());
   options("protocol", entries.map(p => [p.id,p.name,p.disabled]),entries[0].id);
@@ -112,13 +116,17 @@ function refreshProtocols() {
   const entries=protocols(candidate());
   for(const opt of $("protocol").options) {
     const spec=entries.find(o=>o.id===opt.value);
-    opt.disabled=!!spec.disabled || (opt.value==="flag-bridge" && preparation()!=="product");
+    opt.disabled=!!spec.disabled || (opt.value==="flag-bridge" && !adaptiveInput());
   }
-  if($("protocol").selectedOptions[0]?.disabled) {
+  // A saved adaptive plan may finish input preparation before the imported
+  // PCM passes CC. Preserve the selection while its eligibility is pending.
+  const pending=codeCheck && $("protocol").value==="flag-bridge" && adaptiveInput();
+  if($("protocol").selectedOptions[0]?.disabled && !pending) {
     $("protocol").value=entries[0].id;
     clearPlan();
   }
   setStrategy($("strategy").value);
+  if(pending) $("protocolInfo").textContent="Checking the code distance before enabling Adaptive Flag-Bridge…";
 }
 function setStrategy(previous) {
   const entries=protocols(candidate()), current=entries.find(p => p.id===$("protocol").value);
@@ -166,7 +174,7 @@ function renderControls() {
   $("load").disabled=running || !graphs;
   $("run").setAttribute("form",forms[step]);
   $("run").type=imported && step===1 ? "button" : "submit";
-  $("run").disabled=running || !hardware;
+  $("run").disabled=running || !hardware || (step===3 && !!$("protocol").selectedOptions[0]?.disabled);
   $("run").classList.toggle("secondary-action",!!canContinue);
   $("runLabel").textContent=imported && step===1 ? "New search" : canContinue ? "Run again" : step===1 ?
     (synthesizing() ? "Synthesize PCM" : "Place PCM") : step===2 ? "Build input" :
@@ -180,8 +188,9 @@ function renderControls() {
   $("main").setAttribute("aria-busy",running);
   for(const id of ["stimA","stimB","ccA","ccB","saveJob","distanceInput",
        "inspectEncoder","encoderA","encoderB"]) $(id).disabled=running;
-  $("computeDistance").disabled=running || step!==3 || !plan || plan.id==="flag-bridge" || !canTestDistance();
-  $("saveDistances").disabled=running || !(distances.A || distances.B);
+  $("computeDistance").disabled=running || step!==3 || !plan || !canTestDistance();
+  $("saveDistances").disabled=running || !(distances.A || distances.B || distances.adaptive);
+  $("silentStim").disabled=running || !silentStim;
   for(const b of all("#history button, #result select")) b.disabled=running;
   if (!running) $("runStatus").textContent="";
 }
@@ -207,9 +216,8 @@ function render() {
   show("matrixPanel",(step===1 || step===3) && p);
   show("timeline",step===3 && plan);
   show("lerPanel",step===4);
-  const fixed=plan && plan.id!=="flag-bridge";
-  show("distancePanel",step===3 && fixed);
-  show("analysisDistance",step===4 && fixed);
+  show("distancePanel",step===3 && plan);
+  show("analysisDistance",step===4 && plan);
   show("preparationPanel",step===2);
   if(step===2) inputSummary(prepared,hardware,memories);
   const preview=step===2?prepared?.encoders:files;
@@ -219,13 +227,13 @@ function render() {
   show("history",false);
   $("graphPanel").classList.toggle("compact",!!p);
   if(p) renderCode();
-  if(fixed && (step===3 || step===4)) {
+  if(plan && (step===3 || step===4)) {
     const noise=distanceNoise();
     showDistances({...memoryPlan(),memories},distances,noise,canTestDistance(noise));
   }
   if(step===3) {
     if($("protocol").value==="flag-bridge")
-      $("intro").textContent="Adaptive Flag-Bridge branches on measurements. This distance test requires a fixed circuit.";
+      $("intro").textContent="Plan one adaptive cycle. Check for undetected logical errors and failures of the Flag-Bridge decoder.";
     $("extractionMode").textContent=$("protocol").value==="flag-bridge"?"Adaptive · ideal input":preparationLabels[preparation()];
     $("frozen").replaceChildren(icon("lock"),el("div","",el("strong","",title(c.pcmMethod)+" · Placement locked"),
       el("small","",p.n+" data · "+p.pcm.length+" checks · "+p.total_sites+" sites")));
@@ -489,7 +497,8 @@ function schedule() {
   const group=$("alignReadout").checked;
   job("Planning extraction",async (signal,update) => {
     if(!inputChosen) throw Error("Complete Encoding before planning extraction.");
-    if(id==="flag-bridge" && preparation()!=="product")
+    if($("protocol").selectedOptions[0]?.disabled) throw Error("Wait for a compatible protocol before planning.");
+    if(id==="flag-bridge" && !adaptiveInput())
       throw Error("Adaptive Flag-Bridge requires its own ideal boundary.");
     let input=candidate();
     if (["routed","geher","flag-bridge"].includes(id)) {
@@ -551,7 +560,8 @@ function restore(row) {
   const s=row.settings;
   // A change of decoder or shot count clears the live estimate, but has no
   // effect on either Stim circuit or a matching distance result.
-  if(files && (JSON.stringify(s.noise)!==JSON.stringify(settings().noise) || (s.preparation??"product")!==preparation())) {files=null; distances={};}
+  if((files || distances.adaptive) && (JSON.stringify(s.noise)!==JSON.stringify(settings().noise) ||
+      (s.preparation??"product")!==preparation())) clearDistances();
   prepared=null;
   $("preparation").value=s.preparation??"product";
   $("decoder").value=s.decoder;
@@ -580,7 +590,7 @@ function project(full) {
       {stats:lastResult.synth.stats,counts:lastResult.synth.counts,elapsed_ms:lastResult.synth.elapsed_ms,
         sweep:lastResult.sweep} : null,
     ...(proof && !proof.error?{verifiedCode:proof}:{}),
-    ...(full ? {plan,probes,history,distances,analysisPreparation:preparation()} : {})};
+    ...(full ? {plan,probes,history,distances,analysisPreparation:planInput()} : {})};
 }
 function fileStem() { return "easyqecc-"+basename(hardware.graph.id); }
 function saveProject() {
@@ -607,8 +617,11 @@ function withFiles(action) {
 }
 async function ccTask(data,label,signal,update) {
   update(label);
-  return workerTask(analysisURL,data,{label,signal,budget:610000,onEvent:b=>{
-    if(b.type==="bounds") update(label+" · "+b.lower_bound+" ≤ d"+(b.upper_bound==null?"":" ≤ "+b.upper_bound));
+  const budget=data.type==="cc-adaptive"?1210000:610000;
+  return workerTask(analysisURL,data,{label,signal,budget,onEvent:b=>{
+    const decoder=b.metric==="decoder_failure";
+    if(b.type==="bounds") update((decoder?"Decoder failure":label)+" · "+b.lower_bound+
+      (decoder?" ≤ w":" ≤ d")+(b.upper_bound==null?"":" ≤ "+b.upper_bound));
   }});
 }
 // A synthesized PCM already includes an exact logical Pauli. The catalogue
@@ -665,6 +678,7 @@ async function ensureCodeDistance() {
       codeCheck=null;
       refreshProtocols();
       renderCode();
+      if(step===3) renderControls();
     }
   }
 }
@@ -679,6 +693,15 @@ function canTestDistance(noise=distanceNoise()) {
 }
 
 $("computeDistance").onclick=()=>job("Checking circuit distance",async (signal,update)=>{
+  if(plan.id==="flag-bridge") {
+    const {result,stim}=await ccTask({type:"cc-adaptive",p:candidate().p,plan,hw:hardware,
+      settings:{noise:formNoise()}},"No-trigger path · full CC",signal,update);
+    signal.throwIfAborted();
+    if(result.skipped) {notice(result.skipped,false);return;}
+    distances={adaptive:result};
+    silentStim=stim;
+    return;
+  }
   const inputs=await getFiles(signal);
   if(!inputs.every(f=>hasFaults(f.stim))) {
     notice("Circuit distance needs positive fault rates. Edit the noise model in Encoding.",false);
@@ -692,10 +715,14 @@ $("computeDistance").onclick=()=>job("Checking circuit distance",async (signal,u
     if(file.axis==="A") showDistances({...memoryPlan(),memories},distances,formNoise(),true);
   }
 });
-$("saveDistances").onclick=()=>saveJSON(fileStem()+"-distances.json",{
-  schema:"EasyQECC-distance-v1",code:codeRecord(candidate().p),pcm:candidate().p.pcm,
-  preparation:preparation(),noise:formNoise(),circuits:[distances.A,distances.B].filter(Boolean)
-});
+$("saveDistances").onclick=()=>{
+  const p=candidate().p;
+  const result=distances.adaptive??{preparation:preparation(),noise:formNoise(),
+    circuits:[distances.A,distances.B].filter(Boolean)};
+  saveJSON(fileStem()+"-distances.json",{schema:"EasyQECC-distance-v1",n:p.n,k:p.k,pcm:p.pcm,
+    code:codeRecord(p),version:result.circuits[0]?.version,...result});
+};
+$("silentStim").onclick=()=>download("no-trigger.cc.stim",solverStim(silentStim));
 $("ccA").onclick=()=>withFiles(list=>download("A.cc.stim",solverStim(list[0].stim)));
 $("ccB").onclick=()=>withFiles(list=>download("B.cc.stim",solverStim(list[1].stim)));
 $("inspectEncoder").onclick=()=>{
@@ -740,7 +767,7 @@ $("saveEncoding").onclick=()=>saveJSON(fileStem()+"-encoding.json",{...project(f
 $("savePlan").onclick=()=>{
   try {
     saveJSON(fileStem()+"-circuit.json",{...project(false),plan,
-      analysisPreparation:preparation(),analysisNoise:formNoise()});
+      analysisPreparation:planInput(),analysisNoise:formNoise()});
   } catch(e) {error(e);}
 };
 $("saveReport").onclick=()=>saveJSON(fileStem()+"-analysis.json",{...project(true),report});
@@ -819,10 +846,10 @@ $("extraction").oninput=e=>{
 };
 function analysisEdited(id) {
   report=null;
-  if(!["decoder","shots","seed"].includes(id)) { files=null; distances={}; prepared=null; }
+  if(!["decoder","shots","seed"].includes(id)) { clearDistances(); prepared=null; }
   if(step===2) {
     inputChosen=false;
-    if(plan?.id==="flag-bridge" && preparation()!=="product") clearPlan();
+    if(plan?.id==="flag-bridge" && !adaptiveInput()) clearPlan();
   }
   noiseInputs(); notice(""); render();
 }

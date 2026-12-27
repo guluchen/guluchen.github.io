@@ -194,7 +194,9 @@ export const preparationLabels={product:"Product input",ideal:"Ideal encoded inp
 export function distanceText(d) {
   if(!d) return "Not evaluated";
   if(d.status==="no_logical_fault") return "No logical fault";
-  if(d.status==="bounded") return d.upper_bound==null?"≥ "+d.lower_bound:d.lower_bound+" ≤ d ≤ "+d.upper_bound;
+  if(d.status==="bounded") return d.upper_bound==null?"≥ "+d.lower_bound:
+    d.lower_bound+(d.kind==="decoder_failure"?" ≤ w ≤ ":" ≤ d ≤ ")+d.upper_bound;
+  if(d.kind==="decoder_failure") return String(d.weight);
   return (d.status==="upper_bound"?"≤ ":d.status==="lower_bound"?"≥ ":"")+d.distance;
 }
 export function codeParameters(p,proof) {
@@ -288,7 +290,56 @@ function memoryResults(plan,analysis) {
     note("A shot fails when any predicted logical bit differs from the final readout. Intervals use the 95% Wilson score method. The seeds for the two tests differ by one."));
 }
 
+function adaptiveTrace(r) {
+  const w=r.witness;
+  const title=r.kind==="decoder_failure"?"Decoder failure":"Undetected logical error";
+  const trigger=w.trace.find(t=>t.sweep===1 && t.row===w.trigger_row);
+  const syndrome=w.trace.filter(t=>t.sweep===2).map(t=>t.syndrome).join("");
+  const outcome=!trigger?"No trigger. All readouts and final checks are zero.":
+    "S"+(trigger.row+1)+" triggered sweep 2 (syndrome "+trigger.syndrome+
+    (trigger.flags?", flags "+trigger.flags:"")+"). Second syndrome "+syndrome+" in measurement order.";
+  const correction=w.lookup==="hit"?"LUT hit · "+w.correction:w.lookup==="miss"?"LUT miss · No correction":"LUT unused";
+  return el("div","probe-description",el("strong","",title+(r.status==="exact"?"":" · Upper bound")),
+    ...w.faults.map(f=>el("code","","Sweep "+f.sweep+" · S"+(f.row+1)+" · Layer "+f.layer+" · "+
+      (f.gate==="I"?"Idle":f.gate)+" q"+f.qubits.join(", q")+" · "+f.pauli)),
+    note(outcome),el("code","",correction+" · Residual "+w.residual));
+}
+
+function adaptiveMetrics(report,noise,enabled) {
+  const cc=report?.circuits[0], lut=report?.decoder_failure;
+  $("distanceNoise").textContent="Ideal input & recovery · "+(noise?noiseDescription(noise):"Invalid noise settings");
+  $("distanceHelp").textContent=enabled?
+    "Up to 600 s per metric. An incomplete search shows only proven bounds.":
+    "Both tests need positive fault rates. Edit the noise model in Encoding or Analysis.";
+  $("adaptiveVersion").textContent=cc?cc.tool+" · "+cc.detectors+" detectors · "+cc.observables+" Bell observables":
+    "Compute both metrics to generate the Stim file.";
+  $("distanceSummary").textContent=report?
+    "Circuit distance "+distanceText(cc)+" · Decoder failure "+distanceText(lut):"Not evaluated";
+  function card(title,d,explain) {
+    const status=!d?"":d.status==="exact"?"Exact":d.status==="no_logical_fault"?"Exhausted":
+      d.timed_out?"Timeout · bounds":d.resource_limited?"State limit · bounds":"Bounds";
+    return el("div","distance-line",el("span","",title),
+      el("strong",d?"":"pending",distanceText(d)),el("small","",...(status?[el("b","",status)," · "]:[]),explain));
+  }
+  $("distances").replaceChildren(
+    card("Circuit distance",cc,"Fewest faults that cause a logical error with no alarm and zero final syndrome."),
+    card("Minimum decoder-failure weight",lut,"Fewest faults that defeat the lookup table, including cases that trigger sweep 2."));
+  const traces=[cc,lut].filter(d=>d?.witness);
+  show("faultDetails",traces.length>0);
+  $("faultLocations").replaceChildren(...traces.map(adaptiveTrace),
+    note("Layers count from 1 within each check after noise-model gate conversion. Residual Paulis follow PCM column order after ideal recovery."));
+}
+
 export function showDistances(plan,distances,noise,enabled) {
+  const adaptive=plan.id==="flag-bridge";
+  $("distanceTitle").textContent=adaptive?"Adaptive fault tolerance":"Circuit distance";
+  $("distanceSummaryLabel").textContent=adaptive?"Adaptive Flag-Bridge":"Circuit distance";
+  $("computeLabel").textContent=adaptive?"Compute both metrics":"Compute circuit distance";
+  $("faultHeading").textContent=adaptive?"Fault traces":"Undetected faults";
+  $("distances").classList.toggle("adaptive",adaptive);
+  show("adaptiveFormat",adaptive);
+  show("distanceFormat",!adaptive);
+  if(adaptive) return adaptiveMetrics(distances.adaptive,noise,enabled);
   $("distanceNoise").textContent=preparationLabels[plan.preparation]+" · "+
     (noise?noiseDescription(noise):"Invalid noise settings");
   $("distanceHelp").textContent=enabled ?

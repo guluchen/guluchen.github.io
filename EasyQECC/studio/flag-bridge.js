@@ -39,24 +39,27 @@ function sites(p,row,source,noise,stats) {
     return waits(layer,live,noise,stats);
   });
   for(let i=layers.length-1;i>=0;i--) {
-    for(const {q,key,rate} of waiting[i]) sites.push([key,single(x[q],z[q]),rate]);
+    // The forward order is the exact sampler order. Keep location metadata
+    // next to its Pauli response so the distance probe uses the same channels.
+    for(const {q,key,rate} of waiting[i]) sites.push([key,single(x[q],z[q]),rate,{tick:i,op:"I",q}]);
     for(const g of [...layers[i]].reverse()) {
       const {op,q,target:t}=g;
+      const loc={tick:i,op,q,target:t};
       if(op==="M") {
         const index=out.indexOf(q);
         if(index<0) throw Error("Unexpected flag readout.");
         x[q]=bit(2*p.n+index); z[q]=0n;
-        sites.push(["measurement",[x[q]]]);
+        sites.push(["measurement",[x[q]],noise.measurement,loc]);
       } else if(op==="R") {
-        sites.push(["reset",[x[q]]]);
+        sites.push(["reset",[x[q]],noise.reset,loc]);
         x[q]=z[q]=0n;
       } else if(op==="CX" || op==="CZ") {
         const a=[0n,...single(x[q],z[q])], b=[0n,...single(x[t],z[t])];
-        sites.push(["two_qubit",a.flatMap(u=>b.map(v=>u^v)).slice(1)]);
+        sites.push(["two_qubit",a.flatMap(u=>b.map(v=>u^v)).slice(1),noise.two_qubit,loc]);
         if(op==="CX") { x[q]^=x[t]; z[t]^=z[q]; }
         else { x[q]^=z[t]; x[t]^=z[q]; }
       } else {
-        sites.push(["single_qubit",single(x[q],z[q])]);
+        sites.push(["single_qubit",single(x[q],z[q]),noise.single_qubit,loc]);
         if(op==="H") [x[q],z[q]]=[z[q],x[q]];
         else if(op==="S" || op==="S_DAG") x[q]^=z[q];
         else throw Error("Unknown adaptive gate.");
@@ -146,7 +149,7 @@ export function buildFlagDecoder(p,plan,noise) {
 }
 
 // Breadth-first minimum-weight exit for scoring only.
-function idealExit(c) {
+export function idealExit(c) {
   const table=Array(1<<c.m), queue=[0], moves=c.singles.map(e=>[c.syndrome(e),e]);
   table[0]=0n;
   for(let j=0;j<queue.length && queue.length<table.length;j++) {
