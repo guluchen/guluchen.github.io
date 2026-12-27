@@ -13,8 +13,8 @@
     }
   </script>
   <link rel="icon" href="./studio/mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./studio/studio.css?v=wires1">
-  <script type="module" src="./studio/app.js?v=wires1"></script>
+  <link rel="stylesheet" href="./studio/studio.css?v=shots1">
+  <script type="module" src="./studio/app.js?v=shots1"></script>
 </head>
 <body>
   <header class="mast"><div class="wrap top">
@@ -250,7 +250,10 @@
             <div id="noisePreview" aria-live="polite" aria-atomic="true"></div>
             </div></div>
             <div class="fields border">
-              <label><span id="shotLabel">Shots / basis</span><input name="shots" id="shots" type="number" min="1" max="1000000" inputmode="numeric" required value="10000"></label>
+              <label><span id="shotLabel">Shots / basis</span>
+                <input name="shots" id="shots" type="number" min="1" max="100000000" inputmode="numeric" required value="10000" aria-labelledby="shotLabel" aria-describedby="shotLimit">
+                <small id="shotLimit">Max 100,000,000</small>
+              </label>
               <label>Seed<input name="seed" id="seed" type="number" min="0" max="4294967294" inputmode="numeric" required value="0"></label>
             </div>
           </fieldset>

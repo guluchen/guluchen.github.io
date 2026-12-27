@@ -1,9 +1,9 @@
 import { validateRates } from "./noise.js?v=enc1";
 export { physicalRates, validateRates } from "./noise.js?v=enc1";
-import { score } from "./decode.js?v=verify1";
+import { score } from "./decode.js?v=shots1";
 import { errorModel, memory, stimText } from "./memory.js?v=verify1";
 export { encodingStim } from "./memory.js?v=verify1";
-import { runFlagCycle } from "./flag-bridge.js?v=timing1";
+import { runFlagCycle } from "./flag-bridge.js?v=shots1";
 import { bit, chooseReadout, readout } from "./readout.js?v=verify1";
 
 // Only the verifier's readouts matter for acceptance. For a parity w,

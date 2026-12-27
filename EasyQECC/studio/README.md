@@ -181,6 +181,8 @@ Custom uses the gates in the plan. The Gehér CZ protocol retains its depolarizi
 
 ### Repeat an analysis locally
 
+**Shots / basis** and the CLI option `--shots` accept 1 to 100,000,000 whole shots. The default is 10,000. X memory and Z memory each run the selected count. Verified encoding counts preparation attempts per basis. Adaptive Flag-Bridge uses a single count of cycles. The simulator processes bounded batches. For a long browser run, keep the tab open or use **Cancel** to stop without saving a partial estimate.
+
 Use the same checkout as [Run a search locally](#run-a-search-locally). Download **Circuit JSON** or **Report** from Studio. Use a trusted local export. The runner checks placement and physical gate conflicts, recomputes readouts and starts a fresh estimate. It carries over the saved shots, seed and decoder unless overridden. An explicit model selects its defaults. With no model argument it reuses saved noise, falling back to SD6 at p = 0.001.
 
 ```sh

@@ -111,6 +111,7 @@ input[type=number]:hover,select:hover,textarea:hover{border-color:var(--muted)}
 .fields,.method-grid,.switch{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .fields var{color:var(--quiet);font-size:15px;margin-left:2px}
 .fields.border{border-top:1px solid var(--soft);padding-top:17px}
+#shotLimit{margin-top:6px}
 .switch{padding:4px;background:var(--paper);gap:3px;border-radius:var(--control)}
 .switch label,.method-grid label{position:relative;cursor:pointer}
 .switch input,.methods input{position:absolute;opacity:0;pointer-events:none}
@@ -317,8 +318,9 @@ footer svg{width:14px}
 /* Analysis */
 #restore{align-self:end;min-height:42px}
 #lerResults{padding:20px 22px}
-.probes{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:16px 0}
-.probe{background:var(--tint);padding:17px 19px;border-radius:11px}
+/* Keep both memory rates legible when a rare event needs more digits. */
+.probes{display:flex;flex-wrap:wrap;gap:14px;margin:16px 0}
+.probe{flex:1 1 135px;background:var(--tint);padding:17px 19px;border-radius:11px}
 .probe .meta{font-weight:600;color:var(--text)}
 .probe .value{display:block;font-size:clamp(27px,2.7vw,37px);font-weight:600;letter-spacing:-.04em;color:var(--accent);margin:7px 0;font-variant-numeric:tabular-nums}
 .probe small+small{margin-top:4px}
@@ -494,7 +496,7 @@ dialog .panel-head{background:var(--surface);position:sticky;top:0;z-index:2}
   .settings fieldset:not(.methods){padding:14px}
   .tick-list{grid-template-columns:1fr}
   .square{width:32px}
-  .probes{grid-template-columns:1fr}
+  .probe{flex-basis:100%}
   .code-top{flex-wrap:wrap}
   .method-grid span{font-size:13px;gap:6px}
   .method-grid input:checked+span::after{right:7px;top:6px;height:7px}
@@ -502,6 +504,7 @@ dialog .panel-head{background:var(--surface);position:sticky;top:0;z-index:2}
   .metric span{font-size:11px}
 }
 @media(max-width:350px){
+  #analysis .fields.border{grid-template-columns:1fr}
   #manualSearch small span{display:none}
   .method-grid svg{width:27px}
 }
@@ -702,6 +705,6 @@ dialog .panel-head{background:var(--surface);position:sticky;top:0;z-index:2}
   .input-basis b,.observed-acceptance strong{font-size:13px}
 }
 @media(max-width:374px){
-  .input-pair,.probes{grid-template-columns:minmax(0,1fr)}
+  .input-pair{grid-template-columns:minmax(0,1fr)}
   #steps button{min-width:54px}
 }
