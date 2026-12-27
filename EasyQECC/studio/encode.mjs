@@ -1,5 +1,5 @@
-// Step 2. Choose an input boundary and compile both logical tests without
-// generating a syndrome schedule. A planned export can also be inspected.
+// Step 2. Compile the two logical inputs. Noisy projection alone needs a
+// fixed extraction round, supplied by a saved plan or a schedule preview.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -10,11 +10,13 @@ import { circuitFiles, encodingStim, prepareInputs } from "./analysis.js";
 const usage=[
   "node encode.mjs placement.json [--solution 1] [--model sd6|si1000|custom|noiseless] [--p 0.001]",
   "  [--preparation product|ideal|projected|hardware|verified-once|verified] [--geher]",
-  "  [--noise settings.json] [--export-dir DIR] > encoding.json",
+  "  [--noise settings.json] [--preview] [--export-dir DIR] > encoding.json",
   "The default is hardware. Feed encoding.json to schedule.mjs. --geher selects the",
   "paper CZ boundary for Custom or Noiseless before the Gehér extraction schedule.",
   "Verified inputs check known +1 logical values once or twice and accept all-zero",
-  "verifier readouts. Estimates are per attempt. Projected waits for the first round.",
+  "verifier readouts. Estimates are per attempt.",
+  "Projected uses the saved first round. With a placement, --preview or --export-dir",
+  "builds a provisional round. Without either option the round is deferred to scheduling.",
   "input_state estimates the state before correction, conditioned on acceptance.",
   "This diagnostic is null above 18 combined verification, check and logical bits.",
   "--export-dir writes A.encoding.stim and B.encoding.stim for compiled inputs.",
@@ -25,17 +27,22 @@ async function run() {
   const str={type:"string"};
   const {values:o,positionals}=parseArgs({allowPositionals:true,options:{
     help:{type:"boolean"},model:str,p:str,noise:str,"export-dir":str,
-    solution:str,preparation:str,geher:{type:"boolean"},
+    solution:str,preparation:str,geher:{type:"boolean"},preview:{type:"boolean"},
   }});
   if(o.help) return console.log(usage);
   if(positionals.length!==1) throw Error(usage);
   const record=json(positionals[0]);
+  const previous=record.report?.preparation??record.analysisPreparation;
+  const preparation=o.preparation??(record.schema==="EasyQECC-encoding-v1" || previous==="projected"?previous:"hardware");
+  if(o.preview && preparation!=="projected") throw Error("--preview applies to projected preparation only.");
   const saved=record.plan && o.solution==null && !o.geher;
+  const preview=!saved && preparation==="projected" && (o.preview || o["export-dir"] || record.projectionSchedule);
+  const choice=preview?(o.geher?{protocol:"geher"}:record.projectionSchedule):null;
   const {point,plan,hw,hardware,request,pcmMethod}=await preparePlan(record,
-    {withHardware:true,placementOnly:!saved,solution:o.solution});
+    {protocol:choice?.protocol,strategy:choice?.strategy,align:choice?.align,
+      withHardware:true,placementOnly:!saved && !preview,solution:o.solution});
   if(plan?.id==="flag-bridge") throw Error("Adaptive Flag-Bridge uses its own ideal input and exit.");
   const noise=noiseSettings(o,record);
-  const preparation=o.preparation??(record.schema==="EasyQECC-encoding-v1"?record.analysisPreparation:"hardware");
   const boundary=plan??{id:o.geher?"geher":record.inputBoundary??"routed"};
   const inputs=await prepareInputs(point,hw,noise,preparation,boundary);
   const {encoders,probes}=inputs;
@@ -47,7 +54,7 @@ async function run() {
     });
   }
   if(o["export-dir"]) {
-    if(encoders.some(e=>e.deferred)) throw Error("Projection uses the next step's first round. Export its complete circuit after scheduling.");
+    if(encoders.some(e=>e.deferred)) throw Error("A first extraction round is required to export projection.");
     mkdirSync(o["export-dir"],{recursive:true});
     for(const f of encoders) writeFileSync(join(o["export-dir"],f.axis+".encoding.stim"),f.stim);
   }

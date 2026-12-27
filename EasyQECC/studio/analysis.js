@@ -1,8 +1,8 @@
 import { validateRates } from "./noise.js?v=enc1";
 export { physicalRates, validateRates } from "./noise.js?v=enc1";
 import { score } from "./decode.js?v=shots1";
-import { errorModel, memory, stimText } from "./memory.js?v=verify1";
-export { encodingStim } from "./memory.js?v=verify1";
+import { errorModel, memory, stimText } from "./memory.js?v=projection1";
+export { encodingStim } from "./memory.js?v=projection1";
 import { runFlagCycle } from "./flag-bridge.js?v=adaptive1";
 import { bit, chooseReadout, readout } from "./readout.js?v=verify1";
 
@@ -74,24 +74,32 @@ function inputState(exp,p,logicals,ancilla,acceptance) {
     wrong_in_codespace:probability(inside-target)};
 }
 
-// Compile before syndrome scheduling. The extra round of a noisy projection
-// is defined by the future extraction plan, so it is deliberately deferred.
-export async function prepareInputs(p,hw,noise,preparation,{id="routed",rounds=[],inputBoundary}={}) {
+// A bare placement can defer projection. Once the first round is available,
+// use it verbatim, including the selected ordering, flags and Pauli frame.
+export async function prepareInputs(p,hw,noise,preparation,plan={}) {
+  const {id="routed",rounds=[],inputBoundary}=plan;
   const boundary=inputBoundary??(id==="geher"?"geher":"routed");
   if(!["geher","routed"].includes(boundary)) throw Error("Unknown input gate set.");
   const rates=validateRates(noise), probes=chooseReadout(p);
   const encoders=await Promise.all(probes.axes.map(async (axes,i)=>{
     const logicals=readout(p,axes).logicals.map(m=>[...axes].map((a,j)=>m&bit(j)?a:"I").join(""));
     const entry={axis:i?"B":"A",axes,logicals};
-    if(preparation==="projected") return {...entry,deferred:true};
-    const exp=memory(p,{hw,id,rounds,inputBoundary:boundary},axes,rates,preparation,{inputOnly:true});
+    if(preparation==="projected" && !rounds.length) return {...entry,deferred:true};
+    const exp=memory(p,{hw,id,rounds,probes,inputBoundary:boundary},axes,rates,preparation,{inputOnly:true});
     const stim=stimText(exp), encoding=exp.encoding;
+    // Projection retains every shot. Its detector parities are not
+    // verification bits and must never condition an acceptance estimate.
+    if(encoding?.projection) return {...entry,stim,stim_sha256:await fingerprint(stim),
+      locations:exp.locations,timing:exp.timing,encoding};
     const a=encoding?.verification ? acceptanceProbability(errorModel(exp)) : 1;
     return {...entry,stim,stim_sha256:await fingerprint(stim),locations:exp.locations,timing:exp.timing,
       ...(encoding?{encoding,acceptance:a,cost:preparationCost(encoding,a),
         input_state:inputState(exp,p,logicals,hw.ids.length,a)}:{})};
   }));
-  return {preparation,noise:rates,probes,encoders,inputBoundary:boundary};
+  const projectionSchedule=preparation==="projected" && rounds.length?
+    {protocol:id,strategy:plan.strategy,align:plan.alignment?.mode==="reset-measure"}:null;
+  return {preparation,noise:rates,probes,encoders,inputBoundary:boundary,
+    ...(projectionSchedule?{projectionSchedule}:{})};
 }
 
 export function runMemory(p, plan, setting, progress) {
@@ -123,7 +131,7 @@ export async function circuitFiles(p, plan, noise, preparation="product") {
   if(plan.id==="flag-bridge") throw Error("Adaptive Flag-Bridge needs a branching circuit.");
   const rates = validateRates(noise);
   return Promise.all(plan.probes.axes.map(async (axes,i) => {
-    const experiment = memory(p,plan,axes,rates,preparation);
+    const experiment = memory(p,plan,axes,rates,preparation,{captureProjection:true});
     const stim = stimText(experiment);
     return { axis:i ? "B" : "A", axes, stim, stim_sha256:await fingerprint(stim),
       detectors:experiment.detectors.length, observables:experiment.obs.length,

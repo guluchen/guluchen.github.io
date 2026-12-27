@@ -1,8 +1,8 @@
 import { $, el, show, svg, rate, note, button } from "./ui.js";
 import { coordsFor } from "./graph.js?v=enc1";
 import { edgeKey } from "../hardware.js?v=20261223-placement1";
-import { encodingStim } from "./analysis.js?v=verify1";
-import { drawTrace, clearTrace } from "./circuit-trace.js?v=wires1";
+import { encodingStim } from "./analysis.js?v=projection1";
+import { drawTrace, clearTrace } from "./circuit-trace.js?v=projection1";
 import { targetState } from "./memory-bases.js?v=wires1";
 import { scientific } from "./probability.js?v=curve1";
 
@@ -84,11 +84,13 @@ export function inputSummary(prepared,hw,memories) {
     if(prepared.encoders.some(e=>e.encoding.verification.screen?.some(s=>s.after)))
       box.append(el("p","caution","Some encoder faults can still mimic a data error. Inspect the verification bits above and check circuit distance."));
   }
-  else if(method==="projected") box.append(note("The projection circuit will use a copy of the first extraction round. No attempts are discarded."));
+  else if(method==="projected") box.append(note(prepared.encoders[0].deferred?
+    "Choose a compatible plan in Extraction to build the projection circuit.":
+    "The projection circuit uses an extra copy of the first extraction round. Every shot is kept, including preparation faults."));
   else if(method==="product") box.append(note("The input enters the code space during the first extraction round. No separate encoder runs."));
   else if(method==="ideal") box.append(note("The reference input has no physical preparation cost."));
   else box.append(note("All preparations are kept. Check circuit distance in Extraction and estimate logical error rates in Analysis."));
-  if(prepared.encoders[0].encoding)box.append(stateSummary(prepared.encoders,verified,memories));
+  if(prepared.encoders[0].encoding && method!=="projected") box.append(stateSummary(prepared.encoders,verified,memories));
 }
 
 // Only gates touch the hardware map. An idle channel must never light a wire.
@@ -118,7 +120,8 @@ function layerMap(hw,ops,helpers) {
   });
   return i=>{
     for(const active of map.querySelectorAll(".active")) active.classList.remove("active");
-    for(const {q:a,target:b} of ops[i]) {
+    for(const {op,q:a,target:b} of ops[i]) {
+      if(op.startsWith("IF_")) continue;
       nodes.get(a).classList.add("active");
       if(b!=null) {
         nodes.get(b).classList.add("active");
@@ -132,24 +135,51 @@ function layerMap(hw,ops,helpers) {
 // TICK for the whole Clifford, so use gate order there instead of time.
 export function inputLayers(file,ideal) {
   const stim=file.encoding?encodingStim(file):file.stim;
-  const text=ideal?stim.trim().split("\n").filter(s=>s!=="TICK"):
-    stim.split("TICK\n").slice(0,-1).map(s=>s.trim());
-  const ops=text.map(layer=>{
-    const gates=[];
-    for(const line of layer.split("\n")) {
-      const [name,a,b]=line.split(" ");
-      const op=name.split("(")[0];
-      if(op==="DETECTOR" || /^(?:[XYZ]_ERROR|DEPOLARIZE[12])$/.test(op)) continue;
-      if(!/^(?:R[XYZ]?|M[XYZ]?|H|H_YZ|X|S|S_DAG|CX|CZ)$/.test(op))
-        throw Error("Unknown preparation instruction "+op);
-      gates.push(b==null?{op,q:Number(a)}:{op,q:Number(a),target:Number(b)});
+  const projection=file.encoding?.projection;
+  const frames=new Map(projection?.frames.map(f=>[f.line,f]));
+  const lines=stim.trimEnd().split("\n"), text=[], ops=[];
+  let start=0, gates=[];
+  function finish(end) {
+    text.push(lines.slice(start,end).join("\n"));
+    ops.push(gates);
+    gates=[];
+  }
+  for(let i=0;i<lines.length;i++) {
+    if(lines[i]==="TICK") {
+      if(!ideal) finish(i);
+      start=i+1;
+      continue;
     }
-    return gates;
-  });
+    // A single frame update can occupy multiple Stim instructions. Keep
+    // the exact records for inspection and draw one classical action.
+    const frame=frames.get(i+1);
+    if(frame) {
+      gates.push({op:"IF_"+frame.axis,q:frame.q,row:frame.row,whenEqual:frame.whenEqual});
+      i+=frame.size-1;
+      continue;
+    }
+    const [name,a,b]=lines[i].split(" ");
+    const op=name.split("(")[0];
+    if(op==="DETECTOR" || /^(?:[XYZ]_ERROR|DEPOLARIZE[12])$/.test(op)) continue;
+    if(!/^(?:R[XYZ]?|M[XYZ]?|H|H_YZ|X|Y|Z|S|S_DAG|CX|CY|CZ)$/.test(op) ||
+       !Number.isInteger(Number(a)) || (b!=null && !Number.isInteger(Number(b))))
+      throw Error("Unknown preparation instruction "+op);
+    gates.push(b==null?{op,q:Number(a)}:{op,q:Number(a),target:Number(b)});
+    if(ideal) {finish(i+1);start=i+1;}
+  }
+  // Projection ends in detectors and feedback after the last physical
+  // TICK. Display this tail as F without assigning a duration to it.
+  if(projection && start<lines.length) finish(lines.length);
   return {text,ops};
 }
 
-function stages(verification) {
+function stages(encoding) {
+  if(encoding?.projection) return [
+    {label:"Prepare",start:0},
+    {label:"Measure",start:encoding.projection.product_layers},
+    {label:"Frame",start:encoding.timing.layers},
+  ];
+  const verification=encoding?.verification;
   const groups=[{label:"Encode",start:0}];
   let start=verification?.first_layer;
   for(const c of verification?.checks??[]) {
@@ -171,10 +201,12 @@ export function encoderView() {
     $("encodingPrev").disabled=i===0;
     $("encodingNext").disabled=i===layers.ops.length-1;
     markColumn(i,scroll);
-    const verification=viewed[basis].encoding?.verification;
+    const encoding=viewed[basis].encoding, verification=encoding?.verification;
     let end=verification?.first_layer;
     const check=i>=end && verification.checks.find(c=>i<(end+=c.layers));
-    const caption=(ideal()?"Gate ":"Layer ")+(i+1)+" of "+layers.ops.length+" · "+context.memories[basis].name+
+    const physical=encoding?.projection?encoding.timing.layers:layers.ops.length;
+    const part=i>=physical?"Virtual Pauli frame":(ideal()?"Gate ":"Layer ")+(i+1)+" of "+physical;
+    const caption=part+" · "+context.memories[basis].name+
       (check?" · Verification "+check.pass+" · obs["+check.logical+"]":"");
     $("encodingLayer").textContent=caption;
     slider.setAttribute("aria-valuetext",caption);
@@ -182,11 +214,12 @@ export function encoderView() {
       btn.setAttribute("aria-pressed",i>=groups[j].start && i<(groups[j+1]?.start??Infinity));
     }
     const gates=layers.ops[i];
-    const uniform=gates.length && gates.every(g=>g.op===gates[0].op && g.target==null);
+    const uniform=gates.length && gates.every(g=>g.op===gates[0].op && g.target==null && !g.op.startsWith("IF_"));
     const names={R:"R · Reset",M:"M · Measure"};
     $("encodingOps").textContent=uniform ?
       (names[gates[0].op]??gates[0].op)+" "+gates.map(g=>"q"+g.q).join(", "):
-      gates.map(g=>g.op+" q"+g.q+(g.target==null?"":" q"+g.target)).join("  ·  ");
+      gates.map(g=>g.op.startsWith("IF_")?"S"+(g.row+1)+(g.whenEqual?" (matching root readouts)":"")+" → "+g.op.at(-1)+" q"+g.q:
+        g.op+" q"+g.q+(g.target==null?"":" q"+g.target)).join("  ·  ");
     if(preview.hidden) return;
     const lines=layers.text[i].split("\n");
     $("encodingGates").textContent=($("encodingNoise").checked?lines:lines
@@ -212,18 +245,19 @@ export function encoderView() {
     }
     layers=inputLayers(file,ideal());
     slider.max=String(layers.ops.length);
-    groups=stages(file.encoding?.verification);
+    groups=stages(file.encoding);
     passes.replaceChildren(...(groups.length===1?[]:groups.map(g=>
       button(g.label,"",()=>selectLayer(g.start+1)))));
     passes.hidden=groups.length===1;
     const method=context.method;
     show("wireLegend",context.step===2 && !!file.encoding?.helpers.length);
     $("encodingCaption").textContent=ideal()?"Gate order · no physical timing":
-      method==="product"?"Projection in round 1":file.encoding.native+" · "+layers.ops.length+" layers";
+      method==="product"?"Projection in round 1":(file.encoding.projection?"Native ":"")+file.encoding.native+" · "+file.encoding.timing.layers+" layers";
     $("encodingTarget").replaceChildren(el("span","", "Target "+targetState(memory)),
       ...memory.observables.map(({word},j)=>el("code","",memory.pauli+(j+1)+" = "+word)));
     markColumn=drawTrace(chart,{layers:layers.ops,data:context.data,hardware:hw,encoder:true,
       caption:memory.name+" · "+$("encodingTitle").textContent,breaks:groups.slice(1).map(g=>g.start),
+      frameColumn:file.encoding?.projection?file.encoding.timing.layers:null,
       onPick:j=>selectLayer(j+1,false)});
     if(!preview.hidden) buildMap();
     selectLayer(1,false);
@@ -261,7 +295,7 @@ export function encoderView() {
     hw=hardware; viewed=files;
     show("encodingDiagram",true);
     selectBasis(0);
-    if(context.step===4) expand(true);
+    if(context.step!==2) expand(true);
   }
   function render(active,hardware,files,report,next) {
     if(viewed && (!active || viewed!==files || context.step!==next.step)) close();
@@ -269,11 +303,20 @@ export function encoderView() {
     show("encoderPanel",active);
     if(!active) return;
     const physical=context.method!=="product" && !ideal();
-    $("encodingTitle").textContent=ideal()?"Ideal encoding circuit":physical?"Encoding circuit":"Product state preparation";
-    show("inspectEncoder",context.step===4);
+    const projected=context.method==="projected";
+    $("encodingTitle").textContent=projected?"Projection circuit":ideal()?"Ideal encoding circuit":physical?"Encoding circuit":"Product state preparation";
+    show("projectionInfo",projected);
+    if(projected) $("projectionInfo").replaceChildren(
+      el("strong","",(context.provisional?"Preview · ":"Scheduled · ")+context.schedule),
+      el("small","",context.provisional?"Uses one extra copy of round 1. Changing the extraction schedule rebuilds this preview.":
+        "One extra copy of round 1, before the memory experiment. All trials are kept."));
+    show("inspectEncoder",context.step!==2);
     show("layerDetails",context.step===2 && !ideal());
     show("encoderExports",physical);
     show("encodingEnd",physical);
+    $("encodingEnd").textContent=projected?
+      "These files include the noisy projection and its virtual frame. Use the full memory circuits in Extraction for distance tests.":
+      "These files stop before syndrome extraction. Download full memory circuits in Extraction.";
     if(context.step===2 && viewed!==files) open(files,hardware);
     const box=$("encodingSummary");
     box.replaceChildren();
@@ -284,9 +327,11 @@ export function encoderView() {
     }
     const info=files??report?.runs;
     if(!info?.every(f=>f.encoding)) {
-      box.append(note("View the physical gates for each memory experiment or run an analysis to see the preparation cost."));
+      box.append(note(projected?"View the projection gates, readouts and virtual frame for each memory experiment.":
+        "View the physical gates for each memory experiment or run an analysis to see the preparation cost."));
       return;
     }
+    if(projected) box.append(note("F tracks the Pauli frame from measurement records. Each fX, fY or fZ updates the frame without an extra physical gate or wait."));
     for(const [i,{encoding:e}] of info.entries()) {
       const primary=e.physical_pairs+" "+e.native+" · "+(e.locations.single_qubit??0)+" single-qubit gates";
       const t=e.timing;
@@ -297,7 +342,8 @@ export function encoderView() {
       box.append(el("div","encoder-row",el("strong","",context.memories[i].name),el("div","",
         el("b","",primary),el("small","",costs),
         ...(v?[el("small","",v.passes+" verification "+(v.passes===1?"pass":"passes")+" · "+v.detectors+" readouts included")]:[]),
-        el("small","",e.helpers.length+" temporary wires · "+e.total_sites+" sites "+
+        el("small","",e.projection?e.projection.readouts+" readouts · "+e.helpers.length+" ancilla sites":
+          e.helpers.length+" temporary wires · "+e.total_sites+" sites "+
           (context.step===2?"with current placement":"with extraction")+extra))));
     }
   }

@@ -6,9 +6,9 @@ import { lerPlot } from "./ler-plot.js?v=curve1";
 import { kinds, title, codeLabel, methods, candidates, graphInfo, noResult } from "./pcm.js?v=align2";
 import { makePlan, protocols, verifyAlignment } from "./planner.js?v=align1";
 import { solverStim } from "./cc-stim.js";
-import { acceptDistance, hasFaults, encodingStim } from "./analysis.js?v=adaptive1";
+import { acceptDistance, hasFaults, encodingStim } from "./analysis.js?v=projection1";
 import { pairMemories } from "./memory-bases.js?v=wires1";
-import { encoderView, inputSummary } from "./encoder-view.js?v=curve1";
+import { encoderView, inputSummary } from "./encoder-view.js?v=projection1";
 import { routedInput, verificationCount } from "./verification.js";
 import { $, all, el, icon, icons, routeIcon, show, enableGroup, download, saveJSON, basename, pill, options, number } from "./ui.js";
 import { network } from "./graph.js?v=enc1";
@@ -18,7 +18,7 @@ import { sizeRange, rangeProblem, searchSizes, attemptLabels, solverAttempt, sea
 
 const site=document.documentElement.dataset, catalogue=site.catalog==="true";
 const solveURL=new URL("../"+site.worker+"?v=sharing1",import.meta.url);
-const analysisURL=new URL("./analysis-worker.js?v=adaptive1",import.meta.url);
+const analysisURL=new URL("./analysis-worker.js?v=projection1",import.meta.url);
 const forms=["","synthesis","encoding","extraction","analysis"];
 const titles=["","PCM & placement","Encoding","Syndrome extraction","Analysis"];
 const descriptions=["","Design a parity-check matrix for a hardware graph or place an existing code.",
@@ -43,7 +43,7 @@ const mobile=()=>matchMedia("(max-width: 800px)").matches;
 let graphs, hardware, graphName, step=1, busy=null, lastResult, lastRequest, lastSweep;
 let list=[], index=0, check=null, siteIndex=null, plan=null, imported=false;
 let probes=null, memories=null, report=null, history=[], distances={}, files=null, silentStim=null;
-let prepared=null, inputChosen=false, inputBoundary="routed";
+let prepared=null, inputChosen=false, inputBoundary="routed", projectionDraft=null;
 const verified=new WeakMap();
 let codeCheck=null;
 const preparation=()=>$("preparation").value;
@@ -75,10 +75,10 @@ function clearAnalysis() {
   // before the first visit to Analysis, even after a schedule change.
   report=null; history=[]; clearDistances();
 }
-function clearPlan() { plan=null; clearAnalysis(); }
+function clearPlan() { plan=projectionDraft=null; clearAnalysis(); }
 function clearInput() {
   codeCheck?.abort(); codeCheck=null;
-  probes=null; memories=null; prepared=null; inputChosen=false; inputBoundary="routed";
+  probes=null; memories=null; prepared=projectionDraft=null; inputChosen=false; inputBoundary="routed";
 }
 function clearCode() {
   list=[]; index=0; imported=false; lastResult=lastRequest=lastSweep=null;
@@ -227,9 +227,12 @@ function render() {
   show("preparationPanel",step===2);
   if(step===2) inputSummary(prepared,hardware,memories);
   const preview=step===2?prepared?.encoders:files;
-  const inputReady=step===2 && !!prepared && preparation()!=="projected";
-  encoder.render(inputReady || step===4 && routedInput(preparation()),hardware,preview,report,
-    {step,method:preparation(),data:p?.data,memories});
+  const inputReady=step===2 && !!prepared?.encoders[0].stim;
+  const projected=step>=3 && !!plan && preparation()==="projected";
+  encoder.render(inputReady || projected || step===4 && routedInput(preparation()),hardware,preview,report,
+    {step,method:preparation(),data:p?.data,memories,provisional:!plan,
+      schedule:[(plan??projectionDraft)?.name?.replace(/ · (C[XZ])$/," ($1 schedule)"),$("strategy").selectedOptions[0]?.textContent,
+        $("alignReadout").checked?"Grouped resets and measurements":""].filter(Boolean).join(" · ")});
   show("history",false);
   $("graphPanel").classList.toggle("compact",!!p);
   if(p) renderCode();
@@ -476,11 +479,29 @@ $("exportSearch").onclick=()=>{
 };
 
 function buildInput(reveal=true) {
-  return job("Preparing logical inputs",async signal=>{
-    const p=candidate().p, method=preparation();
-    const boundary={inputBoundary,rounds:plan?.id==="flag-bridge"?[]:plan?.rounds??[]};
+  return job("Preparing logical inputs",async (signal,update)=>{
+    const p=candidate().p, method=preparation(), noise=formNoise();
+    let boundary={inputBoundary,rounds:plan?.id==="flag-bridge"?[]:plan?.rounds??[]};
+    if(method==="projected") {
+      refreshProtocols();
+      // A preview uses the same compiler as Extraction without committing
+      // a plan or enabling Analysis. Edits to the schedule drop the draft.
+      if(!plan && !projectionDraft) {
+        update("Previewing the first extraction round");
+        try {projectionDraft=await compilePlan(signal,update);}
+        catch(e) {
+          signal.throwIfAborted();
+          // Keep Extraction accessible if the user must choose another order.
+          notice("Projection preview unavailable. "+e.message+" Choose a different schedule in Extraction.");
+        }
+      }
+      const source=plan??projectionDraft;
+      if(source) boundary={id:source.id,strategy:source.strategy,inputBoundary:source.inputBoundary,
+        alignment:source.alignment && {mode:source.alignment.mode},rounds:[source.rounds[0]]};
+      update("Preparing the projection circuit");
+    }
     const next=await workerTask(analysisURL,{type:"encoding",p,hw:hardware,plan:boundary,
-      settings:{noise:formNoise(),preparation:method}},{label:"Input preparation",signal,budget:60000});
+      settings:{noise,preparation:method}},{label:"Input preparation",signal,budget:60000});
     signal.throwIfAborted();
     memories=pairMemories(next.encoders);
     for(const {axis,name} of memories) {
@@ -500,31 +521,41 @@ function withInputBoundary(source) {
   return inputBoundary===usual?source:{...source,inputBoundary};
 }
 
-function schedule() {
+async function compilePlan(signal,update) {
   const id=$("protocol").value, strategy=$("strategy").value;
   const group=$("alignReadout").checked;
+  if($("protocol").selectedOptions[0]?.disabled) throw Error("Wait for a compatible protocol before planning.");
+  if(id==="flag-bridge" && !adaptiveInput())
+    throw Error("Adaptive Flag-Bridge requires its own ideal boundary.");
+  let input=candidate();
+  if (["routed","geher","flag-bridge"].includes(id)) {
+    const request={mode:"plan",graph:hardware.graph.id,el:hardware.el,routes:input.p.routes};
+    const out=await workerTask(solveURL,{type:"solve",request},{label:"Route compiler",signal,budget:15000});
+    if(!out.layers) throw Error(out.message || "Missing circuit schedule.");
+    input={...input,p:{...input.p,layers:out.layers}};
+  }
+  let next=await makePlan(input,hardware,id,strategy,signal);
+  signal.throwIfAborted();
+  if(group) {
+    update("Grouping resets and measurements");
+    const p=candidate().p;
+    const grouped=await workerTask(analysisURL,{type:"align",p,plan:next},
+      {label:"Reset and measurement scheduling",signal});
+    signal.throwIfAborted();
+    next=verifyAlignment(hardware,p,next.stats,grouped);
+  }
+  return next;
+}
+
+function schedule() {
   job("Planning extraction",async (signal,update) => {
     if(!inputChosen) throw Error("Complete Encoding before planning extraction.");
-    if($("protocol").selectedOptions[0]?.disabled) throw Error("Wait for a compatible protocol before planning.");
-    if(id==="flag-bridge" && !adaptiveInput())
-      throw Error("Adaptive Flag-Bridge requires its own ideal boundary.");
-    let input=candidate();
-    if (["routed","geher","flag-bridge"].includes(id)) {
-      const request={mode:"plan",graph:hardware.graph.id,el:hardware.el,routes:input.p.routes};
-      const out=await workerTask(solveURL,{type:"solve",request},{label:"Route compiler",signal,budget:15000});
-      if(!out.layers) throw Error(out.message || "Missing circuit schedule.");
-      input={...input,p:{...input.p,layers:out.layers}};
-    }
-    let next=await makePlan(input,hardware,id,strategy,signal);
+    const reuse=preparation()==="projected" && projectionDraft?.id===$("protocol").value &&
+      projectionDraft.strategy===$("strategy").value &&
+      (projectionDraft.alignment?.mode==="reset-measure")===$("alignReadout").checked;
+    const next=reuse?projectionDraft:await compilePlan(signal,update);
     signal.throwIfAborted();
-    if(group) {
-      update("Grouping resets and measurements");
-      const p=candidate().p;
-      const grouped=await workerTask(analysisURL,{type:"align",p,plan:next},
-        {label:"Reset and measurement scheduling",signal});
-      signal.throwIfAborted();
-      next=verifyAlignment(hardware,p,next.stats,grouped);
-    }
+    projectionDraft=null;
     plan=routedInput(preparation())?withInputBoundary(next):next;
     // A scheduled flag can change the footprint. Rebuild the preview from
     // this plan when revisiting Encoding, without invalidating the PCM.
@@ -544,7 +575,7 @@ function noiseInputs() {
   $("preparationInfo").textContent={
     product:"Prepare each data qubit separately. The first scheduled round projects the state. Only predictable initial parities are checked.",
     ideal:"Start with all checks and the chosen logical observables at +1. The ideal encoder has no noise, time or connectivity cost.",
-    projected:"Add one noisy extraction round before the experiment. Its readouts set a virtual Pauli frame. Keep every shot, including preparation faults.",
+    projected:"Prepare each data qubit and repeat the first extraction round once before the experiment. Its noisy readouts set a virtual Pauli frame. Keep every shot.",
     hardware:"Route each encoder on this chip before extraction. Include its resets, gates and idle noise. One fault can corrupt the input.",
     "verified-once":"Prepare the encoded state on this chip and measure each known logical observable once. Include faults during verification.",
     verified:"Check each known logical observable twice after hardware encoding. The second pass favors different data sites. Both passes include noise.",
@@ -652,6 +683,7 @@ function project(full) {
         sweep:lastResult.sweep} : null,
     ...(proof && !proof.error?{verifiedCode:proof}:{}),
     ...(full ? {plan,probes,history,distances,analysisPreparation:planInput()} : {}),
+    ...(full && !plan && prepared?.projectionSchedule?{projectionSchedule:prepared.projectionSchedule}:{}),
     ...(full && step===4 && !$("curvePanel").hidden && curve.data()?{curve:curve.data()}:{})};
 }
 function fileStem() { return "easyqecc-"+basename(hardware.graph.id); }
@@ -908,6 +940,7 @@ $("extraction").oninput=e=>{
 };
 function analysisEdited(id) {
   report=null;
+  if(id==="preparation") projectionDraft=null;
   if(!["decoder","shots","seed"].includes(id)) { clearDistances(); prepared=null; }
   if(step===2) {
     inputChosen=false;
@@ -981,13 +1014,15 @@ function openPlacement(text) {
     step=1; protocolsForPoint();
     let message="Placement loaded and checked.";
     // Restore compatible choices, then rebuild from the validated placement.
-    $("alignReadout").checked=data.plan?.alignment?.mode==="reset-measure";
-    if (data.plan) {
-      const saved=protocols(candidate()).find(o=>o.id===data.plan.id && !o.disabled);
-      if(saved?.options.some(([id])=>id===data.plan.strategy)) {
+    const preview=data.analysisPreparation==="projected"?data.projectionSchedule:null;
+    const protocolId=data.plan?.id??preview?.protocol, strategy=data.plan?.strategy??preview?.strategy;
+    $("alignReadout").checked=data.plan?data.plan.alignment?.mode==="reset-measure":preview?.align===true;
+    if (protocolId) {
+      const saved=protocols(candidate()).find(o=>o.id===protocolId && !o.disabled);
+      if(saved?.options.some(([id])=>id===strategy)) {
         $("protocol").value=saved.id;
         setStrategy();
-        $("strategy").value=data.plan.strategy;
+        $("strategy").value=strategy;
         scheduleHelp();
       }
       if($("alignReadout").checked) message+=" Reset and measurement grouping enabled.";
@@ -995,7 +1030,7 @@ function openPlacement(text) {
     // A saved report can prefill probabilities, never a result or a gate list.
     const start=data.report?.preparation ?? data.analysisPreparation;
     $("preparation").value=Object.hasOwn(preparationLabels,start)?start:"product";
-    inputBoundary=(data.plan?.inputBoundary??data.inputBoundary??data.plan?.id)==="geher"?"geher":"routed";
+    inputBoundary=(data.plan?.inputBoundary??data.inputBoundary??protocolId)==="geher"?"geher":"routed";
     const noise=data.report?.noise ?? data.analysisNoise;
     noiseInputs();
     if (noise) {

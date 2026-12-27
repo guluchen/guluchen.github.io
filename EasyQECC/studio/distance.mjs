@@ -61,7 +61,7 @@ async function run() {
       const inputs=await circuitFiles(point,{...plan,hw,probes:chooseReadout(point)},noise,prep);
       out.noise=noise;
       out.preparation=prep;
-      if(routedInput(prep)) out.encoders=inputs.map(({axis,encoding})=>({axis,...encoding}));
+      if(routedInput(prep) || prep==="projected") out.encoders=inputs.map(({axis,encoding})=>({axis,...encoding}));
       for(const input of inputs) {
         if(dest) {
           writeFileSync(join(dest,input.axis+".stim"),input.stim);
