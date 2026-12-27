@@ -25,21 +25,21 @@ Editing any search field activates **Manual settings**. Switching methods now pr
 
 For Direct with CSS checks and distinct ancillas, small-chip searches at d ≥ 3 can reject some short logical errors during SAT. The solver looks for a pair of anticommuting logical operators. Single-qubit errors with equal syndromes must have the same commutation signs with that pair. It permits degenerate stabilizers and does not require a check to use every neighbor. The full distance check still runs on candidates.
 
-## From PCM through Encoding to Circuit
+## From PCM through Encoding to Extraction
 
 Open **Encoding** with the selected PCM and placement. The product input is selected for compatibility with existing memory experiments. To test a physical encoder, select **Hardware-aware encoding** or a verified variant, adjust the shared noise settings, then choose **Build input**. Inspect A and B separately or export **Encoding JSON**. The first preview includes the sites required by the placement. Additional flags allocated by the later schedule may increase the combined footprint. In **Analysis**, choose **Edit** next to Encoding to change the input while keeping a compatible schedule. A new noise setting or preparation clears the current LER and circuit distances.
 
-Circuit starts with the method selected in PCM. Direct starts with Basic syndrome extraction and a joint three-round schedule. Bridge, Tangled and Mixed start with their respective CX schedules. You can still choose a compatible alternative.
+Extraction starts with the method selected in PCM. Direct starts with Basic syndrome extraction and a joint three-round schedule. Bridge, Tangled and Mixed start with their respective CX schedules. You can still choose a compatible alternative.
 
 The method determines which routes SAT can use. The circuit follows the actual assignment for each check. For example, a Mixed search can yield a placement that uses only Bridge checks. Circuit keeps the Mixed method and shows the Bridge checks it will run. No extra contacts are introduced to force a mixture.
 
 In each of three rounds, Direct checks use a single syndrome ancilla and Bridge checks use their assigned trees. Both are read once. Tangled checks use two readings of the pair and a conditional Pauli frame update. **Parallel checks** and **One check at a time** change the order without changing these assignments. For placements with Tangled checks, the optional CZ schedule reads every check twice in a single schedule.
 
-For the 5 × 5 Mixed example, S1 uses Tangled and S2–S6 use Bridge. A single decoder uses the syndrome history, bridge readouts and differences between Tangled readings together. Placement exports preserve `pcmMethod`. The default **Circuit** and **Analysis** exports include `plan.checkGroups`. Each group lists the route kind, zero-based PCM row indices and number of readings per check per round. The existing plan IDs `basic`, `routed` and `geher` still identify the Basic, CX and CZ schedules.
+For the 5 × 5 Mixed example, S1 uses Tangled and S2–S6 use Bridge. A single decoder uses the syndrome history, bridge readouts and differences between Tangled readings together. Placement exports preserve `pcmMethod`. The default **Extraction** and **Analysis** exports include `plan.checkGroups`. Each group lists the route kind, zero-based PCM row indices and number of readings per check per round. The existing plan IDs `basic`, `routed` and `geher` still identify the Basic, CX and CZ schedules.
 
 ### Group resets and measurements
 
-In **Circuit**, choose your protocol and schedule, then enable **Group resets and measurements** and click **Plan circuit**. The option starts off. It belongs to the circuit, so changing the noise model or decoder later leaves the plan fixed. To try it on the 5 × 5 examples, first use **5 × 5 example · Set max to 4** for Bridge or **Set max to 3** for Tangled.
+In **Extraction**, choose your protocol and schedule, then enable **Group resets and measurements** and click **Plan circuit**. The option starts off. It belongs to the circuit, so changing the noise model or decoder later leaves the plan fixed. Use the 5 × 5 strategy defaults to try it with Bridge or Tangled.
 
 The planner tests earlier and later batches within each round. It keeps the same placement, two-qubit layers, gate order on every wire, and both Tangled readings before any conditional frame update. Reusing a site requires a measurement before its next reset. **One check at a time** and adaptive Flag-Bridge only group operations within a check. Independent sites can reset and measure in the same layer. The model assumes the hardware permits these simultaneous operations.
 
@@ -62,13 +62,15 @@ Supply a trusted **Circuit JSON** or **Report** to preserve its exact input sche
 
 ## Local distance
 
-Studio provides **Verify code distance** under the matrix in PCM and Circuit, plus **Compute distances** in Analysis. It runs [DistQLDPC2 at 2d3b2ac](./cc/NOTICE) in a separate WebAssembly worker. The interactive SAT search retains its existing candidate checks. An imported distance is a claim until verified.
+**Encoding** displays `[[n, k, d]]` as soon as the PCM is available. The data count is n, the logical count is k = n − rank(H), and d is the code distance. A synthesized code reuses its exact Pauli search result. Built-in codes and the PCM library supply known distances. A custom PCM or saved placement gets a background check with [DistQLDPC2 at 2d3b2ac](./cc/NOTICE) when you enter Encoding. The UI keeps working during this check. A reported distance in an imported file or a requested minimum is never sufficient evidence.
 
-- **Code distance** counts physical data sites in a nontrivial logical Pauli. The word under the result is in PCM column order. CSS inputs use the library's CSS connected-cluster search. For mixed Paulis, the ideal data-only test described below uses the full circuit engine.
+**Extraction → Plan circuit → Compute circuit distance** checks readouts A and B in separate WebAssembly workers. The circuit includes the input and final readout. Choose a noise model with positive fault rates in Encoding or Analysis. Expand **Stim files & solver details** to download both experiments or import results. **Analysis** shows a summary and a shortcut back to Extraction. You can estimate LER independently.
+
+- **Code distance** counts physical data sites in a nontrivial logical Pauli. When available, the logical Pauli under **Distance details** follows PCM column order. For background checks, CSS inputs use the library's CSS connected-cluster search. For mixed Paulis, the ideal data-only test described below uses the full circuit engine.
 - **Circuit A and B** count the fewest independent allowed fault locations that leave every detector unchanged and flip at least one requested logical observable. The two memory experiments test complementary logical bases. Each has its own initial conditions and measurements. Circuit distance does not depend on the decoder or the number of samples. A specific decoder can fail even when the available information would permit recovery.
 - **Undetected faults** gives a witness in each basis and the one-based line numbers in the corresponding CC download. For example, IX on q16, q17 means identity on 16 and an X error on 17 at the same noisy two-qubit operation. The measurement probabilities set the supported faults. A zero channel contributes no faults. Noiseless mode still verifies the code.
 - Each CC run has a 600-second budget. Completed results require a matching lower bound and a verified witness. An interrupted search can report a lower bound and an optional verified upper bound. A hard abort may have no result. **No logical fault** means the allowed channels cannot produce an undetected logical flip in this experiment.
-- Changing the plan, preparation or noise clears circuit distances. A verified code result stays associated with its PCM. Adaptive Flag-Bridge branches on measurement results and has no fixed A/B Stim representation here. Its code can still be verified in the first step.
+- Changing the plan, preparation or noise clears circuit distances. A verified code result stays associated with its PCM. Adaptive Flag-Bridge branches on measurement results and has no fixed A/B Stim representation here. Its code parameters remain visible in Encoding.
 
 ### Initial state
 
@@ -225,7 +227,7 @@ To run a search locally, select **Synthesize** in Studio, choose a graph, set **
 node EasyQECC/studio/synth.mjs search.json > placement.json
 ```
 
-Progress goes to the terminal. On success, open **⋯ → Open placement** in Studio and select `placement.json`. The site checks the placement on import. Code distance is labelled as imported. The terminal can keep running when you close the browser tab.
+Progress goes to the terminal. On success, open **⋯ → Open placement** in Studio and select `placement.json`. The site checks the placement on import. Encoding checks the reported code distance automatically. The terminal can keep running when you close the browser tab.
 
 Exit code 0 means a placement was found. Exit code 2 means the run returned no placement. Check the JSON for timeouts and other limits before concluding that a search was exhaustive. Exit code 1 indicates a configuration or execution error.
 

@@ -327,24 +327,29 @@ footer svg{width:14px}
 .probe-description code{display:block;margin:3px 0}
 #readout>p+p{margin-top:9px}
 .caution{margin-top:15px}
-#distances{display:flex;gap:14px}
+#codeParameters{min-width:0;border-bottom:1px solid var(--soft);padding-bottom:10px}
+#codeParameters .metrics{grid-template-columns:1fr 1fr 1.45fr;padding:0 0 6px}
+#codeParameters .metric{padding-inline:2px}
+#codeParameters .metric strong{font-size:24px}
+#codeD{color:var(--deep)}
+#codeStatus{margin-top:6px;overflow-wrap:anywhere}
+#codeDetails summary{justify-content:center;font-size:13px;color:var(--muted);min-height:32px}
+#codeProof{padding:6px 7px;overflow-wrap:anywhere}
+#codeProof code{display:block;color:var(--deep);font-weight:600}
+#codeProof small+small{margin-top:6px}
 #preparationInfo{display:block;margin-top:6px}
-.check-code{padding:15px 22px;border-top:1px solid var(--soft);display:flex;align-items:center;flex-wrap:wrap;gap:12px}
-.proof{min-width:0;flex:1 1 145px;overflow-wrap:anywhere;font-size:14px;line-height:1.5;color:var(--muted)}
-.proof code{display:block;white-space:normal;color:var(--deep);font-weight:600}
-.distance-value{display:flex;align-items:center;gap:14px;background:var(--tint);padding:12px 14px;border-radius:10px}
-.distance-value .proof{flex:1}
-#distancePanel .button-row{align-items:stretch}
-#distancePanel #computeDistance{flex:1 1 175px;background:var(--accent);color:var(--inverse);border-color:var(--accent)}
+#distancePanel{scroll-margin-top:10px}
+#distancePanel .panel-head>div,#analysisDistance>div{min-width:0;overflow-wrap:anywhere}
+#distancePanel .button-row{align-items:stretch;margin-bottom:12px}
+.distance-test{display:flex;align-items:center;gap:15px;flex-wrap:wrap}
+#distances{display:flex;gap:14px;flex:1 1 305px}
+#distancePanel #computeDistance{flex:1 1 230px;background:var(--accent);color:var(--inverse);border-color:var(--accent)}
 #distancePanel #computeDistance:hover:not(:disabled){background:var(--hover)}
-#distancePanel .distance-line{min-width:0;overflow-wrap:anywhere}
-#distancePanel #distances .distance-line{padding:0 2px}
-#distancePanel .distance-line strong{color:var(--deep);font-size:21px}
+.distance-line{display:grid;align-content:start;flex:1;gap:3px;min-width:0;overflow-wrap:anywhere;font-size:14px;color:var(--muted)}
+.distance-line strong{color:var(--deep);font-weight:610;font-size:23px;line-height:1.25}
+.distance-line strong.pending{color:var(--text);font-size:16px}
 #distancePanel small{overflow-wrap:anywhere}
-#saveDistances{flex:0 1 auto}
-.distance-line{display:grid;gap:3px;flex:1;font-size:14px;color:var(--muted)}
-.distance-line strong{color:var(--text);font-weight:600;font-size:16px}
-.distance-line small{overflow-wrap:anywhere}
+#saveDistances{flex-shrink:0}
 #distancePanel p{font-size:14px}
 #distancePanel .inset p{margin-bottom:9px}
 .history-list{overflow-y:auto;max-height:370px}
@@ -376,7 +381,7 @@ dialog .panel-head{background:var(--surface);position:sticky;top:0;z-index:2}
   .actions{gap:12px}
   .actions #library{display:none}
   .workspace{gap:17px}
-  .panel-head,.graph-panel .panel-head,.panel-body,#lerResults,.explain,.check-code{padding-inline:17px}
+  .panel-head,.graph-panel .panel-head,.panel-body,#lerResults,.explain{padding-inline:17px}
   .settings fieldset:not(.methods){padding-inline:17px}
   .run-area{padding-inline:17px}
   .brand{font-size:20px;gap:7px}

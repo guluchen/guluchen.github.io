@@ -7,14 +7,14 @@
   <meta name="theme-color" content="#131c23">
   <title>EasyQECC · PCM &amp; placement</title>
   <link rel="icon" href="./mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./studio.css?v=presets1">
+  <link rel="stylesheet" href="./studio.css?v=steps1">
   <script>
     // Preserve previously shared examples, including their original controls.
     if (new URLSearchParams(location.search).has("example")) {
       location.replace("../" + location.search + location.hash);
     }
   </script>
-  <script type="module" src="./app.js?v=presets1"></script>
+  <script type="module" src="./app.js?v=steps1"></script>
 </head>
 <body>
   <header class="mast"><div class="wrap top">
@@ -24,7 +24,7 @@
       <i></i>
       <button data-step="2" disabled><span class="number">2</span>Encoding</button>
       <i></i>
-      <button data-step="3" disabled><span class="number">3</span><span class="long">Extraction</span><span class="short">Circuit</span></button>
+      <button data-step="3" disabled><span class="number">3</span><span class="long">Extraction</span><span class="short">Extract</span></button>
       <i></i>
       <button data-step="4" disabled><span class="number">4</span>Analysis</button>
     </nav>
@@ -139,6 +139,15 @@
         </div>
         <form id="encoding" hidden>
           <fieldset id="input2">
+            <div id="codeParameters" role="group" aria-label="Code parameters" aria-live="polite" aria-atomic="true">
+              <div class="metrics">
+                <div class="metric"><span>Data <var>n</var></span><strong id="codeN"></strong></div>
+                <div class="metric"><span>Logical <var>k</var></span><strong id="codeK"></strong></div>
+                <div class="metric"><span>Code distance <var>d</var></span><strong id="codeD"></strong></div>
+              </div>
+              <small id="codeStatus" hidden></small>
+              <details id="codeDetails" hidden><summary>Distance details</summary><div id="codeProof"></div></details>
+            </div>
             <div class="line"><h2>Input preparation</h2><span class="quiet" data-icon="chip"></span></div>
             <div id="preparationField">
               <label>Method<select id="preparation" name="preparation" aria-describedby="preparationInfo">
@@ -156,7 +165,7 @@
               <p>Accept only when every verification bit is zero. Otherwise prepare again. No later measurements affect acceptance.</p>
             </div>
             <div id="encodingNoiseSlot"></div>
-            <small>The same noise settings apply in Analysis. You can change them there.</small>
+            <small>These settings apply to circuit distance and LER. You can also edit them in Analysis.</small>
           </fieldset>
         </form>
         <form id="extraction" hidden>
@@ -184,6 +193,10 @@
             <div class="encoding-link" id="analysisInput">
               <div><small>Encoding</small><strong id="analysisMode"></strong></div>
               <button type="button" class="mini" id="editEncoding"><span data-icon="edit"></span>Edit</button>
+            </div>
+            <div class="encoding-link" id="analysisDistance" hidden>
+              <div><small>Circuit distance</small><strong id="distanceSummary"></strong></div>
+              <button type="button" class="mini" id="viewDistance">Extraction<span data-icon="arrow"></span></button>
             </div>
             <label>Decoder<select id="decoder" name="decoder">
               <option value="bp">BP + OSD-0</option><option value="osd">OSD-0 · channel priors</option>
@@ -263,6 +276,40 @@
           </div>
           <small id="sizeNote" hidden></small>
         </details>
+        <section class="panel" id="distancePanel" aria-labelledby="distanceTitle" hidden>
+          <div class="panel-head">
+            <div><h2 id="distanceTitle">Circuit distance</h2><p class="meta" id="distanceNoise"></p></div>
+            <button id="saveDistances" class="plain" disabled><span data-icon="download"></span>Results</button>
+          </div>
+          <div class="panel-body stack">
+            <div class="distance-test">
+              <div id="distances" aria-live="polite"></div>
+              <button class="secondary" id="computeDistance" aria-describedby="distanceHelp"><span data-icon="play"></span>Compute circuit distance</button>
+            </div>
+            <small id="distanceHelp"></small>
+            <details id="faultDetails" hidden><summary>Undetected faults</summary>
+              <div class="inset" id="faultLocations"></div>
+            </details>
+            <details id="distanceFormat"><summary>Stim files &amp; solver details</summary>
+              <div class="inset">
+                <p>A and B test complementary logical bases. Each result counts the fewest faults that flip a logical readout without triggering a detector, including faults during noisy preparation.</p>
+                <div class="button-row">
+                  <button class="secondary" id="stimA"><span data-icon="download"></span>A.stim</button>
+                  <button class="secondary" id="stimB"><span data-icon="download"></span>B.stim</button>
+                  <button class="secondary" id="distanceInput"><span data-icon="upload"></span>Import result</button>
+                  <input hidden id="distanceFile" type="file" multiple accept=".json,application/json">
+                </div>
+                <p>DistQLDPC2 runs locally with the full profile. The CC files preserve fault locations and express frame feedback in the detector and logical parities.</p>
+                <small id="solverVersion"></small>
+                <div class="button-row">
+                  <button class="mini" id="ccA"><span data-icon="download"></span>A.cc.stim</button>
+                  <button class="mini" id="ccB"><span data-icon="download"></span>B.cc.stim</button>
+                </div>
+                <p>For external results, match the original Stim download. Each JSON record needs a <code>stim_sha256</code> hex digest and a positive <code>distance</code>. Add <code>tool</code> and <code>status</code> for provenance. Accepted statuses are <code>exact</code>, <code>lower_bound</code> and <code>upper_bound</code>.</p>
+                <button id="saveJob" class="mini"><span data-icon="download"></span>Download both circuit inputs as JSON</button></div>
+            </details>
+          </div>
+        </section>
         <section class="panel" id="timeline" hidden>
           <div class="panel-head"><h2>Extraction circuit</h2>
             <button class="plain" id="savePlan"><span data-icon="download"></span>Circuit JSON</button>
@@ -305,10 +352,6 @@
           </div>
           <div class="table-scroll" id="matrixGrid"></div>
           <div id="checkDetail"></div>
-          <div class="check-code">
-            <button id="checkCode" class="secondary"><span data-icon="check"></span>Verify code distance</button>
-            <div id="codeProof" class="proof" aria-live="polite"></div>
-          </div>
         </section>
         <section class="panel" id="preparationPanel" hidden>
           <div class="panel-head">
@@ -358,42 +401,7 @@
               <button class="secondary" id="encoderA"><span data-icon="download"></span>A.encoding.stim</button>
               <button class="secondary" id="encoderB"><span data-icon="download"></span>B.encoding.stim</button>
             </div>
-            <small>These files end before the first check. For the complete memory experiment, use A.stim or B.stim below.</small>
-          </div>
-        </section>
-        <section class="panel" id="distancePanel" hidden>
-          <div class="panel-head"><h2>Distance</h2><span class="pill accent">DistQLDPC2 · local</span></div>
-          <div class="panel-body stack">
-            <div class="distance-value">
-              <div class="distance-line"><span>Code distance</span><strong id="analysisCode">Not verified</strong></div>
-              <div class="proof" id="analysisWitness"></div>
-            </div>
-            <div id="distances" aria-live="polite"></div>
-            <p id="distanceHelp">Code distance counts data errors. Circuit distance counts physical faults that flip a logical result with no detector firing.</p>
-            <div class="button-row">
-              <button class="secondary" id="computeDistance"><span data-icon="play"></span>Compute distances</button>
-              <button class="plain" id="saveDistances" disabled><span data-icon="download"></span>Results</button>
-            </div>
-            <small>Up to 600 s per search. A timeout shows only proven bounds. Changing the decoder does not change distance.</small>
-            <div class="button-row">
-              <button class="secondary" id="stimA"><span data-icon="download"></span>A.stim</button>
-              <button class="secondary" id="stimB"><span data-icon="download"></span>B.stim</button>
-              <button class="secondary" id="distanceInput"><span data-icon="upload"></span>Import result</button>
-              <input hidden id="distanceFile" type="file" multiple accept=".json,application/json">
-            </div>
-            <details id="distanceFormat"><summary>Solver &amp; result format</summary>
-              <div class="inset"><p>DistQLDPC2 runs here in WebAssembly. CSS codes use connected clusters. Mixed Pauli codes use an ideal reference for each logical qubit and noise on data only. Each physical memory circuit uses the full profile.</p>
-                <p>For the native full solver, download the CC files. These preserve fault locations and express frame feedback in the detector and logical parities.</p>
-                <div class="button-row">
-                  <button class="mini" id="ccA"><span data-icon="download"></span>A.cc.stim</button>
-                  <button class="mini" id="ccB"><span data-icon="download"></span>B.cc.stim</button>
-                </div>
-                <p>For external results, match the original Stim download. Each JSON record needs a <code>stim_sha256</code> hex digest and a positive <code>distance</code>. Add <code>tool</code> and <code>status</code> for provenance. Accepted statuses are <code>exact</code>, <code>lower_bound</code> and <code>upper_bound</code>.</p>
-                <button id="saveJob" class="mini"><span data-icon="download"></span>Download both circuit inputs as JSON</button></div>
-            </details>
-            <details id="faultDetails" hidden><summary>Undetected faults</summary>
-              <div class="inset" id="faultLocations"></div>
-            </details>
+            <small>These files end before the first check. Download the full memory circuits in Extraction.</small>
           </div>
         </section>
         <section class="panel" id="history" hidden></section>
@@ -414,16 +422,18 @@
       <p>For longer runs, choose <b>Search options → Save search settings</b> and follow the <a href="https://github.com/guluchen/guluchen.github.io/tree/main/EasyQECC/studio#run-a-search-locally" target="_blank" rel="noopener noreferrer">GitHub instructions</a>. Use <b>Open placement</b> to bring a result back here.</p>
       <p>Use Place PCM for a bundled matrix or your own Pauli strings. A placement alone does not establish its code distance. The workspace menu also opens a saved placement from this interface.</p>
       <h3>2 &nbsp; Encoding</h3>
+      <p>The selected PCM fixes the number of data qubits <var>n</var>, logical qubits <var>k</var> and code distance <var>d</var>. Studio shows these values automatically. It checks imported and custom codes in the background. A question mark means the exact distance is unknown.</p>
       <p><a href="?demo=boris" target="_blank" rel="noopener">Open the Boris encoding demo ↗</a> to try two verification passes on a fixed nine-qubit code. Choose Extraction, then Plan circuit and Analysis. The browser recomputes every result.</p>
       <p>A and B are separate memory experiments. Each targets known +1 logical observables. Product state uses the first extraction round to project the input. Noisy projection adds a separate copy of that round and a virtual Pauli frame. Ideal encoding prepares a reference state without routing, time or noise.</p>
       <p>Hardware-aware encoding routes the preparation gates on the selected graph and counts resets, interactions and waiting errors. A single fault can flip the logical value. Choose one or two verification passes to check each logical observable before starting extraction. For two passes, the compiler tries equivalent observables that detect ambiguous encoding faults without adding two-qubit gates. This test requires a known input. The fault screen cannot certify the full circuit.</p>
       <p>For postselection, keep an attempt only if every verifier bit is zero. The preview predicts the acceptance probability from the noise model for up to 18 bits. Larger checks use the measured fraction in Analysis. The expected number of preparations per accepted input is 1 divided by the acceptance probability. Each attempt completes all passes. The estimate excludes classical feedback delay.</p>
       <h3>3 &nbsp; Syndrome extraction</h3>
+      <p>After <b>Plan circuit</b>, choose <b>Compute circuit distance</b> to test both complementary readouts. Each distance counts the fewest physical faults that flip a logical result without triggering a detector. This includes noisy preparation, verification and final readout. Changing the input, circuit or noise clears these results.</p>
       <p>The PCM, data sites and syndrome roots stay fixed. Plan a circuit, then scroll through the actual gate layers. Basic and Boris offer three-round schedules. The routed protocols follow the contacts selected by SAT. Only compatible choices are available.</p>
       <p><b>Group resets and measurements</b> tries several ways to line up independent operations within each round. It keeps the gate order on each wire and both Tangled readouts. For serial and adaptive plans, each check stays separate. The planner keeps the original schedule if none reduces the SI1000 waiting cost.</p>
       <p>To compare, run the same placement with the option off and on. Choose SI1000 in Analysis and keep the decoder, noise strength, shots and seed fixed. The circuit summary covers extraction after conversion to native CZ gates. Analysis also includes the experiment boundaries.</p>
       <h3>4 &nbsp; Analysis</h3>
-      <p>Estimate the probability that any logical observable is wrong after final data readout. Compare decoders on the same shots by keeping the seed and noise fixed. In Distance, use Compute distances for the code and both readouts. A and B test complementary logical bases.</p>
+      <p>Estimate the probability that any logical observable is wrong after final data readout. Compare decoders on the same shots by keeping the seed and noise fixed. Changing the decoder, shots or seed preserves circuit distance.</p>
       <p>With verification enabled, shots count attempts. LER is the fraction of accepted attempts with at least one logical error. A rejected preparation costs time but does not enter the LER denominator. Circuit distance includes the noisy preparation and requires all verification and memory detectors to stay silent.</p>
       <p><b>SD6</b> uses CX and a uniform probability. <b>SI1000</b> uses CZ and adds noise to other qubits during measurement and reset. Analysis counts the basis gates needed to run the same checks. See <a href="https://arxiv.org/pdf/2108.10457#page=4" target="_blank" rel="noopener noreferrer">Gidney et al., Tables 1–2</a>.</p>
       <p><b>Custom</b> accepts error probabilities per operation. Enter durations in ns and one effective coherence time in µs. For a wait of t, idle error is 1 − exp(−t/T), using matching units. Parallel gates start together. A qubit finishing early waits for the rest of the layer. <a href="https://par.nsf.gov/servlets/purl/10383202#page=9" target="_blank" rel="noopener noreferrer">Surf-Stitch §5.1</a> describes this estimate. Switch off Auto idle for a fixed probability per layer. The supported range is 0–50% per channel, so SI1000 accepts p up to 0.1.</p>
