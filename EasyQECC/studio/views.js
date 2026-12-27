@@ -33,7 +33,7 @@ export function summary(candidates,index,report,select) {
   usage.id="sharingUsage";
   info.append(usage);
   $("result").replaceChildren(row,m,info);
-  if (p.distance_check==="imported") $("result").append(note("Code distance is reported by the imported file and has not been rechecked."));
+  if (p.distance_check==="imported") $("result").append(note("The file reports this distance. Encoding will check it automatically."));
   if (s && s.method !== "direct" && kinds(p).every(k => k === "direct")) {
     $("result").append(note(title(s.method)+" allows Direct. This placement uses no additional helpers."));
   }
@@ -222,7 +222,7 @@ export function circuitView() {
     if (plan.audit) remarks.push("Selected schedule · "+plan.audit.selected+".");
     if (plan.stats.frames) remarks.push(plan.stats.frames+" conditional Pauli frame operations.");
     remarks.push(plan.id==="flag-bridge" ? "Counts are upper bounds for both sweeps. "+plan.condition :
-      "Counts cover extraction. Preparation and final data readout are included in Analysis.");
+      "Counts cover extraction. Circuit distance and LER include preparation and final data readout.");
     audit.replaceChildren(...remarks.map(note));
     show("audit",true);
     draw(0);
@@ -263,23 +263,26 @@ export function distanceText(d) {
   if(d.status==="bounded") return d.upper_bound==null?"≥ "+d.lower_bound:d.lower_bound+" ≤ d ≤ "+d.upper_bound;
   return (d.status==="upper_bound"?"≤ ":d.status==="lower_bound"?"≥ ":"")+d.distance;
 }
-export function codeProofView(proof) {
-  $("analysisCode").textContent=proof ? distanceText(proof) : "Not verified";
-  for(const id of ["analysisWitness","codeProof"]) {
-    const box=$(id);
-    box.replaceChildren();
-    if(!proof) {
-      box.textContent=id==="codeProof"?"Check the PCM locally with DistQLDPC2.":"Data errors only";
-      continue;
-    }
-    const short=proof.method==="css"?"CSS CC":"Data-only CC";
-    if(id==="codeProof") box.append(el("strong","","Code d "+distanceText(proof)+" · "));
-    box.append(short+(proof.timed_out?" · Timeout":" · Exact"));
-    if(proof.pauli) box.append(el("code","",proof.pauli));
-    if(proof.previous!=null) box.append(el("small","", "Previous value "+proof.previous+" disagreed."));
-  }
+export function codeParameters(p,proof) {
+  $("codeN").textContent=p.n;
+  $("codeK").textContent=p.k;
+  $("codeD").textContent=proof?.status==="exact"?proof.distance:p.k?"?":"—";
+  const status=$("codeStatus");
+  status.textContent=!p.k?"No logical qubits. Code distance is undefined.":
+    !proof?"Checking code distance in the background…":
+    proof.status==="bounded"?(proof.timed_out?"Time limit reached. ":"")+distanceText(proof):
+    proof.status==="unknown"?"Code distance unavailable. "+proof.error:
+    proof.previous!=null?"The file reported d = "+proof.previous+". The checked distance is "+proof.distance+".":"";
+  show("codeStatus",!!status.textContent);
+  show("codeDetails",!!proof?.tool);
+  const box=$("codeProof");
+  box.replaceChildren();
+  if(!proof?.tool) return;
+  box.append(el("small","",proof.tool+(proof.method==="data_only_bell"?" · Data errors only":"")));
+  if(proof.pauli) box.append(el("small","",proof.status==="exact"?"Minimum logical Pauli":"Upper-bound witness"),
+    el("code","",proof.pauli));
 }
-function memoryResults(plan,analysis,distances) {
+function memoryResults(plan,analysis) {
   const results=$("lerResults");
   const verified=verificationCount(plan.preparation)>0;
   const label=plan.id==="geher" ? "Two readings" : "Three rounds";
@@ -347,6 +350,17 @@ function memoryResults(plan,analysis,distances) {
     note(view.checks[i]+" independent terminal checks · "+view.blindSingle[i]+" blind single readout flips"))),
     note("A and B are separate experiments on complementary logical bases. Final axes follow PCM column order. The logical pairing rank is "+view.rank+"."),
     note("A shot fails when any predicted logical bit differs from the final readout. Intervals use the 95% Wilson score method. Seeds for A and B differ by one."));
+}
+
+export function showDistances(plan,distances,noise,enabled) {
+  $("distanceNoise").textContent=preparationLabels[plan.preparation]+" · "+
+    (noise?noiseDescription(noise):"Invalid noise settings");
+  $("distanceHelp").textContent=enabled ?
+    "DistQLDPC2 · Up to 600 s per basis. A timeout shows only proven bounds." :
+    "Circuit distance needs positive fault rates. Edit the noise model in Encoding.";
+  $("solverVersion").textContent=Object.values(distances).find(d=>d.version)?.tool??"";
+  $("distanceSummary").textContent=distances.A || distances.B ?
+    ["A","B"].map(axis=>axis+" "+distanceText(distances[axis])).join(" · ") : "Not evaluated";
   const faults=Object.values(distances).filter(d=>d.locations?.length);
   show("faultDetails",faults.length>0);
   $("faultLocations").replaceChildren(...faults.map(d=>{
@@ -354,7 +368,7 @@ function memoryResults(plan,analysis,distances) {
     return el("div","probe-description",el("strong","",heading),
       ...d.locations.map(f=>el("code","", (f.phase?title(f.phase)+" · ":"")+"Line "+f.solver_line+" · "+f.pauli+" on q"+f.qubits.join(", q"))),
       note("Flips "+d.logical_flips.map(i=>"L"+i).join(", ")+" without a detector event."));
-  }),note("Line numbers refer to A.cc.stim and B.cc.stim in Solver & result format. Each list describes one shot in the selected basis."));
+  }),note("Line numbers refer to A.cc.stim and B.cc.stim in Stim files & solver details. Each list describes one shot in the selected basis."));
   $("distances").replaceChildren(...[0,1].map(i => {
     const d=distances[i ? "B" : "A"];
     const text=distanceText(d);
@@ -362,8 +376,11 @@ function memoryResults(plan,analysis,distances) {
       bounded:d?.timed_out?"Timeout · bounds":"Bounds",no_logical_fault:"Exhausted"};
     const where=(d?.locations?.some(f=>f.phase==="encoding")?" · Includes encoder fault":"")+
       (d?.locations?.some(f=>f.phase==="verification")?" · Includes verification fault":"");
-    return el("div","distance-line",el("span","","Circuit "+(i?"B":"A")),el("strong","",text),
-      ...(d?[el("small","",status[d.status]+" · "+d.tool+where)]:[]));
+    const axes=plan.probes.axes[i];
+    const product=new Set(axes).size>1;
+    return el("div","distance-line",el("span","",probeLabel(plan,i)),
+      ...(product && axes.length<=16?[el("code","",axes)]:[]),el("strong",d?"":"pending",text),
+      ...(d?[el("small","",status[d.status]+(d.version?"":" · "+d.tool)+where)]:[]));
   }));
 }
 
@@ -392,9 +409,9 @@ function timingLine(report) {
   return items.join(" · ");
 }
 
-export function showAnalysis(plan,analysis,history,distances,restoreSettings) {
+export function showAnalysis(plan,analysis,history,restoreSettings) {
   if (plan.id==="flag-bridge") adaptiveResults(analysis);
-  else memoryResults(plan,analysis,distances);
+  else memoryResults(plan,analysis);
   if(plan.alignment) $("lerResults").prepend(el("p","group-plan",
     plan.alignment.changed?"Grouped resets and measurements · SI1000 scheduling":"Grouping tried · Original schedule kept"));
   if (analysis) {

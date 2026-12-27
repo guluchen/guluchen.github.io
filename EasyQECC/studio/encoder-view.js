@@ -72,14 +72,14 @@ export function inputSummary(prepared,hw) {
   }
   box.replaceChildren(grid,note("A and B are separate experiments. Each Pauli string follows PCM column order."));
   if(verified) {
-    box.append(note("Each attempt completes all verification passes. Cost includes retries and excludes controller delay. Check circuit distance in Analysis."));
+    box.append(note("Each attempt completes all verification passes. Cost includes retries and excludes controller delay. Check circuit distance in Extraction."));
     if(prepared.encoders.some(e=>e.encoding.verification.screen?.some(s=>s.after)))
       box.append(el("p","caution","Some encoder faults can still mimic a data error. Inspect the verification bits above and check circuit distance."));
   }
   else if(method==="projected") box.append(note("The projection circuit will use a copy of the first extraction round. No attempts are discarded."));
   else if(method==="product") box.append(note("The input enters the code space during the first extraction round. No separate encoder runs."));
   else if(method==="ideal") box.append(note("The reference input has no physical preparation cost."));
-  else box.append(note("All preparations are kept. Check the effect of encoding faults in Analysis."));
+  else box.append(note("All preparations are kept. Check circuit distance in Extraction and estimate logical error rates in Analysis."));
   if(prepared.encoders[0].encoding)box.append(stateSummary(prepared.encoders,verified));
 }
 
