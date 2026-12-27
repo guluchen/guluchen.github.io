@@ -1,17 +1,17 @@
 import { workerTask } from "../worker-task.js?v=20261223-placement1";
 import { setupNoiseForm, formNoise, updateNoiseForm, restoreNoise, resetCustom } from "./noise-form.js?v=timing1";
 import { kinds, title, codeLabel, methods, candidates, graphInfo, noResult } from "./pcm.js?v=sharing1";
-import { makePlan, protocols } from "./planner.js?v=timing1";
+import { makePlan, protocols, verifyAlignment } from "./planner.js?v=align1";
 import { acceptDistance } from "./analysis.js?v=timing1";
 import { $, all, el, icon, icons, routeIcon, show, enableGroup, download, saveJSON, basename, pill, options, number } from "./ui.js";
 import { network } from "./graph.js?v=range1";
-import { summary, matrix, references, circuitView, showAnalysis } from "./views.js?v=timing1";
+import { summary, matrix, references, circuitView, showAnalysis } from "./views.js?v=align1";
 import { importPlacement } from "./project.js?v=sharing1";
 import { sizeRange, rangeProblem, searchSizes, attemptLabels, bridgeExample, solverAttempt, searchDefaults } from "./size-search.js?v=sharing1";
 
 const site=document.documentElement.dataset, catalogue=site.catalog==="true";
 const solveURL=new URL("../"+site.worker+"?v=sharing1",import.meta.url);
-const analysisURL=new URL("./analysis-worker.js?v=timing1",import.meta.url);
+const analysisURL=new URL("./analysis-worker.js?v=align1",import.meta.url);
 const forms=["","synthesis","extraction","analysis"];
 const titles=["","PCM & placement","Syndrome extraction","Analysis"];
 const descriptions=["","Design a parity-check matrix for a hardware graph or place an existing code.",
@@ -445,7 +445,8 @@ $("exportSearch").onclick=()=>{
 
 function schedule() {
   const id=$("protocol").value, strategy=$("strategy").value;
-  job("Planning extraction",async signal => {
+  const group=$("alignReadout").checked;
+  job("Planning extraction",async (signal,update) => {
     let input=candidate();
     if (["routed","geher","flag-bridge"].includes(id)) {
       const request={mode:"plan",graph:hardware.graph.id,el:hardware.el,routes:input.p.routes};
@@ -453,8 +454,16 @@ function schedule() {
       if(!out.layers) throw Error(out.message || "Missing circuit schedule.");
       input={...input,p:{...input.p,layers:out.layers}};
     }
-    const next=await makePlan(input,hardware,id,strategy,signal);
+    let next=await makePlan(input,hardware,id,strategy,signal);
     signal.throwIfAborted();
+    if(group) {
+      update("Grouping resets and measurements");
+      const p=candidate().p;
+      const grouped=await workerTask(analysisURL,{type:"align",p,plan:next},
+        {label:"Reset and measurement scheduling",signal});
+      signal.throwIfAborted();
+      next=verifyAlignment(hardware,p,next.stats,grouped);
+    }
     plan=next;
     clearAnalysis();
     noiseInputs();
@@ -689,6 +698,18 @@ upload("load","openProject",16000000,text=>job("Checking placement",async signal
   list=restored.list; imported=true;
   step=1; protocolsForPoint();
   let message="Placement loaded and checked.";
+  // Restore compatible choices, then rebuild from the validated placement.
+  $("alignReadout").checked=data.plan?.alignment?.mode==="reset-measure";
+  if ($("alignReadout").checked) {
+    const saved=protocols(candidate()).find(o=>o.id===data.plan.id && !o.disabled);
+    if(saved?.options.some(([id])=>id===data.plan.strategy)) {
+      $("protocol").value=saved.id;
+      setStrategy();
+      $("strategy").value=data.plan.strategy;
+      scheduleHelp();
+    }
+    message+=" Reset and measurement grouping enabled.";
+  }
   // A saved report can prefill probabilities, never a result or a gate list.
   const noise=data.report?.noise ?? data.analysisNoise;
   if (noise) {

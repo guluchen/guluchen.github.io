@@ -249,6 +249,18 @@ footer svg{width:14px}
 .frozen strong{font-weight:600}
 .frozen small{margin-top:2px}
 #protocolInfo,#strategyInfo,#decoderInfo,#noiseInfo{margin-top:-8px}
+.group-option{border-top:1px solid var(--soft);padding-top:14px}
+.group-option label{display:flex;gap:9px;align-items:center;cursor:pointer}
+.group-option input{flex:none;width:18px;height:18px;margin:0;accent-color:var(--accent)}
+.group-option small{margin-top:6px}
+#alignment{margin:0 clamp(10px,3vw,22px) 12px;padding:13px 15px;border-radius:9px;background:var(--tint);font-size:14px}
+#alignment strong,.group-plan{font-weight:600;color:var(--deep)}
+#alignment small{margin:2px 0 9px}
+#alignment small:last-child{margin:4px 0 0}
+#alignment>div{display:flex;align-items:baseline;gap:4px 10px;justify-content:space-between;flex-wrap:wrap;font-size:13px;padding:3px 0}
+#alignment b{font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
+#alignment b.increase{color:#964c18}
+.group-plan{font-size:13px}
 .reason{display:block;margin-top:9px;color:#8e532a}
 #routeSummary,.button-row{display:flex;gap:8px;flex-wrap:wrap}
 .source{margin:0 0 12px}

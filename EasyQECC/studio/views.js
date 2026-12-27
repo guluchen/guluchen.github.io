@@ -1,7 +1,7 @@
 import { $, button, el, icon, metric, note, number, pill, rate, show, svg } from "./ui.js";
 import { codeLabel, kinds, title, sharingUsage } from "./pcm.js?v=sharing1";
 import { decoders } from "./decode.js?v=lutbp1";
-import { papers } from "./planner.js?v=timing1";
+import { papers } from "./planner.js?v=align1";
 import { labels, nativeGate } from "./noise.js?v=timing1";
 
 export function summary(candidates,index,report,select) {
@@ -101,6 +101,29 @@ function gateSymbol(g, x, y, target) {
   return group;
 }
 
+function alignmentSummary(result) {
+  const area=$("alignment");
+  show("alignment",!!result);
+  area.replaceChildren();
+  if(!result) return;
+  const {before,after,scope,changed}=result;
+  const caption=scope==="full_sweep"?"One complete sweep":"Extraction only";
+  area.append(el("strong","",changed?"Grouped resets and measurements":"Original schedule kept"),
+    el("small","",caption+" · SI1000 after conversion to CZ"));
+  if(!changed) {
+    area.append(el("small","","No tested grouping lowered the SI1000 waiting cost."));
+    return;
+  }
+  for(const [key,label] of [
+    ["measurement_reset_layers","Reset or measurement layers"],
+    ["resonator_idle_locations","Resonator noise locations"],
+    ["layers","Total physical layers"],
+  ]) {
+    area.append(el("div","",el("span","",label),
+      el("b",after[key]>before[key]?"increase":"",number(before[key])+" → "+number(after[key]))));
+  }
+}
+
 export function circuitView() {
   let plan, p, hw, round=0, tick=0, stage, current, positions;
   const box=$("gateScroll"), range=$("tick");
@@ -185,8 +208,9 @@ export function circuitView() {
   return (next, candidate,hardware) => {
     if (next === plan) return;
     plan=next; p=candidate.p; hw=hardware;
-    $("planStats").replaceChildren(metric("Sites",plan.stats.sites),metric("Layers",plan.stats.ticks),
+    $("planStats").replaceChildren(metric("Sites",plan.stats.sites),metric(plan.alignment?"Plan layers":"Layers",plan.stats.ticks),
       metric("2Q gates",plan.stats.pairs),metric("Readouts",plan.stats.reads));
+    alignmentSummary(plan.alignment);
     const audit=$("audit");
     const fallback=plan.audit?.fallback;
     const remarks=[];
@@ -318,6 +342,8 @@ function timingLine(report) {
 export function showAnalysis(plan,analysis,history,distances,restoreSettings) {
   if (plan.id==="flag-bridge") adaptiveResults(analysis);
   else memoryResults(plan,analysis,distances);
+  if(plan.alignment) $("lerResults").prepend(el("p","group-plan",
+    plan.alignment.changed?"Grouped resets and measurements · SI1000 scheduling":"Grouping tried · Original schedule kept"));
   if (analysis) {
     const info=el("div","experiment-noise",el("strong","",noiseDescription(analysis.noise)));
     if (analysis.runs[0].timing) info.append(el("small","",timingLine(analysis)));
