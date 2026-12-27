@@ -1,6 +1,6 @@
 # EasyQECC Studio
 
-[Open the workspace](https://guluchen.github.io/EasyQECC/studio/) · [Try verified encoding with Boris](https://guluchen.github.io/EasyQECC/studio/?demo=boris)
+[Open the workspace](https://guluchen.github.io/EasyQECC/) · [Try verified encoding with Boris](https://guluchen.github.io/EasyQECC/?demo=boris) · [Classic workspace](https://guluchen.github.io/EasyQECC/classic.html)
 
 Studio searches for a parity-check matrix (PCM) and a placement on a connectivity graph. The four steps are **PCM & placement → Encoding → Syndrome extraction → Analysis**. Prepare a known logical input, schedule the measurements and compare decoders on the same circuit. The browser and the terminal runner use the same WebAssembly solver. Your graph and results stay on your machine.
 
@@ -14,10 +14,10 @@ Choose a method and press **Synthesize PCM**. On the 5 × 5 grid, choosing a met
 
 | Method | Minimum n | CSS checks only | Max shared ancilla | Maximum bridges per check | Maximum weight |
 | --- | ---: | --- | --- | ---: | ---: |
-| [Direct](https://guluchen.github.io/EasyQECC/studio/?method=direct) | 9 | Yes | 0 | 0 | n |
-| [Bridge](https://guluchen.github.io/EasyQECC/studio/?method=bridge) | 6 | No | 4 | 1 | n |
-| [Tangled](https://guluchen.github.io/EasyQECC/studio/?method=tangled) | 5 | No | 3 | 0 | n |
-| [Mixed](https://guluchen.github.io/EasyQECC/studio/?method=mixed) | 7 | No | 5 | 4 | 4 |
+| [Direct](https://guluchen.github.io/EasyQECC/?method=direct) | 9 | Yes | 0 | 0 | n |
+| [Bridge](https://guluchen.github.io/EasyQECC/?method=bridge) | 6 | No | 4 | 1 | n |
+| [Tangled](https://guluchen.github.io/EasyQECC/?method=tangled) | 5 | No | 3 | 0 | n |
+| [Mixed](https://guluchen.github.io/EasyQECC/?method=mixed) | 7 | No | 5 | 4 | 4 |
 
 Each search uses k ≥ 1, d ≥ 3, zero flags, 30 seconds and at most 1,000 SAT models per size. It stops at the first accepted solution. The presets illustrate different geometry choices. To compare runtimes under identical constraints, enter matching values for all methods.
 
@@ -241,4 +241,4 @@ Each search starts with the selected measurement geometry. Select **CSS checks o
 
 Expand the size history to inspect individual attempts. Use **Search options → Use fixed n and m** for a single size or a different check count. In Bridge, Tangled and Mixed searches, individual checks may still use Direct geometry. The per-check **Route** column shows what was used.
 
-To serve the entire web interface from the same checkout, run `python3 -m http.server 8000 --bind 127.0.0.1` and open [local Studio](http://127.0.0.1:8000/EasyQECC/studio/).
+To serve the entire web interface from the same checkout, run `python3 -m http.server 8000 --bind 127.0.0.1` and open [local Studio](http://127.0.0.1:8000/EasyQECC/).

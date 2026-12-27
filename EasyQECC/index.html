@@ -1,520 +1,462 @@
-<!DOCTYPE html>
-<html lang="en">
+<!doctype html>
+<html lang="en" data-catalog="true" data-worker="studio-worker.js">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>EasyQECC — hardware-compatible code layout</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=20261223-placement1" />
-  <meta http-equiv="Cache-Control" content="no-cache" />
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#131c23">
+  <title>EasyQECC · PCM &amp; placement</title>
+  <script>
+    // Preserve previously shared examples, including their original controls.
+    if (new URLSearchParams(location.search).has("example")) {
+      location.replace("./classic.html" + location.search + location.hash);
+    }
+  </script>
+  <link rel="icon" href="./studio/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./studio/studio.css?v=steps1">
+  <script type="module" src="./studio/app.js?v=steps1"></script>
 </head>
 <body>
-  <header class="topbar">
-    <h1 class="brand">EasyQECC</h1>
-    <nav class="tool-links" aria-label="Resources">
-      <a class="mode-hint" href="pcm/">PCM library</a>
-      <a class="mode-hint" href="workflow.html" target="_blank" rel="noopener">Workflow ↗</a>
+  <header class="mast"><div class="wrap top">
+    <div class="brand"><img src="./studio/mark.svg" width="33" height="33" alt="">EasyQECC</div>
+    <nav id="steps" aria-label="Workflow">
+      <button data-step="1" aria-current="step"><span class="number">1</span><span class="long">PCM &amp; placement</span><span class="short">PCM</span></button>
+      <i></i>
+      <button data-step="2" disabled><span class="number">2</span>Encoding</button>
+      <i></i>
+      <button data-step="3" disabled><span class="number">3</span><span class="long">Extraction</span><span class="short">Extract</span></button>
+      <i></i>
+      <button data-step="4" disabled><span class="number">4</span>Analysis</button>
     </nav>
-    <span class="mode-hint" id="modeHint" aria-live="polite">Detecting backend…</span>
-    <span id="runBadge" class="run-badge hidden">
-      Running
-      <button type="button" id="cancelBadgeBtn">Cancel</button>
-    </span>
-  </header>
-
-  <main class="workspace">
-    <aside class="panel" id="controls">
-      <h2>Hardware</h2>
-      <div class="actions actions-top" id="liveActions">
-        <button type="button" class="run" id="runBtn" disabled>Run</button>
-        <button type="button" class="cancel" id="cancelBtn" disabled>Cancel</button>
+    <div class="actions">
+      <a href="./pcm/" class="text-link" id="library" hidden><span data-icon="book"></span>PCM library</a>
+      <a href="https://github.com/guluchen/guluchen.github.io/tree/main/EasyQECC/studio" id="github" class="text-link" target="_blank" rel="noopener noreferrer">GitHub<span data-icon="arrow"></span></a>
+      <button class="plain" id="help"><span data-icon="help"></span>Guide</button>
+      <button class="square" id="more" aria-label="Workspace menu" aria-controls="menu" aria-expanded="false"><span data-icon="more"></span></button>
+      <div class="popup" id="menu" hidden>
+        <button id="save" disabled><span data-icon="download"></span>Export project</button>
+        <button id="load"><span data-icon="upload"></span>Open placement</button>
+        <a href="?demo=boris" target="_blank" rel="noopener"><span data-icon="play"></span>Boris encoding demo ↗</a>
+      <a id="menuLibrary" href="./pcm/" hidden><span data-icon="book"></span>PCM library</a>
+        <a href="./classic.html"><span data-icon="tools"></span>Classic workspace</a>
       </div>
-      <div id="runStatusLine" hidden>
-        <span id="runStatus" role="status" aria-live="polite"></span>
-        <span id="runElapsed" aria-hidden="true"></span>
-      </div>
-      <div id="bridgeRunInfo" hidden>
-        <div id="bridgeRunStatus" role="status"></div>
-      </div>
-      <p id="bridgeCounts" hidden></p>
-      <div id="resultActions" hidden>
-        <button type="button" class="cancel" id="viewCircuit" hidden>View circuit</button>
-        <button class="cancel" type="button" id="bridgeJump" hidden>View placement</button>
-        <button type="button" class="run" id="memoryJump" aria-controls="memoryPanel" hidden>Run LER</button>
-      </div>
-      <button class="cancel" type="button" id="retryCatalog" hidden>Retry loading graphs</button>
-      <div id="controlsBody">
-        <label for="presetSelect" id="selectLabel">Chip / graph</label>
-        <select id="presetSelect"></select>
-
-        <div id="customGraphWrap" class="hidden">
-          <label for="customEl">Connectivity (edge list)</label>
-          <textarea id="customEl" rows="10" spellcheck="false"># name: grid-5x5
-# 5x5 grid 4-neighbor (row-major 0..24)
-#
-# xy 0 0.0 0.0
-# xy 1 1.0 0.0
-# xy 2 2.0 0.0
-# xy 3 3.0 0.0
-# xy 4 4.0 0.0
-# xy 5 0.0 1.0
-# xy 6 1.0 1.0
-# xy 7 2.0 1.0
-# xy 8 3.0 1.0
-# xy 9 4.0 1.0
-# xy 10 0.0 2.0
-# xy 11 1.0 2.0
-# xy 12 2.0 2.0
-# xy 13 3.0 2.0
-# xy 14 4.0 2.0
-# xy 15 0.0 3.0
-# xy 16 1.0 3.0
-# xy 17 2.0 3.0
-# xy 18 3.0 3.0
-# xy 19 4.0 3.0
-# xy 20 0.0 4.0
-# xy 21 1.0 4.0
-# xy 22 2.0 4.0
-# xy 23 3.0 4.0
-# xy 24 4.0 4.0
-#
-# --- hard edges ---
-0 1
-1 2
-2 3
-3 4
-0 5
-1 6
-2 7
-3 8
-4 9
-5 6
-6 7
-7 8
-8 9
-5 10
-6 11
-7 12
-8 13
-9 14
-10 11
-11 12
-12 13
-13 14
-10 15
-11 16
-12 17
-13 18
-14 19
-15 16
-16 17
-17 18
-18 19
-15 20
-16 21
-17 22
-18 23
-19 24
-20 21
-21 22
-22 23
-23 24
-</textarea>
-          <p class="mode-hint">Same format as <code>.el</code> files. Defaults to a 5×5 grid with <code># xy</code> layout. Missing coords: rectangular grids are inferred; otherwise a circle. On the graph: click a node/edge to delete.</p>
-          <button type="button" class="cancel" id="previewCustomBtn">Preview graph</button>
-        </div>
-
-        <label for="runMode">Task</label>
-        <select id="runMode">
-          <option value="place" selected>Place known code</option>
-          <option value="search-min-n">Search k=1, smallest n</option>
-          <option value="search-min-n-k2">Search k=2, smallest n</option>
-          <option value="search">Search largest k first</option>
-          <option value="fixed">Fixed size (n, k)</option>
-        </select>
-
-        <div id="searchParams" class="hidden">
-          <label for="kMin">Minimum logical qubits k</label>
-          <input id="kMin" type="number" required min="1" value="1" />
-          <p class="mode-hint">Tried from large k down to this value.</p>
-        </div>
-        <p class="mode-hint hidden" id="searchMinNHint">Tries [[n,1,d≥3]] with n = 2, 3, … until a layout fits.</p>
-        <div id="fixedParams" class="hidden">
-          <label for="nFixed">Data qubits n</label>
-          <input id="nFixed" type="number" required min="2" value="7" />
-          <label for="kFixed">Logical qubits k</label>
-          <input id="kFixed" type="number" required min="1" value="1" />
-        </div>
-        <div id="placeParams">
-          <label for="placeCode">Code to place</label>
-          <select id="placeCode">
-            <option value="qecchallenge:auto">Auto · best placeable PCM</option>
-            <option value="9-3-3">QEC Challenge [[9,3,3]]</option>
-            <option value="examples/matrices/five-qubit.pcm">Five-qubit / Laflamme [[5,1,3]]</option>
-            <option value="examples/matrices/steane-7-1-3.pcm">Steane [[7,1,3]]</option>
-            <option value="examples/matrices/color-triangular-7-1-3.pcm">Color triangular [[7,1,3]]</option>
-            <option value="examples/matrices/surface-9-1-3.pcm" selected>Surface [[9,1,3]]</option>
-            <option value="examples/matrices/shor-9-1-3.pcm">Shor [[9,1,3]]</option>
-            <option value="examples/matrices/css-13-1-3.pcm">CSS [[13,1,3]]</option>
-            <option value="examples/matrices/css-15-7-3.pcm">CSS [[15,7,3]]</option>
-            <option value="examples/matrices/css-18-1-3.pcm">CSS [[18,1,3]]</option>
-          </select>
-          <div id="autoPcmParams" class="hidden">
-            <div class="auto-limits">
-            <div>
-            <label for="autoKMin">Minimum logical qubits k</label>
-            <input id="autoKMin" type="number" min="1" step="1" value="1" required />
+      <input hidden id="openProject" type="file" accept=".json,application/json">
+    </div>
+  </div></header>
+  <main class="wrap" id="main">
+    <div class="heading">
+      <div><h1 id="title" tabindex="-1">PCM &amp; placement</h1>
+        <p id="intro">Design a parity-check matrix for a hardware graph or place an existing code.</p></div>
+      <div class="context" id="context" hidden></div>
+    </div>
+    <noscript>Enable JavaScript to run EasyQECC in this browser.</noscript>
+    <div id="notice" class="notice" role="alert" hidden></div>
+    <div class="workspace">
+      <aside class="panel settings" aria-label="Step settings">
+        <form id="synthesis">
+          <fieldset id="input1" disabled>
+            <div class="switch" id="task">
+              <label><input type="radio" name="task" value="synth" checked><span>Synthesize</span></label>
+              <label><input type="radio" name="task" value="place"><span>Place PCM</span></label>
             </div>
-            <div>
-            <label for="autoDMin">Minimum distance d</label>
-            <input id="autoDMin" type="number" min="1" step="1" value="1" required />
+            <div class="field">
+              <div class="line"><label for="graph">Connectivity graph</label><button class="mini" type="button" id="editGraph"><span data-icon="edit"></span>Edit</button></div>
+              <select id="graph" name="graph"><option>Loading graphs…</option></select>
             </div>
-            </div>
-            <div id="autoBridgeLimits" class="auto-limits hidden">
-              <div>
-                <label for="autoNMax">Max data n</label>
-                <input id="autoNMax" type="number" min="1" step="1" placeholder="Any" />
-              </div>
-              <div>
-                <label for="autoWeightMax">Max weight</label>
-                <select id="autoWeightMax">
-                  <option value="6">6</option>
-                  <option value="5">5</option>
-                  <option value="4">4</option>
-                </select>
-              </div>
-            </div>
-            <p class="mode-hint">Eligible codes are tried from highest to lowest kd²/n.</p>
-          </div>
-        </div>
-
-        <div class="checks bridge-toggle">
-          <label><input type="checkbox" id="useBridge" /> Use bridge qubits</label>
-        </div>
-        <div id="bridgeParams" class="hidden">
-          <label for="bridgeLimit">Extra bridge qubits per check</label>
-          <select id="bridgeLimit">
-            <option value="1">Up to 1 · 2 sites per check</option>
-            <option value="2" selected>Up to 2 · 3 sites per check</option>
-          </select>
-          <p class="mode-hint">Each check can use direct links or a connected group. The limit excludes the readout and any reserved flags.</p>
-          <button type="button" class="cancel" id="bridgeSearchExample">Load 8-site demo · φ = 0</button>
-        </div>
-
-        <div class="checks">
-          <label><input type="checkbox" id="css" checked /> CSS stabilizers</label>
-          <label><input type="checkbox" id="distinct" aria-describedby="sharingHint" checked /> Distinct ancillas</label>
-        </div>
-
-        <div id="distanceParams">
-          <label for="distanceMode">Distance check</label>
-          <select id="distanceMode">
-            <option value="cegar-distqldpc" selected>d ≥ 3 (DistQLDPC, CSS)</option>
-            <option value="cegar-classic">d ≥ 3 (classic CEGAR)</option>
-            <option value="cegar">d ≥ 3 (local CEGAR)</option>
-            <option value="exact">d ≥ 3 (eager)</option>
-            <option value="strict">Strict (forbid wt≤2 stabilizers)</option>
-          </select>
-          <p class="mode-hint">DistQLDPC uses CSS and the native server. In this browser it falls back to local CEGAR.</p>
-        </div>
-
-        <label id="flagLabel" for="fpa">Flags per ancilla (φ)</label>
-        <input id="fpa" aria-describedby="directFlagHint bridgeFlagHint" type="number" required min="0" step="1" value="0" />
-        <p class="mode-hint" id="directFlagHint">Each check needs φ idle neighbors (degree ≥ weight + φ). Boris may add flags if the placement allows it.</p>
-        <p class="mode-hint hidden" id="bridgeFlagHint">Basic measures φ extra flags (F) next to each readout ancilla. Every bridge (B) returns its own bit, even at φ = 0.</p>
-        <p class="mode-hint" id="sharingHint"></p>
-        <p class="mode-hint" id="surfaceExamples">Load a Surface code demo · <button type="button" class="example-link" id="borisExample">Boris FT</button> · <button type="button" class="example-link" id="lerExample">LER demo</button></p>
-
-        <label for="timeout" id="timeoutLabel">Time limit (seconds per size)</label>
-        <input id="timeout" type="number" required min="5" value="90" />
-        <p class="mode-hint">The search stops when it reaches this limit.</p>
-      </div>
-    </aside>
-
-    <section class="stage">
-      <div class="stage-head-row">
-        <div class="stage-head" id="stageHead">Select a chip to begin</div>
-        <button type="button" class="cancel stage-edit" id="nextRun" hidden>Try another</button>
-        <button type="button" class="cancel stage-edit" id="editGraphBtn" hidden>Edit</button>
-      </div>
-      <section id="syndromeCircuit" class="syndrome-circuit" aria-labelledby="syndromeTitle" hidden>
-        <div class="circuit-toolbar">
-          <div class="circuit-controls">
-            <h2 id="syndromeTitle">Basic syndrome extraction</h2>
-            <select id="ftProtocol" aria-label="Extraction protocol" hidden></select>
-          </div>
-          <div id="gateControls" class="circuit-controls">
-            <select id="circuitPhase" aria-label="Primary or follow-up circuit" hidden></select>
-            <select id="circuitCheck" aria-label="Stabilizer check"></select>
-            <button id="circuitPrevious" class="cancel" type="button" aria-label="Previous gate">←</button>
-            <button id="circuitNext" class="cancel" type="button" aria-label="Next gate">→</button>
-          </div>
-        </div>
-        <p id="bridgeUsage" hidden></p>
-        <p id="protocolPath" class="mode-hint" hidden></p>
-        <p id="ftBuildStatus" class="mode-hint" role="status" hidden></p>
-        <details id="memoryPanel" hidden>
-          <summary>Memory LER <span>3 rounds + data readout</span></summary>
-          <p id="memoryStale" hidden>Using the last placement. Press Run in Hardware to apply your changes.</p>
-          <p id="memoryDescription"></p>
-          <form id="memoryForm" novalidate>
-            <div class="schedule-field">
-              <label for="memoryScheduling">Scheduling</label>
-              <select id="memoryScheduling" aria-describedby="memorySchedulingHint">
-                <option value="fixed">Original fixed schedule</option>
-                <option value="repeat">Best repeating round</option>
-                <option value="joint">Joint Multi-Round Scheduling</option>
-              </select>
-              <p id="memorySchedulingHint"></p>
-            </div>
-            <div id="allocationControls">
-              <label class="allocation-toggle"><input type="checkbox" id="memoryAllocate" aria-controls="allocationLimits">
-                Optimize bridge &amp; flag allocation</label>
-              <label class="allocation-toggle"><input type="checkbox" id="memoryRelocate" aria-controls="allocationLimits placementBudget">
-                Optimize data &amp; syndrome positions</label>
-              <p id="allocationHint"></p>
-              <div id="allocationLimits" hidden>
-                <div class="allocation-grid">
-                  <label>Bridges / check
-                    <select id="memoryMaxBridges" aria-label="Maximum extra bridges per check">
-                      <option value="0">0</option><option value="1">1</option><option value="2">2</option>
-                    </select>
-                  </label>
-                  <label>Flags / check<input type="number" id="memoryMaxFlags" min="0" max="128" step="1" inputmode="numeric" required></label>
-                  <label>Bridge sites<input type="number" id="memoryBridgeSites" min="0" step="1" inputmode="numeric" placeholder="No extra cap"></label>
-                  <label>Flag sites<input type="number" id="memoryFlagSites" min="0" step="1" inputmode="numeric" placeholder="No extra cap"></label>
-                  <label>Total qubits<input type="number" id="memoryMaxQubits" min="1" step="1" inputmode="numeric"></label>
-                  <label id="placementBudget" hidden>Extra placements<input type="number" id="memoryPlacementLimit" min="1" max="8" value="2" step="1" inputmode="numeric" required disabled></label>
-                  <label><span id="allocationLimitLabel">Allocations to try</span><input type="number" id="memoryAllocationLimit" min="1" max="32" value="4" step="1" inputmode="numeric" required></label>
+            <div id="newCode" class="stack">
+              <fieldset class="methods">
+                <legend>Measurement geometry</legend>
+                <div class="method-grid" id="methods"></div>
+                <small id="methodInfo" aria-live="polite"></small>
+                <div class="line" id="manualSearch" hidden>
+                  <small>Manual<span> settings</span></small>
+                  <button class="mini" id="resetSearch" type="button"><span data-icon="reset"></span><span id="resetSearchLabel">Restore defaults</span></button>
                 </div>
-                <p id="allocationPolicy"></p>
+              </fieldset>
+            </div>
+            <div id="knownCode" class="stack" hidden>
+              <label>Code to place
+                <select id="matrix" name="matrix"></select>
+              </label>
+              <div class="field" id="paste" hidden>
+                <div class="line"><label for="matrixText">Pauli rows</label><button class="mini" id="openMatrix" type="button"><span data-icon="upload"></span>Open .pcm</button></div>
+                <textarea id="matrixText" name="matrix_text" spellcheck="false" placeholder="One row per line using I, X, Y, Z" rows="5"></textarea>
+                <input id="matrixFile" type="file" hidden accept=".txt,.pcm,text/plain">
               </div>
+              <small id="autoInfo" hidden>Auto tries compatible catalogue codes in descending kd²/n order.</small>
             </div>
-            <div id="memoryNoiseControls" class="noise-controls" role="group" aria-label="Memory error probabilities"></div>
-            <label>Shots per basis<input type="number" id="memoryShots" min="1" max="4294967295" step="1" value="10000" inputmode="numeric" required></label>
-            <button type="submit" id="memoryRun" class="run">Run LER</button>
-            <button type="button" id="memoryStop" class="cancel" hidden>Stop</button>
-          </form>
-          <p id="memoryStatus" role="status" aria-live="polite"></p>
-          <div id="memoryResults" hidden>
-            <table aria-label="Logical error rates for three rounds with data readout">
-              <thead id="memoryHead"></thead>
-              <tbody id="memoryRows"></tbody>
-            </table>
-            <p id="memoryNote"></p>
-            <details id="allocationDetails" hidden>
-              <summary>Selected bridges &amp; flags</summary>
-              <div id="allocationView"></div>
-            </details>
-            <details id="memoryScheduleDetails" hidden>
-              <summary>Round schedules &amp; single-fault checks</summary>
-              <div id="memoryScheduleView"></div>
-            </details>
-            <details id="memoryDetails">
-              <summary>Counts, 95% intervals &amp; Stim files</summary>
-              <table id="memorySites" aria-label="Operations per shot over three rounds, including data preparation and readout" hidden></table>
-                <div id="memoryCounts"></div>
-            </details>
-            <button type="button" class="cancel" id="memoryExport">Download experiment JSON</button>
-          </div>
-        </details>
-        <div id="borisPanel" hidden>
-          <div class="decoder-scroll">
-            <table aria-label="Boris verification by error sector">
-              <thead><tr><th>Sector</th><th>d<sub>code</sub></th><th>d<sub>ext</sub></th><th>d<sub>fext</sub></th><th>Flags</th><th>Single faults</th></tr></thead>
-              <tbody id="borisStats"></tbody>
-            </table>
-          </div>
-          <p id="borisMapping" role="status"></p>
-          <p class="mode-hint">d<sub>ext</sub> and d<sub>fext</sub> include hook errors before and after adding interval flags. Single faults show corrected events out of all events tested.</p>
-          <div class="decoder-toolbar">
-            <button id="borisOpen" type="button" class="cancel">Open decoder</button>
-            <button id="borisDownload" type="button" class="cancel">Export JSON</button>
-            <button id="borisEdit" type="button" class="cancel" aria-controls="borisOrderPanel" aria-expanded="false">CNOT order</button>
-          </div>
-          <div id="borisOrderPanel" hidden>
-            <label for="borisOrders">X and Z orders in zero-based data columns</label>
-            <textarea id="borisOrders" spellcheck="false" autocapitalize="off" rows="4"></textarea>
-            <div class="decoder-toolbar">
-              <button id="borisApply" type="button" class="run">Build order</button>
-              <button id="borisReset" type="button" class="cancel">Ascending order</button>
-              <span id="borisOrderError" role="alert"></span>
+            <div class="fields">
+              <label class="synth-only"><span id="nLabel">Min. data</span> <var>n</var><input type="number" id="n" name="n" required inputmode="numeric" min="2" max="255" value="9" aria-describedby="sizeHint"></label>
+              <label><span id="timeLabel">Seconds per n</span><input type="number" name="time" id="time" value="30" min="1" max="86400" inputmode="numeric" required></label>
+              <label id="mField" hidden>Checks <var>m</var><input type="number" id="m" name="m" required inputmode="numeric" min="1" max="256" value="8" disabled></label>
             </div>
-          </div>
-        </div>
-        <p id="circuitStep" class="mode-hint" role="status"></p>
-        <p id="borisInterval" class="mode-hint" hidden></p>
-        <div id="circuitDiagram" aria-label="Extraction circuit"></div>
-        <div class="bridge-summary" id="bridgeSummary" hidden>
-          <span id="bridgeRoute"></span>
-          <div class="bridge-tools">
-            <button class="cancel" type="button" id="bridgeFocus">Fit placement</button>
-            <button class="cancel" type="button" id="bridgeRetry" hidden>Retry decoder</button>
-            <button class="cancel" type="button" id="bridgeOpenDecoder" hidden>Open decoder</button>
-            <button class="cancel" type="button" id="bridgeDownload">Export circuit JSON</button>
-          </div>
-        </div>
-      </section>
-      <canvas id="graphCanvas" width="900" height="640"></canvas>
-      <details id="adaptivePanel" class="decoder-panel" hidden>
-        <summary>Adaptive bridge decoder · [[9,3,3]]</summary>
-        <div id="adaptiveBody">
-          <p class="mode-hint" id="adaptiveModel"></p>
-          <label for="adaptiveExample">Try a readout</label>
-          <select id="adaptiveExample">
-            <option value="custom">Custom readout</option>
-            <option value="zero" selected>All zero</option>
-            <option value="hook">S5 flag · correlated error</option>
-            <option value="data">Same syndrome · no flag</option>
-            <option value="late">Late syndrome · follow-up checks</option>
-          </select>
-          <p class="adaptive-order" id="adaptiveOrder"></p>
-          <div class="adaptive-inputs">
-            <div>
-              <label for="adaptiveS">Syndrome</label>
-              <input id="adaptiveS" type="text" inputmode="numeric" value="0000000" autocomplete="off" />
+            <div class="fields" id="minima">
+              <label>Min. logical <var>k</var><input type="number" id="kMin" name="k_min" min="1" required inputmode="numeric" value="1"></label>
+              <label>Min. distance <var>d</var><input type="number" id="dMin" name="d_min" min="2" required inputmode="numeric" value="3"></label>
             </div>
-            <div>
-              <label for="adaptiveF">Flags</label>
-              <input id="adaptiveF" type="text" inputmode="numeric" value="0000000" autocomplete="off" />
-            </div>
-            <div>
-              <label for="adaptiveFrame">Prior frame · q1–q9</label>
-              <input id="adaptiveFrame" type="text" value="IIIIIIIII" autocapitalize="characters" autocomplete="off" spellcheck="false" />
-            </div>
-          </div>
-          <p class="mode-hint" id="adaptiveRaw"></p>
-          <ol id="adaptiveHistory"></ol>
-          <div id="adaptiveResult" role="status"></div>
-          <div class="decoder-toolbar">
-            <div id="adaptiveReply" hidden>
-              <label for="adaptiveY">Syndrome</label>
-              <select id="adaptiveY"><option>0</option><option>1</option></select>
-              <label for="adaptiveFlags">Flags</label>
-              <select id="adaptiveFlags"></select>
-              <button id="adaptiveSubmit" type="button" class="run">Add readout</button>
-            </div>
-            <button id="adaptiveUndo" class="cancel" type="button" hidden>Undo</button>
-          </div>
-          <p class="mode-hint">Measure each requested check before entering its result. The previous Pauli frame stays active throughout. Logical recovery assumes a single incoming Pauli error or one circuit fault on clean data. Multiple errors, leakage and hardware timing errors are outside this model.</p>
-        </div>
-      </details>
-      <details id="borisDecoder" class="decoder-panel" hidden>
-        <summary>Boris FT decoder</summary>
-        <div class="decoder-toolbar">
-          <select id="borisSector" aria-label="Error sector">
-            <option value="X">X errors · Z memory</option>
-            <option value="Z">Z errors · X memory</option>
-          </select>
-          <button id="borisSample" class="cancel" type="button">Load example</button>
-        </div>
-        <p id="borisChecks" class="mode-hint"></p>
-        <p id="borisFaults" class="mode-hint"></p>
-        <label for="borisRounds">One round per line · syndrome then flags</label>
-        <textarea id="borisRounds" rows="3" autocomplete="off" spellcheck="false" aria-describedby="borisChecks"></textarea>
-        <div class="adaptive-inputs">
-          <div>
-            <label for="borisAgree">Matching rounds</label>
-            <input id="borisAgree" type="number" min="1" step="1" value="2" />
-          </div>
-          <div>
-            <label for="borisFinal">Final syndrome (optional)</label>
-            <input id="borisFinal" type="text" inputmode="numeric" autocomplete="off" placeholder="Use noisy rounds" />
-          </div>
-        </div>
-        <div class="decoder-toolbar">
-          <button id="borisDecode" class="run" type="button">Decode rounds</button>
-          <output id="borisResult" role="status"></output>
-        </div>
-        <details>
-          <summary id="borisTableTitle">Lookup table</summary>
-          <div class="decoder-scroll">
-            <table aria-label="Boris correction table">
-              <thead><tr><th>Flags</th><th>Syndrome</th><th>Correction</th><th>Events</th></tr></thead>
-              <tbody id="borisTable"></tbody>
-            </table>
-          </div>
-        </details>
-        <details>
-          <summary>Memory experiment · Monte Carlo and Stim</summary>
-          <p class="mode-hint">For a three-round comparison, <button type="button" class="example-link" id="borisJointLink">open Joint Multi-Round Scheduling</button>.</p>
-          <div id="borisNoiseControls" class="noise-controls" role="group" aria-label="Boris error probabilities"></div>
-          <div class="adaptive-inputs">
-            <div>
-              <label for="borisStimRounds">Rounds</label>
-              <input id="borisStimRounds" type="number" min="1" max="1000" step="1" value="3" />
-            </div>
-            <div>
-              <label for="borisShots">Shots</label>
-              <input id="borisShots" type="number" min="1" step="1" value="10000" />
-            </div>
-            <div>
-              <label for="borisFinalMode">Final step</label>
-              <select id="borisFinalMode" aria-describedby="borisFinalHint">
-                <option value="decode" selected>Data readout</option>
-                <option value="check">Noisy checks</option>
+            <small id="sizeHint" hidden></small>
+            <label id="treeField" hidden>Max. bridges per check
+              <input id="extra" name="extra" type="number" min="1" max="255" value="1" required inputmode="numeric">
+            </label>
+            <label id="bridgeField" hidden>Max. bridges per check
+              <select id="bridges" name="bridge_qubits">
+                <option value="0">0 · Direct</option><option value="1">1 bridge</option><option value="2">2 bridges</option>
               </select>
+            </label>
+            <div class="field">
+              <div class="line">
+                <label for="maxSharedAncilla">Max shared ancilla</label>
+                <input type="number" id="maxSharedAncilla" name="max_shared_ancilla" value="0" min="0" max="255" step="1" inputmode="numeric" aria-describedby="sharingHint" required>
+              </div>
+              <small id="sharingHint" aria-live="polite"></small>
             </div>
+            <div class="tick-list" id="cssField">
+              <label><input type="checkbox" name="css" id="css">CSS checks only</label>
+            </div>
+            <details id="moreSettings">
+              <summary><span data-icon="tune"></span>Search options</summary>
+              <div class="tick-list" id="fixedField">
+                <label><input type="checkbox" id="fixedSize">Use fixed n and m</label>
+              </div>
+              <div class="fields inset">
+                <label>Flags / check<input type="number" name="flags" id="flags" value="0" min="0" max="255" inputmode="numeric" required></label>
+                <label class="synth-only">Max. weight<input type="number" id="weight" name="weight" min="1" max="255" inputmode="numeric" placeholder="Up to n"></label>
+                <label class="synth-only">Solutions<input type="number" name="solutions" id="solutions" value="1" min="1" max="64" inputmode="numeric" required></label>
+                <label class="synth-only">SAT models<input type="number" name="models" id="models" value="1000" min="1" max="1000000" inputmode="numeric" required></label>
+              </div>
+              <small id="searchHint">Set how many solutions to collect and how many SAT models to check per size. Results are ranked by kt²/n.</small>
+              <div class="local-search" id="localSearch">
+                <button type="button" class="mini" id="exportSearch"><span data-icon="download"></span>Save search settings</button>
+                <small>For long searches, run this JSON from a terminal. <a href="https://github.com/guluchen/guluchen.github.io/tree/main/EasyQECC/studio#run-a-search-locally" target="_blank" rel="noopener noreferrer">Local instructions ↗</a></small>
+              </div>
+            </details>
+          </fieldset>
+        </form>
+        <div id="loaded" class="panel-body stack" hidden>
+          <div class="line"><h2>Imported placement</h2><span data-icon="lock"></span></div>
+          <div><strong id="loadedName"></strong><p id="loadedCode"></p></div>
+          <p>The PCM and placement are fixed. Choose the input in Encoding, then build the extraction schedule.</p>
+        </div>
+        <form id="encoding" hidden>
+          <fieldset id="input2">
+            <div id="codeParameters" role="group" aria-label="Code parameters" aria-live="polite" aria-atomic="true">
+              <div class="metrics">
+                <div class="metric"><span>Data <var>n</var></span><strong id="codeN"></strong></div>
+                <div class="metric"><span>Logical <var>k</var></span><strong id="codeK"></strong></div>
+                <div class="metric"><span>Code distance <var>d</var></span><strong id="codeD"></strong></div>
+              </div>
+              <small id="codeStatus" hidden></small>
+              <details id="codeDetails" hidden><summary>Distance details</summary><div id="codeProof"></div></details>
+            </div>
+            <div class="line"><h2>Input preparation</h2><span class="quiet" data-icon="chip"></span></div>
+            <div id="preparationField">
+              <label>Method<select id="preparation" name="preparation" aria-describedby="preparationInfo">
+                <option value="product">Product state · first round projects</option>
+                <option value="ideal">Ideal encoded state</option>
+                <option value="projected">Noisy projection</option>
+                <option value="hardware">Hardware-aware encoding</option>
+                <option value="verified-once">Hardware + 1 verification pass</option>
+                <option value="verified">Hardware + 2 verification passes</option>
+              </select></label>
+              <small id="preparationInfo"></small>
+            </div>
+            <div class="verification-rule" id="verificationRule" hidden>
+              <b>Postselection</b>
+              <p>Accept only when every verification bit is zero. Otherwise prepare again. No later measurements affect acceptance.</p>
+            </div>
+            <div id="encodingNoiseSlot"></div>
+            <small>These settings apply to circuit distance and LER. You can also edit them in Analysis.</small>
+          </fieldset>
+        </form>
+        <form id="extraction" hidden>
+          <fieldset id="input3">
+            <div class="line"><h2>Plan extraction</h2><span class="quiet" data-icon="circuit"></span></div>
+            <div id="frozen" class="frozen"></div>
+            <div class="encoding-link"><div><small>Encoding</small><strong id="extractionMode"></strong></div>
+              <button type="button" class="mini" id="changeInput"><span data-icon="edit"></span>Edit</button>
+            </div>
+            <label>Protocol<select id="protocol" name="protocol"></select></label>
+            <div class="meta" id="protocolInfo"></div>
+            <label>Schedule<select id="strategy" name="strategy"></select></label>
+            <small id="strategyInfo"></small>
+            <div class="group-option">
+              <label><input id="alignReadout" type="checkbox" aria-describedby="alignInfo">Group resets and measurements</label>
+              <small id="alignInfo">Run independent resets and measurements together to reduce SI1000 waiting noise. This can add layers and may raise LER under other models.</small>
+            </div>
+            <div id="routeSummary"></div>
+            <details id="references"><summary><span data-icon="book"></span>Method references</summary><div id="sources" class="inset"></div></details>
+          </fieldset>
+        </form>
+        <form id="analysis" hidden>
+          <fieldset id="input4">
+            <div class="line"><h2>Memory experiment</h2><span class="quiet" data-icon="chart"></span></div>
+            <div class="encoding-link" id="analysisInput">
+              <div><small>Encoding</small><strong id="analysisMode"></strong></div>
+              <button type="button" class="mini" id="editEncoding"><span data-icon="edit"></span>Edit</button>
+            </div>
+            <div class="encoding-link" id="analysisDistance" hidden>
+              <div><small>Circuit distance</small><strong id="distanceSummary"></strong></div>
+              <button type="button" class="mini" id="viewDistance">Extraction<span data-icon="arrow"></span></button>
+            </div>
+            <label>Decoder<select id="decoder" name="decoder">
+              <option value="bp">BP + OSD-0</option><option value="osd">OSD-0 · channel priors</option>
+              <option value="lut">LUT · up to 2 events</option>
+              <option value="lut-bp">LUT → BP + OSD-0</option>
+              <option value="flag" hidden disabled>Flag-Bridge LUT</option>
+            </select></label>
+            <small id="decoderInfo"></small>
+            <div id="analysisNoiseSlot"><div id="noiseSettings">
+            <label>Noise model<select id="noiseModel" name="noise_model" aria-describedby="noiseInfo">
+              <option value="sd6">SD6</option>
+              <option value="si1000">SI1000</option>
+              <option value="custom">Custom</option>
+              <option value="noiseless">Noiseless</option>
+            </select></label>
+            <small id="noiseInfo"></small>
+            <label id="pField"><span id="pLabel">Error probability p</span><input id="p" type="number" step="any" min="0" max="0.5" inputmode="decimal" value="0.001" required></label>
+            <div id="rates" hidden>
+              <div class="line">
+                <label class="auto-idle"><input type="checkbox" id="autoIdle" checked>Auto idle from timing</label>
+                <button type="button" class="mini" id="restore">Defaults</button>
+              </div>
+              <label id="coherenceField" for="coherenceUs">Coherence time <var>T</var> (µs)
+                <input id="coherenceUs" name="coherence_us" type="number" min="0" step="any" inputmode="decimal" value="100" required>
+              </label>
+              <div id="operations">
+                <span>Operation</span><span>Error prob.</span><span data-timed>Time (ns)</span>
+                <label for="single_qubit">1Q gate</label>
+                <input name="single_qubit" id="single_qubit" aria-label="1Q gate error probability" type="number" step="any" min="0" max="0.5" inputmode="decimal" required value="0.00001">
+                <input data-timed name="single_qubit_ns" id="duration_single_qubit" aria-label="1Q gate duration in ns" type="number" step="any" min="0" inputmode="decimal" required value="20">
+                <label for="two_qubit">2Q gate</label>
+                <input name="two_qubit" id="two_qubit" aria-label="2Q gate error probability" type="number" step="any" min="0" max="0.5" inputmode="decimal" required value="0.001">
+                <input data-timed name="two_qubit_ns" id="duration_two_qubit" aria-label="2Q gate duration in ns" type="number" step="any" min="0" inputmode="decimal" required value="40">
+                <label for="reset">Reset</label>
+                <input name="reset" id="reset" aria-label="Reset error probability" type="number" step="any" min="0" max="0.5" inputmode="decimal" required value="0.001">
+                <input data-timed name="reset_ns" id="duration_reset" aria-label="Reset duration in ns" type="number" step="any" min="0" inputmode="decimal" required value="500">
+                <label for="measurement">Readout</label>
+                <input name="measurement" id="measurement" aria-label="Readout error probability" type="number" step="any" min="0" max="0.5" inputmode="decimal" required value="0.001">
+                <input data-timed name="measurement_ns" id="duration_measurement" aria-label="Readout duration in ns" type="number" step="any" min="0" inputmode="decimal" required value="500">
+              </div>
+              <label id="fixedIdle" hidden>Idle probability per layer
+                <input name="idle" id="idle" type="number" step="any" min="0" max="0.5" inputmode="decimal" required value="0.001">
+              </label>
+              <details id="gateTimes">
+                <summary>Individual gate times</summary>
+                <small id="plannedGates"></small>
+                <small>Optional overrides in ns. Leave blank to use the 1Q or 2Q time above. A zero duration still applies the gate error.</small>
+                <div id="gateTimeFields" class="fields"></div>
+              </details>
+            </div>
+            <div id="noisePreview" aria-live="polite" aria-atomic="true"></div>
+            </div></div>
+            <div class="fields border">
+              <label><span id="shotLabel">Shots / basis</span><input name="shots" id="shots" type="number" min="1" max="1000000" inputmode="numeric" required value="10000"></label>
+              <label>Seed<input name="seed" id="seed" type="number" min="0" max="4294967294" inputmode="numeric" required value="0"></label>
+            </div>
+          </fieldset>
+        </form>
+        <div class="run-area">
+          <div id="runStatus" role="status" aria-live="polite"></div>
+          <div class="run-buttons">
+            <button class="primary" id="run" type="submit" form="synthesis" disabled><span data-icon="play"></span><span id="runLabel">Synthesize PCM</span></button>
+            <button class="stop" id="cancel" type="button" hidden><span data-icon="stop"></span>Cancel</button>
+            <button class="primary" id="next" type="button" hidden><span id="nextLabel"></span><span data-icon="right"></span></button>
           </div>
-          <p id="borisFinalHint" class="mode-hint"></p>
-          <p class="mode-hint">LER counts logical errors over all shots. Sampling includes idle noise and uses seed 0. The Stim file uses circuit wires. Export JSON for hardware IDs.</p>
-          <div class="decoder-toolbar">
-            <button id="borisRun" type="button" class="run">Sample memory</button>
-            <button id="borisStop" type="button" class="cancel" hidden>Stop</button>
-            <button id="borisStim" type="button" class="cancel">Download .stim</button>
-          </div>
-          <output id="borisStimStatus" role="status"></output>
-          <div id="borisOutcomes" class="decoder-scroll" hidden>
-            <table aria-label="Sampled outcomes">
-              <thead><tr><th>Pass</th><th>Logical</th><th id="borisUndecided">Undecided</th><th>Rejected</th></tr></thead>
-              <tbody id="borisCounts"></tbody>
+        </div>
+      </aside>
+      <div id="output" class="output">
+        <section class="panel" id="result" aria-label="Selected code" hidden></section>
+        <details class="panel" id="sizeHistory" hidden>
+          <summary><span id="sizeSummary"></span></summary>
+          <div class="attempt-list">
+            <table aria-label="Attempts by data qubit count">
+              <thead><tr><th>n</th><th>m</th><th>Outcome</th><th>Models</th><th>Time</th></tr></thead>
+              <tbody id="attempts"></tbody>
             </table>
           </div>
+          <small id="sizeNote" hidden></small>
         </details>
-      </details>
-      <details id="decoderPanel" class="decoder-panel" hidden>
-        <summary>Lookup table decoder</summary>
-        <div class="decoder-toolbar">
-          <select id="decoderMode" aria-label="Error model">
-            <option value="data">Single data error</option>
-            <option value="circuit">Single circuit fault</option>
-          </select>
-          <button id="decoderRetry" class="cancel" type="button" hidden>Retry</button>
-          <button id="decoderDownload" class="cancel" type="button">Download CSV</button>
-        </div>
-        <p id="decoderDescription" class="mode-hint"></p>
-        <div class="decoder-scroll">
-          <table aria-label="Syndrome correction table">
-            <thead><tr id="decoderHeaders"></tr></thead>
-            <tbody id="decoderRows"></tbody>
-          </table>
-        </div>
-        <div class="decoder-toolbar">
-          <button id="decoderPrevious" class="cancel" type="button" aria-label="Previous decoder page">←</button>
-          <span id="decoderCount" class="mode-hint" role="status"></span>
-          <button id="decoderNext" class="cancel" type="button" aria-label="Next decoder page">→</button>
-        </div>
-      </details>
-    </section>
-
-    <aside class="panel">
-      <h2>Progress</h2>
-      <div class="log" id="log"></div>
-      <div id="pcmWrap" class="pcm-wrap hidden">
-        <h2>Parity checks</h2>
-        <p class="mode-hint" id="pcmHint">Qubits & stabilizers indexed 1…n / 1…m</p>
-        <pre class="pcm" id="pcm"></pre>
-        <div class="placement-files" role="group" aria-label="Download original solver inputs and result">
-          <button class="cancel" type="button" data-placement-file="el">Graph .el</button>
-          <button class="cancel" type="button" data-placement-file="pcm">Code .pcm</button>
-          <button class="cancel" type="button" data-placement-file="json">Placement JSON</button>
-        </div>
+        <section class="panel" id="distancePanel" aria-labelledby="distanceTitle" hidden>
+          <div class="panel-head">
+            <div><h2 id="distanceTitle">Circuit distance</h2><p class="meta" id="distanceNoise"></p></div>
+            <button id="saveDistances" class="plain" disabled><span data-icon="download"></span>Results</button>
+          </div>
+          <div class="panel-body stack">
+            <div class="distance-test">
+              <div id="distances" aria-live="polite"></div>
+              <button class="secondary" id="computeDistance" aria-describedby="distanceHelp"><span data-icon="play"></span>Compute circuit distance</button>
+            </div>
+            <small id="distanceHelp"></small>
+            <details id="faultDetails" hidden><summary>Undetected faults</summary>
+              <div class="inset" id="faultLocations"></div>
+            </details>
+            <details id="distanceFormat"><summary>Stim files &amp; solver details</summary>
+              <div class="inset">
+                <p>A and B test complementary logical bases. Each result counts the fewest faults that flip a logical readout without triggering a detector, including faults during noisy preparation.</p>
+                <div class="button-row">
+                  <button class="secondary" id="stimA"><span data-icon="download"></span>A.stim</button>
+                  <button class="secondary" id="stimB"><span data-icon="download"></span>B.stim</button>
+                  <button class="secondary" id="distanceInput"><span data-icon="upload"></span>Import result</button>
+                  <input hidden id="distanceFile" type="file" multiple accept=".json,application/json">
+                </div>
+                <p>DistQLDPC2 runs locally with the full profile. The CC files preserve fault locations and express frame feedback in the detector and logical parities.</p>
+                <small id="solverVersion"></small>
+                <div class="button-row">
+                  <button class="mini" id="ccA"><span data-icon="download"></span>A.cc.stim</button>
+                  <button class="mini" id="ccB"><span data-icon="download"></span>B.cc.stim</button>
+                </div>
+                <p>For external results, match the original Stim download. Each JSON record needs a <code>stim_sha256</code> hex digest and a positive <code>distance</code>. Add <code>tool</code> and <code>status</code> for provenance. Accepted statuses are <code>exact</code>, <code>lower_bound</code> and <code>upper_bound</code>.</p>
+                <button id="saveJob" class="mini"><span data-icon="download"></span>Download both circuit inputs as JSON</button></div>
+            </details>
+          </div>
+        </section>
+        <section class="panel" id="timeline" hidden>
+          <div class="panel-head"><h2>Extraction circuit</h2>
+            <button class="plain" id="savePlan"><span data-icon="download"></span>Circuit JSON</button>
+          </div>
+          <div id="planStats" class="metrics"></div>
+          <div id="alignment" aria-live="polite" hidden></div>
+          <div class="line strip"><div id="rounds" class="tabs" aria-label="Round"></div><span class="meta" id="tickCount"></span></div>
+          <div id="gateScroll" tabindex="0" aria-label="Scrollable circuit"></div>
+          <div id="scrub">
+            <button id="prevTick" class="square" aria-label="Previous layer"><span data-icon="left"></span></button>
+            <input id="tick" type="range" aria-label="Selected layer" min="1" max="2" value="1">
+            <button id="nextTick" class="square" aria-label="Next layer"><span data-icon="right"></span></button>
+          </div>
+          <div id="tickGates"></div><div id="audit" hidden></div>
+        </section>
+        <section class="panel graph-panel" id="graphPanel">
+          <div class="panel-head">
+            <div><h2 id="graphTitle">Connectivity graph</h2><p class="meta" id="graphLabel"></p></div>
+            <div class="toolbar">
+              <button class="square" id="labels" aria-pressed="true" aria-label="Toggle qubit labels" title="Toggle labels"><span data-icon="hash"></span></button>
+              <button class="square" id="fit" title="Fit graph" aria-label="Fit graph"><span data-icon="fit"></span></button>
+              <button class="square" id="saveGraph" title="Download hardware .el" aria-label="Download graph"><span data-icon="download"></span></button>
+            </div>
+          </div>
+          <div class="board" id="board">
+            <svg id="network" aria-label="Hardware graph" role="img"></svg>
+            <div class="zoom">
+              <button class="square" id="in" aria-label="Zoom in"><span data-icon="plus"></span></button>
+              <button class="square" id="out" aria-label="Zoom out"><span data-icon="minus"></span></button>
+            </div>
+            <div class="graph-tag" id="graphTag" hidden></div>
+          </div>
+          <div class="legend" id="legend"></div>
+          <div id="siteInfo" hidden></div>
+        </section>
+        <section class="panel" id="matrixPanel" hidden>
+          <div class="panel-head"><div><h2>Parity-check matrix</h2><p class="meta" id="checkInfo"></p></div>
+            <div class="toolbar"><button id="savePcm" class="plain"><span data-icon="download"></span>.pcm</button>
+              <button id="savePlacement" class="plain"><span data-icon="download"></span>JSON</button></div>
+          </div>
+          <div class="table-scroll" id="matrixGrid"></div>
+          <div id="checkDetail"></div>
+        </section>
+        <section class="panel" id="preparationPanel" hidden>
+          <div class="panel-head">
+            <h2>Logical inputs</h2>
+            <button class="plain" id="saveEncoding" disabled><span data-icon="download"></span>Encoding JSON</button>
+          </div>
+          <div class="panel-body stack" id="preparationPreview" aria-live="polite"></div>
+        </section>
+        <section class="panel" id="lerPanel" hidden>
+          <div class="panel-head"><h2>Logical error rate</h2><button class="plain" id="saveReport" disabled><span data-icon="download"></span>Report</button></div>
+          <div id="lerResults"></div>
+          <details class="explain"><summary>Readout &amp; scoring</summary><div id="readout" class="inset"></div></details>
+        </section>
+        <section class="panel" id="encoderPanel" hidden>
+          <div class="panel-head">
+            <h2>Encoding circuit</h2>
+            <button class="mini" id="inspectEncoder" aria-expanded="false" aria-controls="encoderPreview">View gates</button>
+          </div>
+          <div class="panel-body stack">
+            <div id="encodingSummary" aria-live="polite"></div>
+            <div id="encoderPreview" hidden>
+              <div class="line">
+                <div class="tabs" role="group" aria-label="Encoding basis">
+                  <button id="showEncoderA" aria-pressed="true">A</button>
+                  <button id="showEncoderB" aria-pressed="false">B</button>
+                </div>
+                <label><input type="checkbox" id="encodingNoise"> Show noise</label>
+              </div>
+              <div class="line encoder-track">
+                <button id="encodingPrev" class="square" aria-label="Previous encoding layer"><span data-icon="left"></span></button>
+                <input id="encodingTick" type="range" aria-label="Encoding layer" min="1" value="1">
+                <button id="encodingNext" class="square" aria-label="Next encoding layer"><span data-icon="right"></span></button>
+              </div>
+              <strong id="encodingLayer"></strong>
+              <div class="encoder-stage">
+                <svg id="encodingMap" role="img" viewBox="0 0 320 260" aria-label="Encoder couplers and active wires"></svg>
+                <pre id="encodingGates" tabindex="0" aria-label="Encoder operations"></pre>
+              </div>
+              <div class="encoder-legend">
+                <span class="legend-item"><i class="dot data"></i>Data</span>
+                <span class="legend-item"><i class="dot bridge"></i>Temporary</span>
+                <span class="legend-item"><i class="dot"></i>Active</span>
+              </div>
+              <small id="encodingWires"></small>
+            </div>
+            <div class="button-row">
+              <button class="secondary" id="encoderA"><span data-icon="download"></span>A.encoding.stim</button>
+              <button class="secondary" id="encoderB"><span data-icon="download"></span>B.encoding.stim</button>
+            </div>
+            <small>These files end before the first check. Download the full memory circuits in Extraction.</small>
+          </div>
+        </section>
+        <section class="panel" id="history" hidden></section>
       </div>
-    </aside>
+    </div>
+    <footer><span id="footnote">Runs locally in your browser</span><a href="./classic.html">Classic workspace <span data-icon="arrow"></span></a></footer>
   </main>
-
-  <script type="module" src="app.js?v=20261223-placement1"></script>
+  <dialog id="guide" aria-labelledby="guideTitle">
+    <div class="panel-head"><h2 id="guideTitle">Working with EasyQECC</h2>
+      <button class="square close" aria-label="Close guide"><span data-icon="close"></span></button></div>
+    <div class="dialog-body">
+      <h3>1 &nbsp; PCM &amp; placement</h3>
+      <p>Pick a chip and set minimum values for <var>n</var>, <var>k</var> and <var>d</var>. Each size gets its own time and model budget. SAT chooses sites and Pauli rows together, using <var>m</var> = <var>n</var> − <var>k</var><sub>min</sub> checks. Actual <var>k</var> is <var>n</var> minus the binary stabilizer rank. The browser checks code distance using the exact Pauli search.</p>
+      <p>The search skips sizes below the quantum Singleton bound, then increases <var>n</var> by one until a size succeeds or the graph runs out of room for data, ancillas and flags. Open the size history for individual outcomes. Earlier timeouts leave the smallest feasible size unknown. For a single size, enable <b>Use fixed n and m</b> in Search options.</p>
+      <p>Direct uses one syndrome site. Bridge allows a connected group. Tangled allows a pair of sites sharing two data qubits. Mixed can choose independently for each row. All four allow direct checks.</p>
+      <p><b>Max shared ancilla</b> counts extra checks per physical ancilla or flag. Set 0 to keep all checks separate. Set 1 to let a site serve up to two checks. A site used as a bridge in one row and as a syndrome ancilla in another counts twice. Repeating a measurement in later rounds counts once.</p>
+      <p>On the 5 × 5 grid, each method sets its own starting size and sharing limit. Direct uses 0, Bridge 4, Tangled 3 and Mixed 5. Once you edit a search setting, switching methods keeps the whole set of values. Use the button next to <b>Manual settings</b> to restore the selected method’s defaults.</p>
+      <p>For longer runs, choose <b>Search options → Save search settings</b> and follow the <a href="https://github.com/guluchen/guluchen.github.io/tree/main/EasyQECC/studio#run-a-search-locally" target="_blank" rel="noopener noreferrer">GitHub instructions</a>. Use <b>Open placement</b> to bring a result back here.</p>
+      <p>Use Place PCM for a bundled matrix or your own Pauli strings. A placement alone does not establish its code distance. The workspace menu also opens a saved placement from this interface.</p>
+      <h3>2 &nbsp; Encoding</h3>
+      <p>The selected PCM fixes the number of data qubits <var>n</var>, logical qubits <var>k</var> and code distance <var>d</var>. Studio shows these values automatically. It checks imported and custom codes in the background. A question mark means the exact distance is unknown.</p>
+      <p><a href="?demo=boris" target="_blank" rel="noopener">Open the Boris encoding demo ↗</a> to try two verification passes on a fixed nine-qubit code. Choose Extraction, then Plan circuit and Analysis. The browser recomputes every result.</p>
+      <p>A and B are separate memory experiments. Each targets known +1 logical observables. Product state uses the first extraction round to project the input. Noisy projection adds a separate copy of that round and a virtual Pauli frame. Ideal encoding prepares a reference state without routing, time or noise.</p>
+      <p>Hardware-aware encoding routes the preparation gates on the selected graph and counts resets, interactions and waiting errors. A single fault can flip the logical value. Choose one or two verification passes to check each logical observable before starting extraction. For two passes, the compiler tries equivalent observables that detect ambiguous encoding faults without adding two-qubit gates. This test requires a known input. The fault screen cannot certify the full circuit.</p>
+      <p>For postselection, keep an attempt only if every verifier bit is zero. The preview predicts the acceptance probability from the noise model for up to 18 bits. Larger checks use the measured fraction in Analysis. The expected number of preparations per accepted input is 1 divided by the acceptance probability. Each attempt completes all passes. The estimate excludes classical feedback delay.</p>
+      <h3>3 &nbsp; Syndrome extraction</h3>
+      <p>After <b>Plan circuit</b>, choose <b>Compute circuit distance</b> to test both complementary readouts. Each distance counts the fewest physical faults that flip a logical result without triggering a detector. This includes noisy preparation, verification and final readout. Changing the input, circuit or noise clears these results.</p>
+      <p>The PCM, data sites and syndrome roots stay fixed. Plan a circuit, then scroll through the actual gate layers. Basic and Boris offer three-round schedules. The routed protocols follow the contacts selected by SAT. Only compatible choices are available.</p>
+      <p><b>Group resets and measurements</b> tries several ways to line up independent operations within each round. It keeps the gate order on each wire and both Tangled readouts. For serial and adaptive plans, each check stays separate. The planner keeps the original schedule if none reduces the SI1000 waiting cost.</p>
+      <p>To compare, run the same placement with the option off and on. Choose SI1000 in Analysis and keep the decoder, noise strength, shots and seed fixed. The circuit summary covers extraction after conversion to native CZ gates. Analysis also includes the experiment boundaries.</p>
+      <h3>4 &nbsp; Analysis</h3>
+      <p>Estimate the probability that any logical observable is wrong after final data readout. Compare decoders on the same shots by keeping the seed and noise fixed. Changing the decoder, shots or seed preserves circuit distance.</p>
+      <p>With verification enabled, shots count attempts. LER is the fraction of accepted attempts with at least one logical error. A rejected preparation costs time but does not enter the LER denominator. Circuit distance includes the noisy preparation and requires all verification and memory detectors to stay silent.</p>
+      <p><b>SD6</b> uses CX and a uniform probability. <b>SI1000</b> uses CZ and adds noise to other qubits during measurement and reset. Analysis counts the basis gates needed to run the same checks. See <a href="https://arxiv.org/pdf/2108.10457#page=4" target="_blank" rel="noopener noreferrer">Gidney et al., Tables 1–2</a>.</p>
+      <p><b>Custom</b> accepts error probabilities per operation. Enter durations in ns and one effective coherence time in µs. For a wait of t, idle error is 1 − exp(−t/T), using matching units. Parallel gates start together. A qubit finishing early waits for the rest of the layer. <a href="https://par.nsf.gov/servlets/purl/10383202#page=9" target="_blank" rel="noopener noreferrer">Surf-Stitch §5.1</a> describes this estimate. Switch off Auto idle for a fixed probability per layer. The supported range is 0–50% per channel, so SI1000 accepts p up to 0.1.</p>
+      <p><b>Noiseless</b> removes physical noise to check the ideal memory experiment.</p>
+      <p><b>LUT</b> uses the full detector record. It adds probabilities for zero, one or two model events for each possible logical correction. A missing pattern receives no correction.</p>
+      <p><b>LUT → BP + OSD-0</b> keeps every lookup hit and uses BP + OSD-0 only for missing patterns. Both modes score every accepted shot. Adaptive Flag-Bridge uses its own lookup table.</p>
+      <p>Changing a constraint clears dependent results. Returning to a completed step keeps everything until you edit it. Export before leaving the page to keep a copy.</p>
+      <a class="text-link" href="./classic.html">Open the previous tools in Classic <span data-icon="arrow"></span></a>
+    </div>
+  </dialog>
+  <dialog id="editor" aria-labelledby="editorTitle">
+    <div class="panel-head"><h2 id="editorTitle">Edit connectivity graph</h2>
+      <button class="square close" aria-label="Close editor"><span data-icon="close"></span></button></div>
+    <div class="dialog-body stack">
+      <p>Enter one connected pair per line. Use <code># xy id x y</code> for positions or isolated sites and <code>0 1 | 2 3</code> for mutually exclusive edges.</p>
+      <label>Edge list<textarea id="graphText" spellcheck="false" rows="12" maxlength="256000"></textarea></label>
+      <p role="alert" id="graphError" hidden></p>
+      <div class="line">
+        <button id="openGraph" class="plain"><span data-icon="upload"></span>Open .el</button>
+        <input type="file" id="graphFile" hidden accept=".el,.txt,text/plain">
+        <button id="applyGraph" class="primary">Apply graph</button>
+      </div>
+    </div>
+  </dialog>
 </body>
 </html>

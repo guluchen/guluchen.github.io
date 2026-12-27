@@ -221,7 +221,7 @@
 <body>
   <header>
     <div>
-      <a class="brand" data-open="" href="https://guluchen.github.io/EasyQECC/" target="_blank" rel="noopener">
+      <a class="brand" data-open="" href="https://guluchen.github.io/EasyQECC/classic.html" target="_blank" rel="noopener">
         <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 16 10 5H22L28 16 22 27H10L4 16H28M10 5 22 27M22 5 10 27"/>
           <g fill="var(--panel)"><circle r="2.6" cx="10" cy="5"/><circle r="2.6" cx="22" cy="5"/><circle r="2.6" cx="4" cy="16"/><circle r="2.6" cx="28" cy="16"/><circle r="2.6" cx="10" cy="27"/><circle r="2.6" cx="22" cy="27"/></g>
           <circle cx="16" cy="16" r="3.4" fill="currentColor"/></svg>
@@ -231,7 +231,7 @@
         <button type="button" id="language" class="utility">English</button>
         <a class="utility download" href="workflow.html" download="EasyQECC-workflow.html" aria-label="下載 HTML"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15V20H20V15M12 3V15M7 10L12 15L17 10"/></svg><span>下載 HTML</span></a>
         <button type="button" id="print" class="utility print"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 17H2V8H22V17H19M6 8V3H18V8M6 14H18V21H6ZM17 11H18"/></svg><span>列印 / PDF</span></button>
-        <a class="utility open" data-open="" href="https://guluchen.github.io/EasyQECC/" target="_blank" rel="noopener"><span>開啟工作區</span> ↗</a>
+        <a class="utility open" data-open="" href="https://guluchen.github.io/EasyQECC/classic.html" target="_blank" rel="noopener"><span>開啟工作區</span> ↗</a>
       </nav>
     </div>
   </header>
@@ -272,7 +272,7 @@ easyqecc-circuit memory \
           <a class="go" id="resourcesLaunch" hidden target="_blank" rel="noopener"></a>
           <a class="go" id="placementLaunch" hidden target="_blank" rel="noopener"></a>
           <a class="go" id="jointLaunch" hidden target="_blank" rel="noopener"></a>
-          <a class="go" id="launch" href="https://guluchen.github.io/EasyQECC/" target="_blank" rel="noopener"></a>
+          <a class="go" id="launch" href="https://guluchen.github.io/EasyQECC/classic.html" target="_blank" rel="noopener"></a>
           <div class="next"></div>
         </div>
         <p class="jump" id="help"></p>
@@ -302,7 +302,8 @@ easyqecc-circuit memory \
     let en = url.searchParams.get("lang") === "en";
     const tr = (zh, english) => en ? english : zh;
     const base = location.protocol === "file:" ? "https://guluchen.github.io/EasyQECC/" : new URL("./", location.href).href;
-    const link = query => new URL(query, base).href;
+    const classic = new URL("classic.html", base);
+    const link = query => new URL(query, classic).href;
     const elt = (tag, text, to) => {
       const item = document.createElement(tag);
       if (text) item.textContent = text;
