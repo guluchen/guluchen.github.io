@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { Cadical, createModule } from "../EasyQECC/vendor/cadical-wasm/index.js";
 import {
   hardware, readMatrix, bridgeBounds, fitsBridgeBudget, checkLayout, compactLayout, searchGroups, solveBridge,
+  bridgeSatSearch,
 } from "../EasyQECC/bridge-placement.js";
 import { bridgeCandidates, findBridgePcm } from "../EasyQECC/bridge-auto.js";
 import { decodeBridge, profileLayout } from "../EasyQECC/bridge-profile.js";
@@ -312,6 +313,41 @@ for (const limit of [1, 2]) {
   console.log("Cap", limit, "exhaustive histories", leaves, "max probes", depth);
 }
 
+// Trigger the real CaDiCaL terminator only after it has learned clauses.
+// A second solve must finish the same native instance without adding CNF.
+const square = hardware(json("graphs/grid-6x6"));
+for (const [id, sharing, expected] of [["8-2-3", 3, "found"], ["12-3-3-s", 0, "none"]]) {
+  const pcm = matrix(id);
+  const req = { ...base, distinct_ancilla: !sharing, max_shared_ancilla: sharing };
+  let now = 0, learned = 0, clauses = 0, native;
+  const search = bridgeSatSearch(square, req, bridgeBounds(square, req), () => {
+    assert.equal(native, undefined);
+    native = createSolver();
+    const add = native.addClause.bind(native);
+    native.addClause = row => { clauses++; add(row); };
+    native.setLearn(16, () => { if (++learned === 12) now = 100; });
+    return native;
+  });
+  try {
+    performance.now = () => now;
+    assert.equal(search.solve(pcm, 100).status, "timeout");
+    delete performance.now;
+    assert(learned >= 12);
+    assert.equal(native.disposed, false);
+    const count = clauses;
+    const out = search.solve(pcm, performance.now() + 15000);
+    assert.equal(out.status, expected);
+    if (out.layout) checkLayout(square, pcm, req, out.layout);
+    assert.equal(search.stats.resumed, 1);
+    assert.equal(clauses, count);
+    assert(native.disposed);
+  } finally {
+    delete performance.now;
+    search.dispose();
+  }
+}
+console.log("Resumed live CaDiCaL after learning clauses, verified SAT and UNSAT.");
+
 // Exercise the overall ranking contract, independent of WASM runtime speed.
 // Simulate a short per-code slice expiring, then either time out globally
 // or finish proving that every higher-ranked code was infeasible.
@@ -330,12 +366,17 @@ try {
   };
   for (const finish of [true, false]) {
     const events = [];
-    let calls = 0;
+    let calls = 0, created = 0, disposed = 0;
     const res = await findBridgePcm(g, { ...base, el: g.el, timeout_secs: 3 }, {
       assetVersion: "test", report: e => events.push(e), planar: false, auto: true,
       createSolver: () => ({
-        setTerminate() {}, addClause() {}, dispose() {},
+        id: ++created,
+        setTerminate(check) { this.expired = check; },
+        addClause() { assert.equal(calls, 0); },
+        dispose() { disposed++; },
         solve() {
+          assert.equal(this.id, 1);
+          assert.equal(this.expired(), false);
           if (++calls === 1) { now += 701; return "unknown"; }
           if (finish) return "unsatisfiable";
           now += 5000;
@@ -349,7 +390,72 @@ try {
     assert.equal(events.filter(e => e.type === "incumbent").length, 1);
     assert.match(res.message, finish ? /Best placeable/ : /Optimality is not proven/);
     assert.equal(calls, 2);
+    assert.equal(created, 1);
+    assert.equal(disposed, 1);
+    assert.equal(res.params.bridge_sat.resumed, 1);
   }
+  // A partial CNF is unusable. An uncached or discarded solver must
+  // start from scratch, never from the paused state of another PCM.
+  const a = matrix("8-2-3"), b = matrix("8-3-3"), c = matrix("9-3-3");
+  const native = [];
+  const pool = bridgeSatSearch(hw, base, bounds, () => {
+    const solver = {
+      calls: 0, adds: 0, disposed: false,
+      setTerminate(check) { this.expired = check; },
+      addClause() {
+        assert.equal(this.calls, 0);
+        if (++this.adds === 1 && native.length === 1) now += 2;
+      },
+      solve() {
+        assert(!this.disposed && !this.expired());
+        this.calls++;
+        now += 2;
+        return "unknown";
+      },
+      dispose() { assert(!this.disposed); this.disposed = true; },
+    };
+    native.push(solver);
+    return solver;
+  }, 32768);
+  try {
+    const timeout = pcm => assert.equal(pool.solve(pcm, now + 1).status, "timeout");
+    timeout(a);
+    assert.equal(native[0].calls, 0);
+    assert(native[0].disposed);
+    timeout(a); timeout(b); timeout(c);
+    assert.deepEqual(native.map(s => s.disposed), [true, false, false, true]);
+    pool.prune(new Set([a]));
+    assert(native[2].disposed);
+    timeout(a); timeout(b);
+    assert.deepEqual(native.map(s => s.calls), [0, 2, 1, 1, 1]);
+    assert.equal(pool.stats.incomplete, 1);
+    assert.equal(pool.stats.uncached, 1);
+    assert.equal(pool.stats.resumed, 1);
+    // A larger paused solver can be replaced by a smaller one. Its PCM
+    // remains eligible and is re-encoded if tried again.
+    pool.prune(new Set());
+    const big = matrix("23-3-3");
+    timeout(big);
+    const firstBig = native.at(-1);
+    assert(!firstBig.disposed);
+    timeout(c);
+    assert(firstBig.disposed);
+    assert.equal(pool.stats.evicted, 1);
+    timeout(big);
+    assert.notEqual(native.at(-1), firstBig);
+    assert.equal(native.at(-1).adds, firstBig.adds);
+  } finally {
+    pool.dispose();
+    assert(native.every(s => s.disposed));
+  }
+  let released = 0;
+  const broken = bridgeSatSearch(hw, base, bounds, () => ({
+    setTerminate() {}, addClause() {}, solve() { throw Error("solver exception"); },
+    dispose() { released++; },
+  }));
+  assert.throws(() => broken.solve(a, now + 1), /solver exception/);
+  broken.dispose();
+  assert.equal(released, 1);
   delete performance.now;
   globalThis.fetch = (_, { signal }) => new Promise((resolve, reject) => {
     signal.addEventListener("abort", () => reject(new Error("timed out")), { once: true });
