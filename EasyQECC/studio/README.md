@@ -60,6 +60,30 @@ node EasyQECC/studio/analyze.mjs grouped.json --model si1000 --p 0.001 --shots 1
 
 Supply a trusted **Circuit JSON** or **Report** to preserve its exact input schedule. You may also pass `--align` to `analyze.mjs` directly. A repeated `--align` keeps the original `plan.alignment.before` and `after` comparison. Old analysis and distance results are discarded. `schedule.mjs --help` lists protocol and strategy choices. Specifying either, or selecting a ranked placement with `--solution 1`, rebuilds a schedule. Adaptive Flag-Bridge uses its own decoder, so omit `--decoder` for that experiment.
 
+## Download OpenQASM
+
+After **Plan circuit**, open **OpenQASM** next to **Circuit JSON**. Choose a download directly, without running a distance test.
+
+| Download | Included operations |
+| --- | --- |
+| **Encoding → OpenQASM → X memory** or **Z memory** | Input preparation for that logical basis, including any verification or projection. Ideal preparation may use nonlocal gates. |
+| **Extraction → OpenQASM → Extraction only** | All rounds in the displayed schedule. Supply prepared data on entry and read the syndrome and flag bits on exit. |
+| **Extraction → OpenQASM → X memory** or **Z memory** | The complete fixed experiment for that basis, including preparation, extraction in the selected gate set and final data measurements. |
+
+The default is OpenQASM 3.0. Fixed circuits also support 2.0. For **Adaptive Flag-Bridge**, export the 3.0 extraction circuit. On the first nonzero syndrome or flag the scan stops and a full retry runs once. Each register corresponds to a check. Bit 0 is the syndrome, followed by its bridge and flag bits. Ignore unvisited registers. Use the triggering flags and retry syndromes with the external decoder. The ideal recovery used for scoring is outside the circuit.
+
+Wire indices match the internal site indices. Comments identify hardware labels when they differ. Measurement bits follow acquisition order in fixed circuits. OpenQASM 2.0 uses individual one-bit registers for circuits with feedback. Frame updates become explicit Pauli gates. Barriers separate layers without specifying duration. Running these extra gates on hardware may add latency and errors.
+
+Use the paired Stim download for simulated noise. The .qasm comments identify verifier acceptance conditions and detector and logical parities when applicable. Apply postselection and decoding externally. The full memory files already include their preparation.
+
+To regenerate a file from **Circuit JSON** or a saved **Report** in the [web checkout](#run-a-search-locally), run one of the following commands.
+
+```sh
+node EasyQECC/studio/qasm.mjs circuit.json > extraction.qasm
+node EasyQECC/studio/qasm.mjs circuit.json --encoding X > input-X.qasm
+node EasyQECC/studio/qasm.mjs circuit.json --memory Z --version 2 > memory-Z.qasm
+```
+
 ## Local distance
 
 **Encoding** displays `[[n, k, d]]` as soon as the PCM is available. The data count is n, the logical count is k = n − rank(H), and d is the code distance. A synthesized code reuses its exact Pauli search result. Built-in codes and the PCM library supply known distances. A custom PCM or saved placement gets a background check with [DistQLDPC2 at 2d3b2ac](./cc/NOTICE) when you enter Encoding. The UI keeps working during this check. A reported distance in an imported file or a requested minimum is never sufficient evidence.

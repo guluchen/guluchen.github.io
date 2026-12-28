@@ -13,8 +13,8 @@
     }
   </script>
   <link rel="icon" href="./studio/mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./studio/studio.css?v=graphfit1">
-  <script type="module" src="./studio/app.js?v=projection1"></script>
+  <link rel="stylesheet" href="./studio/studio.css?v=qasm1">
+  <script type="module" src="./studio/app.js?v=qasm1"></script>
 </head>
 <body>
   <header class="mast"><div class="wrap top">
@@ -348,7 +348,10 @@
         </section>
         <section class="panel" id="timeline" hidden>
           <div class="panel-head"><h2>Extraction circuit</h2>
-            <button class="plain" id="savePlan"><span data-icon="download"></span>Circuit JSON</button>
+            <div class="circuit-exports">
+              <button class="plain" id="savePlan"><span data-icon="download"></span>Circuit JSON</button>
+              <button class="plain" id="planQasm" aria-haspopup="dialog" aria-controls="qasmDialog"><span data-icon="download"></span>OpenQASM</button>
+            </div>
           </div>
           <div id="planStats" class="metrics"></div>
           <div id="alignment" aria-live="polite" hidden></div>
@@ -419,7 +422,10 @@
               <span class="legend-item"><i class="dot data"></i>Data</span>
               <span class="legend-item"><i class="dot bridge"></i>Temporary</span>
             </div>
-            <button class="mini" id="inspectEncoder" aria-expanded="false" aria-controls="encoderPreview">View gates</button>
+            <div class="circuit-exports">
+              <button class="mini" id="inspectEncoder" aria-expanded="false" aria-controls="encoderPreview">View gates</button>
+              <button class="plain" id="inputQasm" aria-haspopup="dialog" aria-controls="qasmDialog"><span data-icon="download"></span>OpenQASM</button>
+            </div>
           </div>
           <div id="projectionInfo" hidden></div>
           <div id="encodingDiagram" hidden>
@@ -483,6 +489,34 @@
     </div>
     <footer><span id="footnote">Runs locally in your browser</span><a href="./classic.html">Classic workspace <span data-icon="arrow"></span></a></footer>
   </main>
+  <dialog id="qasmDialog" aria-labelledby="qasmTitle">
+    <div class="panel-head">
+      <h2 id="qasmTitle">Download OpenQASM</h2>
+      <button class="square close" aria-label="Close downloads"><span data-icon="close"></span></button>
+    </div>
+    <div class="dialog-body stack">
+      <div class="line">
+        <strong>Version</strong>
+        <div class="tabs" role="group" aria-label="OpenQASM version">
+          <button id="qasm3" aria-pressed="true">3.0</button>
+          <button id="qasm2" aria-pressed="false">2.0</button>
+        </div>
+      </div>
+      <div id="qasmSchedule">
+        <button class="secondary" id="qasmExtraction"><span data-icon="download"></span>Extraction only</button>
+        <small id="qasmScheduleInfo"></small>
+      </div>
+      <div id="qasmPair">
+        <strong id="qasmScope"></strong>
+        <small id="qasmScopeInfo"></small>
+        <div class="button-row">
+          <button id="qasmX" class="secondary"><span data-icon="download"></span>X memory</button>
+          <button id="qasmZ" class="secondary"><span data-icon="download"></span>Z memory</button>
+        </div>
+      </div>
+      <small class="qasm-note">The .qasm file preserves any measurements and feedback as circuit operations. Apply decoding and postselection separately. Use Stim for simulated noise.</small>
+    </div>
+  </dialog>
   <dialog id="guide" aria-labelledby="guideTitle">
     <div class="panel-head"><h2 id="guideTitle">Working with EasyQECC</h2>
       <button class="square close" aria-label="Close guide"><span data-icon="close"></span></button></div>
@@ -504,6 +538,8 @@
       <p>Hardware-aware encoding routes the preparation gates on the selected graph and counts resets, interactions and waiting errors. A single fault can flip the logical value. Choose one or two verification passes to check each logical observable before starting extraction. For two passes, the compiler tries equivalent observables that detect ambiguous encoding faults without adding two-qubit gates. This test requires a known input. The fault screen cannot certify the full circuit.</p>
       <p>For postselection, keep an attempt only if every verifier bit is zero. The preview predicts the acceptance probability from the noise model for up to 18 bits. Larger checks use the measured fraction in Analysis. The expected number of preparations per accepted input is 1 divided by the acceptance probability. Each attempt completes all passes. The estimate excludes classical feedback delay.</p>
       <h3>3 &nbsp; Syndrome extraction</h3>
+      <p><b>OpenQASM</b> next to Circuit JSON exports the displayed schedule for every round. Supply the prepared data before running this circuit. For a complete experiment, download X memory or Z memory from the same menu. The OpenQASM button in Encoding exports only the preparation.</p>
+      <p>OpenQASM 3.0 supports the adaptive second sweep. Fixed schedules also support 2.0. Barriers mark layer boundaries. Frame updates appear as Pauli gates controlled by measurement bits. The file comments identify hardware sites, verification bits and output parities where applicable. Keep the Stim files for timing and noise analysis.</p>
       <p>After <b>Plan circuit</b>, choose <b>Compute circuit distance</b> to test both complementary readouts. Each distance counts the fewest physical faults that flip a logical result without triggering a detector. This includes noisy preparation, verification and final readout. Changing the input, circuit or noise clears these results.</p>
       <p>For <b>Flag-Bridge · adaptive</b>, choose <b>Compute both metrics</b>. Circuit distance counts faults that cause an undetected logical error. Minimum decoder-failure weight counts faults that defeat the lookup table, even when an alarm triggers a second sweep. Both tests and adaptive LER use an ideal encoded input and ideal recovery. Choose Ideal encoded state or keep the default Product state to enable this protocol.</p>
       <p>The PCM, data sites and syndrome roots stay fixed. Plan a circuit, then scroll through the actual gate layers. Basic and Boris offer three-round schedules. The routed protocols follow the contacts selected by SAT. Only compatible choices are available.</p>
