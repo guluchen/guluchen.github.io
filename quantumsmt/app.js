@@ -119,7 +119,7 @@ function describe(){
   $('comparison').hidden=!current.generate||!original;
   $('scale-link').querySelector('span').textContent=current.ref?'Algorithms':'Paper examples';
   $('question').textContent=original?current.question+(current.note?' '+current.note:''):triple?'Select QPF for the verification condition or ANF for its additive form.':'Run either backend on the edited QPF and constraint.';
-  $('tip').innerHTML=original?'<strong>Try it</strong> '+esc(current.tip)+
+  $('tip').innerHTML=current.benchmarkCase?'This copy is editable. <a href="./benchmarks/?case='+encodeURIComponent(current.benchmarkCase)+'" target="_blank" rel="noopener">View the original benchmark and native results</a>.':original?'<strong>Try it</strong> '+esc(current.tip)+
     ' <button class="textbtn" data-action="apply">Apply &amp; run'+icon('right')+'</button>':
     'Both inputs are kept in this tab for each example and size. <button class="textbtn" data-action="reset">Restore original'+icon('reset')+'</button>';
   $('copy-sigma').disabled=$('save-sigma').disabled=!sigma.value.trim();
@@ -198,7 +198,7 @@ function shareURL(withText){
   if(usesN())url.searchParams.set('n',current.n);
   // Keep the original worker identifier and accept existing shared links.
   if(backend==='matrix')url.searchParams.set('backend','explicit');
-  url.hash=withText?new URLSearchParams({q:source.value,s:sigma.value,e:current.id}).toString():current.id;
+  url.hash=withText||current.benchmarkCase?new URLSearchParams({q:source.value,s:sigma.value,e:current.id}).toString():current.id;
   return url;
 }
 function syncURL(){
@@ -210,6 +210,19 @@ function readURL(){
   const hash=url.hash.slice(1);
   const input=hash.startsWith('q=')?new URLSearchParams(hash):null;
   const id=input?input.get('e'):(hash||'bell');
+  // Keep an imported formula out of the paper and algorithm example groups.
+  const benchmarkCase=input&&/^benchmark-([a-z0-9-]{1,80})$/.exec(id)?.[1];
+  if(benchmarkCase&&!samples.some(s=>s.id===id)){
+    samples.push({id,benchmarkCase,name:benchmarkCase,code:input.get('q'),sigma:input.get('s')??'',
+      question:'Run the imported QPF and its classical constraint, or edit them to test a variation.'});
+    let group=select.querySelector('optgroup[data-benchmarks]');
+    if(!group){
+      group=document.createElement('optgroup');
+      group.dataset.benchmarks='';group.label='Imported benchmarks';
+      select.append(group);
+    }
+    group.append(new Option(benchmarkCase,id));
+  }
   const i=samples.findIndex(s=>s.id===id);
   const index=i===-1?samples.findIndex(s=>s.id==='bell'):i;
   const s=samples[index];
