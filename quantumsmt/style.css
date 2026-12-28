@@ -419,6 +419,12 @@ dialog::backdrop{background:#0c232a77}
 #backend button span{font-size:11.5px;letter-spacing:.05px;font-variant-numeric:tabular-nums}
 #backend button strong{font-weight:650}
 #backend button[aria-pressed=true] strong:before{content:"";display:inline-block;vertical-align:2px;width:6px;height:6px;border-radius:50%;background:#93f0c6;margin-right:7px}
+#ordering{display:flex;align-items:center;flex:none;gap:4px;padding:6px 17px;background:#102629;border-bottom:1px solid #2d4648;color:#c4d8d5;font-size:12.5px}
+#order-label{margin-right:auto}
+#ordering button{font-size:12.5px;min-height:30px;min-width:66px;padding:4px 12px;border-radius:6px;border:1px solid transparent;font-weight:560}
+#ordering button:hover:not(:disabled){background:#25474a}
+#ordering button[aria-pressed=true]{color:#a3f2ce;background:#1c4943;border-color:#488679}
+@media(max-width:590px){#ordering{padding:5px 12px}#ordering button{min-height:34px}}
 #sweep{flex:none;margin:0;padding-top:9px;border-top:1px solid #375052;position:relative;font-size:12px}
 .sweep-head,.sweep-head button{display:flex;align-items:center}
 .sweep-head{justify-content:space-between;margin:0 5px 4px;font-size:12.5px;line-height:1.4}

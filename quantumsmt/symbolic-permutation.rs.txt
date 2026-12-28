@@ -1,0 +1,171 @@
+//! Exact site permutation of a shared series. A site includes the physical
+//! digit, the corresponding color digit, and all of its selector digits.
+//! Transform Cat by tensoring disjoint supports at their new locations.
+//! Transform Union by linearity. Neither step enumerates words or columns.
+use super::{Arena, Edge, Id, Node, Res, ZERO, sites::Layout};
+use std::{collections::HashMap, rc::Rc};
+
+// Each source subtree maps inside this smallest aligned target interval.
+// The position is in sites, while height includes the within-site digits.
+#[derive(Clone, Copy, Default)]
+struct Region {
+    first: usize,
+    height: u8,
+    aligned: bool,
+}
+
+struct Move<'a> {
+    src: &'a Arena,
+    dst: Arena,
+    stride: u8,
+    target: Vec<Region>,
+    copied: HashMap<Id, Id>,
+    moved: HashMap<(Id, usize), Edge>,
+}
+
+impl Arena {
+    pub(crate) fn permute<const N: usize>(
+        &self,
+        l: Layout,
+        dest: &[usize],
+        mut roots: [Edge; N],
+    ) -> Res<(Self, [Edge; N])> {
+        let width = l.n.next_power_of_two();
+        let mut target = vec![Region::default(); 2 * width];
+        for (i, t) in target[width..].iter_mut().enumerate() {
+            *t = Region {
+                first: dest[i],
+                height: l.stride,
+                aligned: true,
+            };
+        }
+        for k in (1..width).rev() {
+            let a = target[2 * k];
+            let b = target[2 * k + 1];
+            let differing = a.first ^ b.first;
+            let bits = (usize::BITS - differing.leading_zeros()) as u8;
+            let height = (bits + l.stride).max(a.height).max(b.height);
+            let first = a.first & (usize::MAX << (height - l.stride));
+            let aligned = a.aligned
+                && b.aligned
+                && a.first == first
+                && a.height == b.height
+                && a.height + 1 == height
+                && a.first < b.first;
+            target[k] = Region {
+                first,
+                height,
+                aligned,
+            };
+        }
+        let mut dst = Arena {
+            // Scalar IDs remain valid, including symbolic Z3 expressions.
+            scalars: self.scalars.clone(),
+            pivot_bits: self.pivot_bits,
+            weights: self.weights.clone(),
+            phase: self.phase.clone(),
+            synchronized: self.synchronized,
+            products: self.products,
+            probes: self.probes,
+            nodes: vec![Node::Zero],
+            heights: vec![0],
+            ..Arena::default()
+        };
+        dst.blank(l.height)?;
+        let mut p = Move {
+            src: self,
+            dst,
+            stride: l.stride,
+            target,
+            copied: HashMap::new(),
+            moved: HashMap::new(),
+        };
+        for root in &mut roots {
+            let edge = p.visit(root.id, 1)?;
+            *root = p.dst.scale(edge, root.w)?;
+        }
+        p.dst
+            .compact_if_needed(&mut roots.iter_mut().collect::<Vec<_>>())?;
+        Ok((p.dst, roots))
+    }
+}
+impl Move<'_> {
+    // Entire unchanged blocks can be imported once, wherever they occur.
+    fn copy(&mut self, id: Id) -> Res<Id> {
+        if let Some(&v) = self.copied.get(&id) {
+            return Ok(v);
+        }
+        let node = match self.src.node(id) {
+            Node::Cat(a, b) => Node::Cat(self.copy(a)?, self.copy(b)?),
+            Node::Union(mut edges) => {
+                for e in Rc::make_mut(&mut edges) {
+                    e.id = self.copy(e.id)?;
+                }
+                Rc::make_mut(&mut edges).sort_unstable();
+                Node::Union(edges)
+            }
+            x => x,
+        };
+        let out = self.dst.add_node(self.src.height(id), node)?.id;
+        self.copied.insert(id, out);
+        Ok(out)
+    }
+    fn pad(&mut self, mut e: Edge, r: Region, height: u8) -> Res<Edge> {
+        for h in r.height..height {
+            let blank = self.dst.blank(h)?;
+            e = if r.first >> (h - self.stride) & 1 == 0 {
+                self.dst.cat(e, blank)?
+            } else {
+                self.dst.cat(blank, e)?
+            };
+        }
+        Ok(e)
+    }
+    fn visit(&mut self, id: Id, k: usize) -> Res<Edge> {
+        if id == 0 {
+            return Ok(ZERO);
+        }
+        let r = self.target[k];
+        if self.src.is_blank(id) {
+            return self.dst.blank(r.height);
+        }
+        if r.aligned {
+            return Ok(Edge::unit(self.copy(id)?));
+        }
+        if let Some(&v) = self.moved.get(&(id, k)) {
+            return Ok(v);
+        }
+        let out = match self.src.node(id) {
+            Node::Cat(x, y) => {
+                let a = self.visit(x, 2 * k)?;
+                let b = self.visit(y, 2 * k + 1)?;
+                let left = self.target[2 * k];
+                let right = self.target[2 * k + 1];
+                if left.height < r.height && right.height < r.height {
+                    let a = self.pad(a, left, r.height - 1)?;
+                    let b = self.pad(b, right, r.height - 1)?;
+                    if left.first < right.first {
+                        self.dst.cat(a, b)?
+                    } else {
+                        self.dst.cat(b, a)?
+                    }
+                } else {
+                    let a = self.pad(a, left, r.height)?;
+                    let b = self.pad(b, right, r.height)?;
+                    self.dst.tensor(a, b)?
+                }
+            }
+            Node::Union(es) => {
+                let mut sum = Vec::with_capacity(es.len());
+                for e in es.iter() {
+                    let v = self.visit(e.id, k)?;
+                    sum.push(self.dst.scale(v, e.w)?);
+                }
+                self.dst.sum(sum)?
+            }
+            _ => return Err("Expected a complete qubit block.".into()),
+        };
+        self.moved.insert((id, k), out);
+        Ok(out)
+    }
+}

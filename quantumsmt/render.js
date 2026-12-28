@@ -1,4 +1,4 @@
-import {gateRows} from './unfold.js?v=ex2';
+import {gateRows} from './unfold.js?v=ord1';
 // No expression is evaluated in JavaScript. These routines typeset the
 // exact data returned by the Rust solver and round chart labels only.
 export const esc=x=>String(x).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -126,6 +126,10 @@ export function overview(r) {
     const pos=/^(?:Σ )?(\d+):(\d+):/.exec(r.message||'');
     return '<div class="notice">'+statusBadge(r.status,err?'warn':'neutral')+'<h3>'+(
       err?(r.field==='sigma'?'Check the constraint Σ':r.field==='program'?'Check the Hoare triple':'Check the formula C'):r.status==='LIMIT'?'Resource limit':r.status==='TIMEOUT'?'Time limit reached':r.interrupted?'Execution interrupted':'No conclusion')+'</h3><pre class="error-msg">'+esc(r.message||'The solver returned no reason.')+'</pre>'+
+      (r.completed!=null?'<p class="note">Completed '+r.completed.toLocaleString('en-US')+' of '+r.declared.toLocaleString('en-US')+' applications. No verdict was inferred.</p>':'')+
+      (r.application?'<p class="note">Stopped at application '+(r.completed+1).toLocaleString('en-US')+' in reverse order · <code>'+esc(r.application)+'</code></p>':'')+
+      (r.lastJ?'<p class="note">At the last recorded update, J used '+r.lastJ.nodes.toLocaleString('en-US')+' reachable nodes and '+r.lastJ.arcs.toLocaleString('en-US')+' transitions.</p>':'')+
+      orderingNote(r.ordering)+
       (r.triple&&r.status==='LIMIT'?'<button class="secondary" data-action="desugar">View QPF</button>':'')+
       (r.interrupted?'<button class="secondary" data-action="retry">Restart &amp; run</button>':r.backend==='matrix'&&['LIMIT','TIMEOUT'].includes(r.status)?'<button class="secondary" data-engine="swta">Run SWTA / WFA</button>':'')+
       (pos?'<button class="secondary" data-error="'+pos[1]+','+pos[2]+'">'+'Go to line '+pos[1]+''+'</button> ':'')+
@@ -203,6 +207,27 @@ export function treeTrace(a){
     (block?'<p class="note">PosDir checks '+block.blocks.toLocaleString('en-US')+' distinct nonzero residual block'+(block.blocks===1?'':'s')+' of T. Blocks with identical entries or a common known positive scale share one check. Schur elimination acts on the remaining coupled bits.</p>':'')+
     '<p class="caption">The Matrices tab samples the completed automata after solving.</p></section>';
 }
+function orderingNote(ordering){
+  if(!ordering)return '';
+  const label='<p class="note"><strong>Qubit order</strong> · ';
+  if(ordering.policy==='fixed')return label+'Fixed. Storage follows the original logical order.</p>';
+  if(ordering.policy==='static'&&!ordering.changes)
+    return label+'Static. The solver kept the original order for this input.</p>';
+  if(!ordering.changes)return '';
+  const names={'morton':'Morton order','morton-aligned':'Morton order with aligned blocks',
+    'numeric':'numeric order','matching':'frequent pairs','bandwidth':'Cuthill–McKee order'};
+  const events=ordering.events?.filter(e=>e.outcome==='applied')??[];
+  const initial=events.find(e=>e.phase==='initial');
+  const changes=events.filter(e=>e.phase==='live');
+  const count=ordering.changes-(initial?1:0);
+  const method=initial?(ordering.policy==='static'?'Static. Storage uses ':'Initial layout uses ')+esc(names[initial.method]??initial.method)+'. ':'';
+  const during=count?count+' layout change'+(count===1?'':'s')+' during verification. ':'';
+  const details=changes.slice(0,8).map(e=>'After update '+e.step.toLocaleString('en-US')+
+    ', J went from '+e.beforeJ[0].toLocaleString('en-US')+' to '+e.candidateJ[0].toLocaleString('en-US')+' nodes.').join(' ');
+  return label+method+during+
+    'Only the storage positions change. Gate order and displayed basis labels stay the same.</p>'+
+    (details?'<p class="caption">'+details+'</p>':'');
+}
 function gateHistory(g){
   const count=g.tape?.count??g.history?.length;
   if(!count)return '';
@@ -245,7 +270,7 @@ export function trace(r){
     (g.fixedIdentity?'<p class="note">The identity part of I − P is unchanged by a unitary. The trace follows P. Both parts enter the additive normal form.</p>':'')+
     (g.identityUpdates?'<p class="note">'+g.identityUpdates.toLocaleString('en-US')+' gates acted only on independent identity factors. Each update used U† I U = I.</p>':'')+
     (g.invariantPhases?'<p class="note">For '+g.invariantPhases.toLocaleString('en-US')+' fine rotations the solver proved that R_z leaves the current predicate unchanged. It used no angle approximation.</p>':'')+
-    gateHistory(g):'';
+    orderingNote(g.ordering)+gateHistory(g):'';
   const condition='<div class="trace-sigma"><b>Σ</b><code>'+esc(r.sigma?.trim()||'⊤')+'</code></div>';
   return opening+condition+gates+constructionLink(r)+treeTrace(r.automata)+trialsHTML(r);
 }
@@ -362,9 +387,11 @@ export function credits(){
     '<p>'+'This independent demonstration uses Rust and Z3 4.16.0 compiled to WebAssembly. It implements the §6.2 approach for a bounded set of gates, polynomial weights and real constraints. The circuit examples and interface are specific to this demo.'+'</p>'+
     '<h3>SWTA-based algorithms</h3><p><strong><a href="https://guluchen.github.io/" target="_blank" rel="noopener">Prof. Yu-Fang Chen</a></strong><br>Institute of Information Science, Academia Sinica</p><p>Synchronized weighted tree automata (SWTA) were introduced by Parosh Aziz Abdulla, Yu-Fang Chen, Michal Hečko, Lukáš Holík, Ondřej Lengál, Jyun-Ao Lin and Ramanathan S. Thinniyam in <a href="https://arxiv.org/abs/2511.19897" target="_blank" rel="noopener">Parameterized Verification of Quantum Circuits</a>. This demo combines a restricted SWTA representation with the Gram reduction from Prof. Ying’s QSMT algorithm. The combination is an independent experiment.</p>'+
     '<p>The implementation follows the fixed-register QSMT procedure in §6.2 for open and closed problems. It uses Figure 2 for Factor and Figure 4 for the positive-direction test. It supports a fragment of the draft. SWTA / WFA and Explicit use the same §3 parser. Long chains send the same §3 applications to Rust in batches, with Σ separate.</p>'+
-    '<p>Structural sharing is inspired by the bottom-up reduction in <a href="https://github.com/fmlab-iis/AutoQ/blob/136e24a373001cd163e6a5342b0e9ba51b44b363/src/reduce.cc" target="_blank" rel="noopener">AutoQ</a>. The weighted rules and path combination in this demo are an independent implementation.</p>'+
+    '<h3>Qubit order</h3><p><strong>Static</strong> chooses storage positions once before verification. The solver looks at which qubits interact and tries to keep them close in the tree. Long circuits use a bounded preview. The original order may be retained. <strong>Fixed</strong> keeps the original order throughout. Both settings preserve the circuit order, assertions and basis labels. Explicit uses its own storage.</p>'+
+    '<p><a href="./symbolic-ordering.rs.txt?v=ord1" target="_blank" rel="noopener">Order selection</a> · <a href="./symbolic-permutation.rs.txt?v=ord1" target="_blank" rel="noopener">Permutation</a> · <a href="./chain-reorder.rs.txt?v=ord1" target="_blank" rel="noopener">Stream initialization</a></p>'+
+    '<p>Structural sharing draws on <a href="https://github.com/fmlab-iis/AutoQ/blob/136e24a373001cd163e6a5342b0e9ba51b44b363/src/reduce.cc" target="_blank" rel="noopener">AutoQ’s bottom-up reduction</a> and its <a href="https://github.com/guluchen/AutoQ/blob/ccca5bc0ddcb716cae2758acfcfadab055e84094/src/weighted.cc#L436-L446" target="_blank" rel="noopener">weighted subtree normalization</a>. For exact weights, the solver can move a common scale onto the incoming edge. Proportional subtrees with identical successors then share storage. The solver keeps all amplitudes and phases. It does not guarantee a minimum number of states.</p>'+
     '<h3>Algorithm references</h3><p><a href="https://arxiv.org/abs/quant-ph/9605043" target="_blank" rel="noopener">Grover’s search</a> · <a href="https://arxiv.org/abs/quant-ph/9708016" target="_blank" rel="noopener">Deutsch–Jozsa and Bernstein–Vazirani</a> · <a href="https://quantum.cloud.ibm.com/docs/en/api/qiskit/qiskit.circuit.library.QFTGate" target="_blank" rel="noopener">QFT</a> · <a href="https://arxiv.org/abs/1304.3061" target="_blank" rel="noopener">VQE</a> · <a href="https://arxiv.org/abs/0811.3171" target="_blank" rel="noopener">HHL</a> · <a href="https://arxiv.org/abs/quant-ph/0508139" target="_blank" rel="noopener">Hamiltonian simulation</a></p><p>The examples cover particular circuits, fixed ansatz parameters and an HHL success filter with n − 1 ancillas. Each check establishes only the property written in the editor.</p>'+
-    '<h3>Rust source in this build</h3><p><a href="./qsmt.rs.txt?v=ex2" target="_blank" rel="noopener">QSMT</a> · <a href="./section3-read.rs.txt?v=ex2" target="_blank" rel="noopener">QPF</a> · <a href="./parser.rs.txt?v=ex2" target="_blank" rel="noopener">Σ</a> · <a href="./symbolic-gates.rs.txt?v=ex2" target="_blank" rel="noopener">Gate traversal</a> · <a href="./stream.rs.txt?v=ex2" target="_blank" rel="noopener">QPF stream</a> · <a href="./chain.rs.txt?v=ex2" target="_blank" rel="noopener">Incremental application</a> · <a href="./chain-product.rs.txt?v=ex2" target="_blank" rel="noopener">Product rules</a> · <a href="./chain-parity.rs.txt?v=ex2" target="_blank" rel="noopener">Parity rules</a> · <a href="./symbolic.rs.txt?v=ex2" target="_blank" rel="noopener">ANF to GDG</a> · <a href="./series.rs.txt?v=ex2" target="_blank" rel="noopener">SWTA and WFA</a> · <a href="./symbolic-decision.rs.txt?v=ex2" target="_blank" rel="noopener">PosDir</a> · <a href="./browser.rs.txt?v=ex2" target="_blank" rel="noopener">Explicit</a> · <a href="./gates.rs.txt?v=ex2" target="_blank" rel="noopener">Gate matrices</a></p>'+
-    '<p>The <a href="./unfold.js?v=ex2" target="_blank" rel="noopener">program translator</a> unfolds the program locally. The solver runs in a WebAssembly worker. Share links include the editor text and Σ after the # sign. Anyone who receives the link can read them.</p>'+
+    '<h3>Rust source in this build</h3><p><a href="./qsmt.rs.txt?v=ord1" target="_blank" rel="noopener">QSMT</a> · <a href="./section3-read.rs.txt?v=ord1" target="_blank" rel="noopener">QPF</a> · <a href="./parser.rs.txt?v=ord1" target="_blank" rel="noopener">Σ</a> · <a href="./symbolic-gates.rs.txt?v=ord1" target="_blank" rel="noopener">Gate traversal</a> · <a href="./stream.rs.txt?v=ord1" target="_blank" rel="noopener">QPF stream</a> · <a href="./chain.rs.txt?v=ord1" target="_blank" rel="noopener">Incremental application</a> · <a href="./chain-product.rs.txt?v=ord1" target="_blank" rel="noopener">Product rules</a> · <a href="./chain-parity.rs.txt?v=ord1" target="_blank" rel="noopener">Parity rules</a> · <a href="./symbolic.rs.txt?v=ord1" target="_blank" rel="noopener">ANF to GDG</a> · <a href="./series.rs.txt?v=ord1" target="_blank" rel="noopener">SWTA and WFA</a> · <a href="./symbolic-decision.rs.txt?v=ord1" target="_blank" rel="noopener">PosDir</a> · <a href="./browser.rs.txt?v=ord1" target="_blank" rel="noopener">Explicit</a> · <a href="./gates.rs.txt?v=ord1" target="_blank" rel="noopener">Gate matrices</a></p>'+
+    '<p>The <a href="./unfold.js?v=ord1" target="_blank" rel="noopener">program translator</a> unfolds the program locally. The solver runs in a WebAssembly worker. Share links include the editor text and Σ after the # sign. Anyone who receives the link can read them.</p>'+
     '<p><a href="./notices.txt" target="_blank" rel="noopener">'+'Runtime licenses'+'</a> · <a href="./rust-notices.html" target="_blank" rel="noopener">'+'Rust notices'+'</a></p></div>';
 }

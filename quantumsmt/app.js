@@ -1,10 +1,10 @@
-import {compile,verificationPlan,csvChunks,isTriple} from './unfold.js?v=ex2';
-import {mountAnf} from './anf-view.js?v=ex2';
-import {showQpf,coreText} from './section3.js?v=ex2';
-import {mountWalkthrough} from './construction.js?v=ex2';
-import {samples,example,variation} from './cases.js?v=ex2';
-import {esc,icon,overview,trace,matrices,syntax,credits} from './render.js?v=ex2';
-import {request,cancel,loaded} from './engine.js?v=ex2';
+import {compile,verificationPlan,csvChunks,isTriple} from './unfold.js?v=ord1';
+import {mountAnf} from './anf-view.js?v=ord1';
+import {showQpf,coreText} from './section3.js?v=ord1';
+import {mountWalkthrough} from './construction.js?v=ord1';
+import {samples,example,variation} from './cases.js?v=ord1';
+import {esc,icon,overview,trace,matrices,syntax,credits} from './render.js?v=ord1';
+import {request,cancel,loaded} from './engine.js?v=ord1';
 
 const $=id=>document.getElementById(id);
 const source=$('source'),sigma=$('sigma'),select=$('examples'),nField=$('n');
@@ -14,7 +14,7 @@ const drafts=new Map(),lastSize=new Map(),times=new Map();
 let openAfterRun=null,exportJob=null,closeAnf;
 const firstAlgorithm=samples.findIndex(s=>!s.ref);
 const formatTime=ms=>ms>=1000?(ms/1000).toFixed(2)+' s':Math.max(1,Math.round(ms))+' ms';
-let current,selected,backend='swta',stage='',tab='result',key='T';
+let current,selected,backend='swta',ordering='static',stage='',tab='result',key='T';
 let last=null,lastMs=null,toastTimer,revision=0,benchmark=null,inspecting=false;
 const currentKey=()=>current.id+'-'+(current.n||0);
 const clean=()=>source.value===current.code&&sigma.value===current.sigma;
@@ -35,17 +35,17 @@ async function evaluate(method,pair,notify){
   }
   const stream={program:pair.code,n:pair.n};
   let reply;
-  if(plan.stream&&solving)reply=await request(method,'',pair.sigma,notify,stream);
+  if(plan.stream&&solving)reply=await request(method,'',pair.sigma,notify,stream,ordering);
   else if(plan.source==null){
     reply={ms:null,result:{backend:method,status:'LIMIT',triple:!plan.direct,preview:true,
       message:'The full formula exceeds the on-screen preview.'}};
   }else {
-    reply=await request(method,plan.source,pair.sigma,notify);
+    reply=await request(method,plan.source,pair.sigma,notify,null,ordering);
     if(solving&&!plan.direct&&reply.result.status==='LIMIT'&&
        /depth|nested|input limit|QPF|layers|parser/.test(reply.result.message||'')){
       // Deeply nested assertions can make even a short gate chain too
       // deep to read in a single pass. Read A, B and the gates separately.
-      reply=await request(method,'',pair.sigma,notify,stream);
+      reply=await request(method,'',pair.sigma,notify,stream,ordering);
     }
   }
   if(method==='syntax'&&reply.result.status==='LIMIT'&&(!plan.direct||plan.stream)){
@@ -198,6 +198,7 @@ function shareURL(withText){
   if(usesN())url.searchParams.set('n',current.n);
   // Keep the original worker identifier and accept existing shared links.
   if(backend==='matrix')url.searchParams.set('backend','explicit');
+  if(ordering==='fixed')url.searchParams.set('ordering','fixed');
   url.hash=withText?new URLSearchParams({q:source.value,s:sigma.value,e:current.id}).toString():current.id;
   return url;
 }
@@ -218,6 +219,7 @@ function readURL(){
   const invalid=raw!==null&&!validSize(s,n);
   const size=invalid?s.n:n;
   const method=['explicit','matrix'].includes(url.searchParams.get('backend'))?'matrix':'swta';
+  ordering=url.searchParams.get('ordering')==='fixed'?'fixed':'static';
   const shared=input?{code:input.get('q'),sigma:input.get('s')??''}:null;
   const viewAnf=url.searchParams.get('view')==='anf'&&!invalid&&(i>=0||!!input);
   const viewQpf=['qpf','desugar'].includes(url.searchParams.get('view'))&&!invalid&&!input&&i>=0;
@@ -287,7 +289,7 @@ nField.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();loadSize();}};
 $('run-size').onclick=loadSize;
 
 // A timing is usable only for the exact input pair and backend measured.
-function timeKey(s,method){return JSON.stringify([s.id??current.id,s.n??2,s.code,s.sigma,method]);}
+function timeKey(s,method){return JSON.stringify([s.id??current.id,s.n??2,s.code,s.sigma,method,method==='swta'?ordering:null]);}
 function record(s,method,reply){
   const {result,ms}=reply;
   if(result.status!=='CANCELLED'){
@@ -306,6 +308,11 @@ function controls(){
   $('shortcut').hidden=!!used;
   $('run').title=busy||benchmark?'Stop computation':'Run solver';
   $('anf').disabled=$('desugar').disabled=!!used||!!sizePending();
+  $('ordering').hidden=backend!=='swta';
+  for(const b of document.querySelectorAll('#ordering button')){
+    b.setAttribute('aria-pressed',String(b.dataset.ordering===ordering));
+    b.disabled=!!used||!!sizePending();
+  }
   for(const b of document.querySelectorAll('#backend button')){
     const m=b.dataset.engine, active=m===backend;
     b.setAttribute('aria-pressed',String(active));
@@ -509,7 +516,7 @@ function sizesCSV(button){
     return;
   }
   const gzip=g.tape.count>500000&&!!globalThis.CompressionStream;
-  const job=exportJob=new Worker('./qpf-export.js?v=ex2',{type:'module'});
+  const job=exportJob=new Worker('./qpf-export.js?v=ord1',{type:'module'});
   button.textContent='Cancel export';
   function stop(){
     job.terminate();exportJob=null;
@@ -558,6 +565,13 @@ document.addEventListener('click',e=>{
     edited();return;
   }
   if(b.dataset.engine){syncMethod(b.dataset.engine);return;}
+  if(b.dataset.ordering){
+    if(b.dataset.ordering!==ordering){
+      ordering=b.dataset.ordering;
+      syncMethod('swta');
+    }
+    return;
+  }
   if(b.dataset.size){
     change(selected,{size:Number(b.dataset.size),method:b.dataset.method||backend});
     if(!clean())toast('Your saved edits for this size are active.');
@@ -587,7 +601,9 @@ document.addEventListener('click',e=>{
 function syncMethod(method){
   if(sizePending())return;
   backend=method;
-  if(!location.hash.startsWith('#q='))syncURL();
+  if(location.hash.startsWith('#q=')){
+    if(location.protocol!=='file:')history.replaceState(null,'',shareURL(true));
+  }else syncURL();
   explicitRun(method);
 }
 for(const [i,b] of tabs.entries()) b.onkeydown=e=>{

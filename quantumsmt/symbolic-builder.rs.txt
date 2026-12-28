@@ -1,0 +1,251 @@
+//! Synchronized construction. Supports use one-based closed intervals here
+//! to match the compiler. Public qubit and color positions start at zero.
+use crate::{
+    index::Colors,
+    series::{
+        Arena, Edge, Letter, Res,
+        sites::{self as digit, Layout},
+    },
+};
+use std::rc::Rc;
+
+#[derive(Clone)]
+pub struct Family {
+    pub j: Edge,
+    pub d: Edge,
+    pub colors: Colors,
+    pub sites: Sites,
+}
+
+pub type Sites = Vec<(usize, usize)>;
+pub fn sites(mut spans: Sites, tensor: bool) -> Result<Sites, String> {
+    spans.sort_unstable();
+    let mut out: Sites = vec![];
+    for (lo, hi) in spans {
+        if lo > hi {
+            continue;
+        }
+        if let Some(s) = out.last_mut()
+            && lo <= s.1 + 1
+        {
+            if tensor && lo <= s.1 {
+                return Err(format!("Tensor operands share qubit {lo}."));
+            }
+            s.1 = s.1.max(hi);
+        } else {
+            out.push((lo, hi));
+        }
+    }
+    Ok(out)
+}
+
+fn missing(wanted: &Sites, have: &Sites) -> Sites {
+    let mut out = vec![];
+    let mut i = 0;
+    for &(first, last) in wanted {
+        let mut next = first;
+        while i < have.len() && have[i].0 <= last {
+            let (lo, hi) = have[i];
+            if lo > next {
+                out.push((next, lo - 1));
+            }
+            next = hi + 1;
+            i += 1;
+        }
+        if next <= last {
+            out.push((next, last));
+        }
+    }
+    out
+}
+fn combined(a: &Sites, b: &Sites, tensor: bool) -> Res<Sites> {
+    sites(a.iter().chain(b).copied().collect(), tensor)
+}
+
+pub struct Builder {
+    pub s: Arena,
+    pub l: Layout,
+    // Support intervals and the color grammar stay in logical order until
+    // finish(). Only J and D are stored in the selected site order.
+    pub(crate) positions: Rc<[usize]>,
+}
+impl Builder {
+    pub fn new(width: usize, selectors: usize) -> Res<Self> {
+        let slots = selectors
+            .checked_add(1)
+            .and_then(usize::checked_next_power_of_two);
+        let length = width.checked_next_power_of_two();
+        if width == 0
+            || length
+                .zip(slots)
+                .and_then(|(n, k)| (n as u64).checked_mul(k as u64))
+                .is_none()
+        {
+            return Err(
+                "Execution limit: The physical register cannot be indexed on this machine.".into(),
+            );
+        }
+        let l = Layout::new(width, selectors + 1);
+        let mut s = Arena::for_register(l.capacity());
+        s.blank(l.height)?;
+        Ok(Self {
+            s,
+            l,
+            positions: Rc::default(),
+        })
+    }
+    /// Zero-based logical site to its actual position on both tapes.
+    pub fn position(&self, logical: usize) -> usize {
+        if self.positions.is_empty() {
+            logical
+        } else {
+            self.positions[logical]
+        }
+    }
+    #[cfg(feature = "compiler")]
+    fn checked_positions(n: usize, positions: Vec<usize>) -> Res<Rc<[usize]>> {
+        if positions.len() != n {
+            return Err("Qubit order has the wrong width.".into());
+        }
+        let mut seen = vec![false; n.next_power_of_two()];
+        for &i in &positions {
+            if i >= seen.len() || std::mem::replace(&mut seen[i], true) {
+                return Err("Qubit order must use distinct positions inside the tape.".into());
+            }
+        }
+        Ok(if positions.iter().copied().eq(0..n) {
+            Rc::default()
+        } else {
+            positions.into()
+        })
+    }
+    /// Choose distinct positions before compiling any factors. The tree
+    /// has width.next_power_of_two() sites. Unassigned sites read only 00.
+    #[cfg(feature = "compiler")]
+    pub fn with_positions(width: usize, selectors: usize, positions: Vec<usize>) -> Res<Self> {
+        let mut b = Self::new(width, selectors)?;
+        b.positions = Self::checked_positions(width, positions)?;
+        Ok(b)
+    }
+    /// Build a candidate in a separate arena. No IDs in the live graph
+    /// change unless the caller replaces it and *all* its supplied roots.
+    #[cfg(feature = "compiler")]
+    pub fn reordered<const N: usize>(
+        &self,
+        positions: Vec<usize>,
+        roots: [Edge; N],
+    ) -> Res<(Self, [Edge; N])> {
+        let positions = Self::checked_positions(self.l.n, positions)?;
+        let mut dest = vec![usize::MAX; self.l.capacity()];
+        let mut free = vec![true; self.l.capacity()];
+        for i in 0..self.l.n {
+            let new = positions.get(i).copied().unwrap_or(i);
+            dest[self.position(i)] = new;
+            free[new] = false;
+        }
+        // Complete the injection to a bijection on the padded tape. No
+        // ancilla is added. Padding carries neither a bit nor a choice.
+        let gaps = free
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &yes)| yes.then_some(i));
+        for (d, gap) in dest.iter_mut().filter(|x| **x == usize::MAX).zip(gaps) {
+            *d = gap;
+        }
+        let (s, roots) = self.s.permute(self.l, &dest, roots)?;
+        Ok((
+            Self {
+                s,
+                l: self.l,
+                positions,
+            },
+            roots,
+        ))
+    }
+    pub fn finish(self, family: Family) -> Res<crate::Factors> {
+        crate::Factors::from_builder(self, family)
+    }
+    pub fn span(&mut self, lo: usize, hi: usize, slot: usize, w: Letter) -> Res<Edge> {
+        if self.positions.is_empty() || lo > hi {
+            return self.l.span(&mut self.s, lo - 1, hi, slot, w);
+        }
+        if lo == hi {
+            let at = self.position(lo - 1);
+            return self.l.span(&mut self.s, at, at + 1, slot, w);
+        }
+        let mut sites = self.positions[lo - 1..hi].to_vec();
+        sites.sort_unstable();
+        let mut result = self.s.blank(self.l.height)?;
+        for run in sites.chunk_by(|a, b| *a + 1 == *b) {
+            let part = self
+                .l
+                .span(&mut self.s, run[0], run[run.len() - 1] + 1, slot, w)?;
+            result = self.s.tensor(result, part)?;
+        }
+        Ok(result)
+    }
+    pub fn literal(&mut self, lo: usize, hi: usize, one: bool) -> Res<Family> {
+        let d = self.s.blank(self.l.height)?;
+        let j = if one && lo <= hi {
+            self.span(lo, hi, 0, digit::E10)?
+        } else {
+            d
+        };
+        Ok(Family {
+            j,
+            d,
+            colors: Colors::unit(),
+            sites: sites(vec![(lo, hi)], false)?,
+        })
+    }
+    pub fn identity(&mut self, support: Sites) -> Res<Family> {
+        let mut id = self.s.blank(self.l.height)?;
+        let mut colors = Colors::unit();
+        for &(lo, hi) in &support {
+            let factor = self.span(lo, hi, 0, digit::ID)?;
+            id = self.s.tensor(id, factor)?;
+            colors = colors.times(Colors::bits(lo - 1, hi - lo + 1, 0));
+        }
+        Ok(Family {
+            j: id,
+            d: id,
+            colors,
+            sites: support,
+        })
+    }
+    pub fn tensor(&mut self, a: Family, b: Family) -> Res<Family> {
+        let sites = combined(&a.sites, &b.sites, true)?;
+        Ok(Family {
+            sites,
+            j: self.s.tensor(a.j, b.j)?,
+            d: self.s.tensor(a.d, b.d)?,
+            colors: a.colors.times(b.colors),
+        })
+    }
+    pub fn extend(&mut self, a: Family, want: &Sites) -> Res<Family> {
+        if &a.sites == want {
+            return Ok(a);
+        }
+        let padding = self.identity(missing(want, &a.sites))?;
+        self.tensor(a, padding)
+    }
+    pub fn add(&mut self, a: Family, b: Family, slot: usize) -> Res<Family> {
+        let sites = combined(&a.sites, &b.sites, false)?;
+        let a = self.extend(a, &sites)?;
+        let b = self.extend(b, &sites)?;
+        let site = sites.first().map_or(1, |x| x.0);
+        let tag = self.span(site, site, slot, digit::E01)?;
+        let j1 = self.s.tensor(b.j, tag)?;
+        let j = self.s.sum([a.j, j1])?;
+        let tag = self.span(site, site, slot, digit::P1)?;
+        let d1 = self.s.tensor(b.d, tag)?;
+        let d = self.s.sum([a.d, d1])?;
+        let colors = Colors::choice(self.l.key(site - 1, slot), a.colors, b.colors);
+        Ok(Family {
+            sites,
+            colors,
+            j,
+            d,
+        })
+    }
+}

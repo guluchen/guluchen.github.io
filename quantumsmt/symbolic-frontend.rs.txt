@@ -1,0 +1,187 @@
+//! Symbolic additive normal form. The physical and index dimensions
+//! remain separate throughout. D is a diagonal embedding of a one-tape
+//! weight series; G, GD and T are synchronized two-tape automata.
+use crate::qpf::{Query, parser};
+use crate::swta::series::{Arena, Edge, Id, Res, sites as digit};
+use digit::Layout;
+use swta_loewner::{Factors, Reduced, Series};
+
+use serde_json::{Value, json};
+use std::rc::Rc;
+mod compiler;
+mod ordering;
+pub(super) use compiler::chain::Chain;
+pub use ordering::QubitOrdering;
+
+struct Theory {
+    parameters: Vec<(String, z3::ast::Real)>,
+    assumptions: Vec<z3::ast::Bool>,
+}
+impl From<Query> for Theory {
+    fn from(query: Query) -> Self {
+        Self {
+            parameters: query.parameters,
+            assumptions: query.assumptions,
+        }
+    }
+}
+mod report;
+
+/// ANF before any Gram product. The signed scalar series and the
+/// amplitude family share a color language even when some columns vanish.
+pub struct NormalForm {
+    query: Theory,
+    build: compiler::Build,
+}
+impl NormalForm {
+    pub(in crate::qpf) fn new(query: Query) -> Res<Self> {
+        Self::with_ordering(query, QubitOrdering::Auto)
+    }
+    pub(in crate::qpf) fn with_ordering(query: Query, ordering: QubitOrdering) -> Res<Self> {
+        let build = compiler::compile(&query, ordering)?;
+        Ok(Self {
+            query: query.into(),
+            build,
+        })
+    }
+    pub fn column_count(&self) -> &num::BigUint {
+        self.build.factors.column_count()
+    }
+    /// The compiled SWTA and WFA, before the Gram product.
+    pub fn factors(&self) -> &Factors {
+        &self.build.factors
+    }
+    /// Retain Σ alongside the signed family when handing it to another application.
+    pub fn into_parts(self) -> (Factors, Vec<z3::ast::Bool>) {
+        (self.build.factors, self.query.assumptions)
+    }
+    pub fn statistics(&self) -> Value {
+        let mut v = self.build.factors.statistics();
+        v["expressions"] = json!(self.build.expressions);
+        v["ordering"] = self.build.gates["ordering"].clone();
+        v
+    }
+    /// Serialize just the two ANF automata without computing G or T.
+    pub fn automata(&self) -> Value {
+        export(
+            &self.query,
+            &self.build.names,
+            self.statistics(),
+            self.build.factors.automata(),
+        )
+    }
+    pub fn gdg(self) -> Res<SymbolicForm> {
+        SymbolicForm::reduce(self)
+    }
+    /// Solve directly from the shared ANF without generating previews.
+    pub fn solve(self) -> Res<Value> {
+        self.gdg()?.solve()
+    }
+}
+/// Parse and normalize a §3 QPF. This stage stops at J and D.
+pub fn normalize_symbolic(source: &str) -> Res<NormalForm> {
+    NormalForm::new(parser::parse(source)?)
+}
+
+/// The reduced form with its original J and D retained for lifting.
+pub struct SymbolicForm {
+    query: Theory,
+    reduced: Reduced,
+    names: Vec<String>,
+    gates: Value,
+    stats: Value,
+}
+/// Compile QPF source through GDG without running the decision procedure.
+pub fn compile_symbolic(source: &str) -> Res<SymbolicForm> {
+    normalize_symbolic(source)?.gdg()
+}
+impl SymbolicForm {
+    fn reduce(form: NormalForm) -> Res<Self> {
+        let NormalForm { query, build } = form;
+        let reduced = build.factors.gdg()?;
+        let mut stats = reduced.statistics().clone();
+        stats["expressions"] = json!(build.expressions);
+        stats["ordering"] = build.gates["ordering"].clone();
+        Ok(Self {
+            query,
+            reduced,
+            names: build.names,
+            gates: build.gates,
+            stats,
+        })
+    }
+    /// Inspect the same reduction used by the standalone Löwner checker.
+    pub fn reduction(&self) -> &Reduced {
+        &self.reduced
+    }
+
+    /// Decide C ≼ 0 under the parsed constraints, without a JSON report.
+    pub fn check_nonpositive(&self) -> Res<swta_loewner::Report> {
+        self.reduced.check_nonpositive(&self.query.assumptions)
+    }
+
+    /// Least uniform ε ≥ 0 such that C ≼ ε I under the parsed constraints.
+    pub fn minimum_epsilon(&self) -> Res<swta_loewner::EpsilonReport> {
+        self.reduced.minimum_epsilon(&self.query.assumptions)
+    }
+
+    /// Compact, serializable diagnostics. Each pair counts distinct
+    /// reachable automaton fragments and their stored arcs.
+    pub fn statistics(&self) -> &Value {
+        &self.stats
+    }
+    /// Exact size of the index language, including distinct colors for
+    /// coincident vectors and terms with zero weight.
+    pub fn column_count(&self) -> &num::BigUint {
+        self.reduced.column_count()
+    }
+    /// Inspect one entry. Colors are zero-based in syntactic order;
+    /// tensor products use the right factor as the fast coordinate.
+    pub fn entry(&mut self, series: &str, row: u64, column: u64) -> Res<crate::Complex> {
+        self.entry_big(
+            series,
+            &num::BigUint::from(row),
+            &num::BigUint::from(column),
+        )
+    }
+    /// Probe a coordinate of any bit length. Only the supplied index
+    /// words are constructed, even for the last of 2^n columns.
+    pub fn entry_big(
+        &mut self,
+        series: &str,
+        row: &num::BigUint,
+        column: &num::BigUint,
+    ) -> Res<crate::Complex> {
+        self.reduced
+            .entry_big(Series::try_from(series)?, row, column)
+    }
+
+    /// Export the shared reduction graph with its QPF metadata.
+    pub fn automata(&self) -> Value {
+        export(
+            &self.query,
+            &self.names,
+            self.stats.clone(),
+            self.reduced.automata(),
+        )
+    }
+}
+
+fn export(q: &Theory, names: &[String], statistics: Value, mut data: Value) -> Value {
+    data["format"] = json!(if data["layout"]["logicalToTape"].is_array() {
+        "quantumsmt-automata-v2"
+    } else {
+        "quantumsmt-automata-v1"
+    });
+    data["layout"]["names"] = json!(names);
+    data["statistics"] = statistics;
+    data["assumptions"] = json!(
+        q.assumptions
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+    );
+    data["parameters"] = json!(q.parameters.iter().map(|(x, _)| x).collect::<Vec<_>>());
+    data["query"] = json!("positive");
+    data
+}

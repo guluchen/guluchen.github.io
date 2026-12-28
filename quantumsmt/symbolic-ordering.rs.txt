@@ -1,0 +1,350 @@
+//! Layout heuristics for a balanced, two-tape automaton. Decisions depend
+//! on wire incidences, never on a circuit name, a coefficient or a verdict.
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, VecDeque};
+
+/// Choice of tape order. This is a solver option, not a QPF construct.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub enum QubitOrdering {
+    /// Keep the logical order throughout.
+    Fixed,
+    /// Choose one order from the available interactions.
+    Static,
+    /// Also try to reduce a growing live shared graph.
+    #[default]
+    Auto,
+}
+impl std::str::FromStr for QubitOrdering {
+    type Err = String;
+    fn from_str(value: &str) -> Result<Self, String> {
+        match value {
+            "fixed" => Ok(Self::Fixed),
+            "static" => Ok(Self::Static),
+            "auto" => Ok(Self::Auto),
+            _ => Err("Expected ordering fixed, static or auto.".into()),
+        }
+    }
+}
+impl QubitOrdering {
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Fixed => "fixed",
+            Self::Static => "static",
+            Self::Auto => "auto",
+        }
+    }
+    pub(super) fn enabled(self, n: usize) -> bool {
+        // A planning budget only. Larger inputs still use the normal solver,
+        // in particular the repeated-interval representation for long wires.
+        self != Self::Fixed && (4..=16384).contains(&n)
+    }
+}
+
+#[derive(Clone, Default)]
+pub(super) struct Interactions {
+    edges: BTreeMap<(usize, usize), u32>,
+}
+pub(super) struct Plan {
+    pub positions: Vec<usize>,
+    pub method: &'static str,
+    pub before: u64,
+    pub after: u64,
+}
+impl Plan {
+    pub fn report(&self) -> Value {
+        json!({"method":self.method,"costBefore":self.before,"costAfter":self.after})
+    }
+}
+fn positions(sequence: &[usize]) -> Vec<usize> {
+    let mut result = vec![0; sequence.len()];
+    for (i, &q) in sequence.iter().enumerate() {
+        result[q] = i;
+    }
+    result
+}
+fn name_key(name: &str) -> (&str, usize, &str) {
+    let prefix = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    let digits = name[prefix.len()..].trim_start_matches('0');
+    (prefix, digits.len(), digits)
+}
+impl Interactions {
+    pub fn observe(&mut self, [a, b]: [usize; 2]) {
+        if a != b && self.edges.len() < 65536 {
+            let w = self.edges.entry((a.min(b), a.max(b))).or_insert(0);
+            *w = w.saturating_add(1);
+        }
+    }
+    pub fn len(&self) -> usize {
+        self.edges.len()
+    }
+    // Each interaction climbs both arms to its lowest common ancestor.
+    // Charge one more per other distinct pair split at the same cut.
+    // This is a layout heuristic, not an estimate of the number of states.
+    pub fn cost(&self, p: &[usize]) -> u64 {
+        let mut cuts = vec![(0u64, 0u64); p.len().next_power_of_two()];
+        let mut cost = 0;
+        for (&(a, b), &w) in &self.edges {
+            let h = usize::BITS - (p[a] ^ p[b]).leading_zeros();
+            let split = (p[a] >> h << h) + (1 << (h - 1));
+            cost += u64::from(w) * 2 * u64::from(h);
+            let (pairs, uses) = &mut cuts[split];
+            *pairs += 1;
+            *uses += u64::from(w);
+        }
+        cost + cuts
+            .into_iter()
+            .map(|(pairs, uses)| pairs.saturating_sub(1) * uses)
+            .sum::<u64>()
+    }
+    pub fn choose(&self, names: &[String], current: Vec<usize>) -> Plan {
+        let n = current.len();
+        let before = self.cost(&current);
+        let mut best = Plan {
+            positions: current,
+            method: "unchanged",
+            before,
+            after: before,
+        };
+        if self.edges.is_empty() {
+            return best;
+        }
+        let mut consider = |method, p: Vec<usize>| {
+            let after = self.cost(&p);
+            if after < best.after {
+                best = Plan {
+                    positions: p,
+                    method,
+                    before,
+                    after,
+                };
+            }
+        };
+        let mut natural: Vec<_> = (0..n).collect();
+        if names.len() == n {
+            natural.sort_by_key(|&i| name_key(&names[i]));
+        }
+        consider("numeric", positions(&natural));
+        let rank = positions(&natural);
+        let mut adj = vec![vec![]; n];
+        for (&(a, b), &w) in &self.edges {
+            adj[a].push((b, w));
+            adj[b].push((a, w));
+        }
+        let degree: Vec<_> = adj.iter().map(Vec::len).collect();
+        for row in &mut adj {
+            row.sort_unstable_by_key(|&(v, w)| (degree[v], std::cmp::Reverse(w), rank[v]));
+        }
+        // Cuthill-McKee traversal, starting at a low-degree vertex in
+        // each connected component. Keep isolated ancillas at the end.
+        let mut starts = natural.clone();
+        starts.sort_by_key(|&i| (degree[i] == 0, degree[i]));
+        let mut seen = vec![false; n];
+        let mut groups = Vec::new();
+        for start in starts {
+            if seen[start] {
+                continue;
+            }
+            let mut group = vec![start];
+            seen[start] = true;
+            let mut i = 0;
+            while i < group.len() {
+                for &(q, _) in &adj[group[i]] {
+                    if !std::mem::replace(&mut seen[q], true) {
+                        group.push(q);
+                    }
+                }
+                i += 1;
+            }
+            groups.push(group);
+        }
+        groups.sort_by_key(|g| (std::cmp::Reverse(g.len()), rank[g[0]]));
+        let mut ordered: Vec<_> = groups.iter().flatten().copied().collect();
+        consider("bandwidth", positions(&ordered));
+        // On Cartesian grids, interleave the two distance coordinates.
+        // This clusters nearby sites in the same small binary subtrees.
+        let mut grid = false;
+        let mut sparse = None;
+        for (index, group) in groups.iter_mut().enumerate() {
+            if let Some(order) = morton(group, &adj, &rank) {
+                if index == 0
+                    && order
+                        .last()
+                        .is_some_and(|&(k, _)| k < n.next_power_of_two())
+                {
+                    // Leave unused slots *inside* the tree if this keeps
+                    // complete grid tiles aligned, at no increase in depth.
+                    let mut p = vec![usize::MAX; n];
+                    let mut used = vec![false; n.next_power_of_two()];
+                    for &(code, q) in &order {
+                        p[q] = code;
+                        used[code] = true;
+                    }
+                    let mut gaps = used
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(k, &u)| (!u).then_some(k));
+                    for &q in &ordered[group.len()..] {
+                        p[q] = gaps.next().unwrap();
+                    }
+                    sparse = Some(p);
+                }
+                *group = order.into_iter().map(|(_, q)| q).collect();
+                grid = true;
+            }
+        }
+        if grid {
+            ordered.clear();
+            ordered.extend(groups.iter().flatten().copied());
+            consider("morton", positions(&ordered));
+            if let Some(p) = sparse {
+                consider("morton-aligned", p);
+            }
+        }
+        // A heavily used matching can dominate less frequent long links.
+        let mut pairs: Vec<_> = self
+            .edges
+            .iter()
+            .map(|(&(a, b), &w)| {
+                let (lo, hi) = if rank[a] < rank[b] { (a, b) } else { (b, a) };
+                (std::cmp::Reverse(w), rank[lo], rank[hi], lo, hi)
+            })
+            .collect();
+        pairs.sort_unstable();
+        seen.fill(false);
+        ordered.clear();
+        for (_, _, _, a, b) in pairs {
+            if !seen[a] && !seen[b] {
+                seen[a] = true;
+                seen[b] = true;
+                ordered.extend([a, b]);
+            }
+        }
+        ordered.extend(natural.into_iter().filter(|&q| !seen[q]));
+        consider("matching", positions(&ordered));
+        best
+    }
+}
+
+type Adj = [Vec<(usize, u32)>];
+fn distances(start: usize, adj: &Adj) -> Vec<usize> {
+    let mut d = vec![usize::MAX; adj.len()];
+    let mut todo = VecDeque::from([start]);
+    d[start] = 0;
+    while let Some(q) = todo.pop_front() {
+        for &(v, _) in &adj[q] {
+            if d[v] == usize::MAX {
+                d[v] = d[q] + 1;
+                todo.push_back(v);
+            }
+        }
+    }
+    d
+}
+// Verify the rectangle from graph distances, independent of gate
+// directions, name prefixes, numbering, register width and source syntax.
+fn morton(group: &[usize], adj: &Adj, rank: &[usize]) -> Option<Vec<(usize, usize)>> {
+    if group.len() < 6 || group.iter().any(|&q| !(2..=4).contains(&adj[q].len())) {
+        return None;
+    }
+    let mut corners: Vec<_> = group
+        .iter()
+        .copied()
+        .filter(|&q| adj[q].len() == 2)
+        .collect();
+    if corners.len() != 4 {
+        return None;
+    }
+    corners.sort_by_key(|&q| rank[q]);
+    let a = distances(corners[0], adj);
+    let opposite = *corners.iter().max_by_key(|&&q| a[q])?;
+    let right = *corners.iter().skip(1).find(|&&q| q != opposite)?;
+    let b = distances(right, adj);
+    let cols = a[right] + 1;
+    let rows = group.len() / cols;
+    if rows < 2 || rows * cols != group.len() || a[opposite] != rows + cols - 2 {
+        return None;
+    }
+    let mut xy = vec![(0, 0); adj.len()];
+    let mut order = vec![];
+    for &q in group {
+        let twice = (a[q] + cols - 1).checked_sub(b[q])?;
+        let col = twice / 2;
+        let row = a[q].checked_sub(col)?;
+        if !twice.is_multiple_of(2) || row >= rows || col >= cols {
+            return None;
+        }
+        xy[q] = (row, col);
+        let mut code = 0usize;
+        for bit in 0..(rows.max(cols)).ilog2() + 1 {
+            code |= (((col >> bit) & 1) | (((row >> bit) & 1) << 1)) << (2 * bit);
+        }
+        order.push((code, q));
+    }
+    order.sort_unstable();
+    if order.windows(2).any(|p| p[0].0 == p[1].0) {
+        return None;
+    }
+    for &q in group {
+        let (r, c) = xy[q];
+        let expected =
+            4 - usize::from(r == 0 || r + 1 == rows) - usize::from(c == 0 || c + 1 == cols);
+        if adj[q].len() != expected
+            || adj[q]
+                .iter()
+                .any(|&(v, _)| r.abs_diff(xy[v].0) + c.abs_diff(xy[v].1) != 1)
+        {
+            return None;
+        }
+    }
+    Some(order)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_a_renamed_grid_and_does_not_use_the_ancilla() {
+        // Multiplication by 13 permutes 36 vertices. No coordinate is
+        // encoded in the names and the extra wire has no interaction.
+        let q = |i: usize| 13 * i % 36;
+        let mut edges = Interactions::default();
+        for i in 0..36 {
+            if i % 6 != 5 {
+                edges.observe([q(i + 1), q(i)]);
+            }
+            if i < 30 {
+                edges.observe([q(i), q(i + 6)]);
+            }
+        }
+        let plan = edges.choose(&[], (0..37).collect());
+        assert_eq!(plan.method, "morton-aligned");
+        assert!(plan.after < plan.before);
+        let mut slots = plan.positions.clone();
+        slots.sort_unstable();
+        slots.dedup();
+        assert_eq!(slots.len(), 37);
+        assert!(*slots.last().unwrap() >= 37 && *slots.last().unwrap() < 64);
+        for r in (0..6).step_by(2) {
+            for c in (0..6).step_by(2) {
+                let tile = [0, 1, 6, 7].map(|k| plan.positions[q(r * 6 + c + k)] / 4);
+                assert!(tile.iter().all(|v| *v == tile[0]));
+            }
+        }
+        edges.observe([q(0), q(35)]);
+        let plan = edges.choose(&[], (0..37).collect());
+        assert!(!plan.method.starts_with("morton"));
+    }
+
+    #[test]
+    fn identity_is_stable_if_there_is_no_improvement() {
+        let mut edges = Interactions::default();
+        for i in 0..16 {
+            edges.observe([2 * i, 2 * i + 1]);
+        }
+        let p = edges.choose(&[], (0..32).collect());
+        assert_eq!(p.before, p.after);
+        assert_eq!(p.method, "unchanged");
+        assert!(p.positions.iter().copied().eq(0..32));
+    }
+}

@@ -3,15 +3,15 @@
 //! all unassigned color bits are fixed to zero. A repeated site interval
 //! is compiled once, even when it spans millions of logical levels.
 use super::*;
-pub(crate) const P0: Letter = [1, 0, 0, 0];
-pub(crate) const P1: Letter = [0, 0, 0, 1];
-pub(crate) const E10: Letter = [0, 0, 1, 0];
-pub(crate) const E01: Letter = [0, 1, 0, 0];
-pub(crate) const ID: Letter = [1, 0, 0, 1];
-pub(crate) const X: Letter = [0, 1, 1, 0];
+pub const P0: Letter = [1, 0, 0, 0];
+pub const P1: Letter = [0, 0, 0, 1];
+pub const E10: Letter = [0, 0, 1, 0];
+pub const E01: Letter = [0, 1, 0, 0];
+pub const ID: Letter = [1, 0, 0, 1];
+pub const X: Letter = [0, 1, 1, 0];
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Layout {
+pub struct Layout {
     pub height: u8,
     pub stride: u8,
     pub n: usize,
@@ -25,6 +25,10 @@ impl Layout {
     pub fn key(self, site: usize, slot: usize) -> u64 {
         ((site as u64) << self.stride) + slot as u64
     }
+    /// Complete binary tree, including the forced-zero padding sites.
+    pub(crate) fn capacity(self) -> usize {
+        self.n.next_power_of_two()
+    }
     pub fn span(self, s: &mut Arena, lo: usize, hi: usize, slot: usize, t: Letter) -> Res<Edge> {
         let tile = s.letter(t)?;
         self.pattern(s, lo, hi, slot, tile)
@@ -37,7 +41,7 @@ impl Layout {
         slot: usize,
         tile: Edge,
     ) -> Res<Edge> {
-        debug_assert!(hi <= self.n && lo <= hi);
+        debug_assert!(hi <= self.capacity() && lo <= hi);
         if lo >= hi {
             return s.blank(self.height);
         }

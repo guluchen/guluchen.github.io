@@ -41,7 +41,7 @@ function interrupted(detail){
   }
 }
 function startWorker(){
-  const instance=new Worker('./worker.js?v=ex2');
+  const instance=new Worker('./worker.js?v=ord1');
   worker=instance;
   instance.onerror=event=>{
     if(instance!==worker)return;
@@ -86,13 +86,15 @@ function submit(){
   try{
     if(!worker)startWorker();
     call.timer=setTimeout(()=>interrupted('The solver did not start in time.'),90000);
-    worker.postMessage({id:call.id,backend:call.backend,source:call.source,sigma:call.sigma,...(call.stream?{stream:call.stream}:{})});
+    worker.postMessage({id:call.id,backend:call.backend,source:call.source,sigma:call.sigma,
+      ...(call.stream?{stream:call.stream}:{}),
+      ...(call.backend==='swta'&&call.ordering==='fixed'?{ordering:'fixed'}:{})});
   }catch(e){interrupted(String(e.message||e));}
 }
-export function request(backend,source,sigma,notify=()=>{},stream=null){
+export function request(backend,source,sigma,notify=()=>{},stream=null,ordering='static'){
   cancel();
   return new Promise(resolve=>{
-    pending={backend,source,sigma,stream,incremental:backend==='swta'&&!!stream,notify,resolve,elapsed:0,retry:false};
+    pending={backend,source,sigma,stream,ordering,incremental:backend==='swta'&&!!stream,notify,resolve,elapsed:0,retry:false};
     submit();
   });
 }

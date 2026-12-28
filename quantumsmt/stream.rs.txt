@@ -193,6 +193,12 @@ pub(super) struct Tape {
     boundaries: Vec<(u64, [usize; 2], [usize; 2])>,
 }
 impl Tape {
+    pub fn count(&self) -> u64 {
+        self.count
+    }
+    pub(super) fn last(&self) -> [usize; 2] {
+        self.last
+    }
     pub fn new(initial: [usize; 2]) -> Self {
         Self {
             initial,
@@ -301,7 +307,8 @@ impl Backend {
 /// two assertions, the backend, and the number of applications to expect.
 /// Send application heads innermost first, one per line. A sum uses three
 /// separate lines "(", "+" and ")" around the two subcomputations with
-/// the same continuation. Only finish() can produce a SAT or UNSAT result.
+/// the same continuation. Call finish() for the browser report, or finish_anf()
+/// to retain a symbolic family for separate analysis.
 pub struct Session {
     invariant_phases: HashMap<String, u64>,
     backend: Backend,
@@ -351,7 +358,7 @@ impl Session {
         if matrix && let Some(reg) = &reg {
             browser::check_explicit_width(reg.n)?;
         }
-        let backend = if spec["padding"].is_object() && !matrix {
+        let mut backend = if spec["padding"].is_object() && !matrix {
             let padding = &spec["padding"];
             let reg = Register::read(padding)?
                 .ok_or("Both tensor intervals must have the same register.")?;
@@ -385,6 +392,12 @@ impl Session {
                 Backend::Symbolic(Box::new(symbolic::Chain::formula(query, choices)?))
             }
         };
+        if let Backend::Symbolic(c) = &mut backend {
+            c.configure_ordering(&spec["ordering"])?;
+            if let Some(heads) = spec["lookahead"].as_str() {
+                c.plan(heads);
+            }
+        }
         Ok(Self {
             invariant_phases: HashMap::new(),
             backend,
@@ -400,9 +413,42 @@ impl Session {
             sigma: sigma.into(),
         })
     }
+    /// Supply optional application heads in weakest-precondition order
+    /// before streaming. Only the qubit pairs are used to choose a layout.
+    /// The normal push() path still checks and executes every application.
+    pub fn plan(&mut self, heads: &str) -> Res<()> {
+        if self.read != 0 || self.opened != 0 || self.invalid {
+            return Err("Choose the qubit order before the first application.".into());
+        }
+        if let Backend::Symbolic(c) = &mut self.backend {
+            c.plan(heads);
+        }
+        Ok(())
+    }
+    /// Include rejected trials as well as committed changes, even on LIMIT.
+    pub fn ordering_report(&self) -> Option<Value> {
+        match &self.backend {
+            Backend::Symbolic(c) => Some(c.ordering_report()),
+            Backend::Matrix(_) => None,
+        }
+    }
+    /// Completed application heads, excluding sum delimiters and any
+    /// partially executed decomposition of the failing application.
+    pub fn completed_applications(&self) -> u64 {
+        self.read
+    }
     pub fn push(&mut self, chunk: &str) -> Res<()> {
         if self.invalid {
             return Err("The previous batch was rejected.".into());
+        }
+        if self.read == 0
+            && self.opened == 0
+            && self.declared <= 65536
+            && let Backend::Symbolic(c) = &mut self.backend
+            && c.wants_plan()
+            && chunk.lines().count() as u64 == self.declared + 3 * self.choices as u64
+        {
+            c.plan(chunk);
         }
         self.invalid = true;
         for line in chunk.lines() {
@@ -506,7 +552,7 @@ impl Session {
         self.invalid = false;
         Ok(())
     }
-    pub fn finish(self) -> Res<Value> {
+    fn completed_stats(&self) -> Res<(GateStats, u64)> {
         if self.invalid
             || self.opened != self.choices
             || self.closed != self.choices
@@ -517,7 +563,7 @@ impl Session {
             );
         }
         let mut stats = GateStats::default();
-        for (op, n) in self.by_gate {
+        for (&op, &n) in &self.by_gate {
             if matches!(op, Operation::Measure(_) | Operation::Transfer { .. }) {
                 stats.transfers += n;
                 stats.transfer_actions += n;
@@ -533,6 +579,34 @@ impl Session {
             stats.by_gate.insert("R_Z".into(), invariants);
             stats.term_actions += invariants;
         }
+        Ok((stats, invariants))
+    }
+
+    /// Read the latest size recorded for the evolving postcondition, without
+    /// traversing it or building a preview. Call after successful updates.
+    /// "product" counts paths and local rules, "parity" counts distinct
+    /// local labels and tested sites, "shared" counts reachable nodes and
+    /// arcs. The representation can change during the stream. Explicit
+    /// sessions have no symbolic size.
+    pub fn last_symbolic_size(&self) -> Option<(&'static str, [usize; 2])> {
+        match &self.backend {
+            Backend::Symbolic(c) => Some(c.last_size()),
+            Backend::Matrix(_) => None,
+        }
+    }
+
+    /// Complete the same signed ANF as finish(), before GDG, search and
+    /// browser previews. This is the staged API for symbolic gate streams.
+    pub fn finish_anf(self) -> Res<symbolic::NormalForm> {
+        let (stats, _) = self.completed_stats()?;
+        match self.backend {
+            Backend::Symbolic(c) => Ok(c.normal_form(stats, self.read)?.0),
+            Backend::Matrix(_) => Err("The Explicit backend has no symbolic ANF.".into()),
+        }
+    }
+
+    pub fn finish(self) -> Res<Value> {
+        let (stats, invariants) = self.completed_stats()?;
         let logical = self.read;
         let mut result = match self.backend {
             Backend::Symbolic(c) => c.finish(stats, logical)?,

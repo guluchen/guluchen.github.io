@@ -1,0 +1,173 @@
+//! The only state changed by a successful trial is the shared storage
+//! order. No gate is replayed or commuted and no color is selected.
+use super::*;
+use crate::qpf::symbolic::ordering::Plan;
+use std::collections::VecDeque;
+
+#[derive(Default)]
+pub(super) struct State {
+    policy: QubitOrdering,
+    enabled: bool,
+    initial: Option<Interactions>,
+    observed: Interactions,
+    recent: VecDeque<[usize; 2]>,
+    trigger: usize,
+    changes: usize,
+    failures: usize,
+    events: Vec<Value>,
+}
+impl State {
+    fn record(&mut self, event: Value) {
+        // Cap diagnostics only. The actual optimization remains enabled.
+        if self.events.len() < 128 {
+            self.events.push(event);
+        }
+    }
+    pub(super) fn active(&self) -> bool {
+        self.enabled && self.policy == QubitOrdering::Auto && self.failures < 5
+    }
+}
+impl Chain {
+    pub(in crate::qpf) fn configure_ordering(&mut self, policy: &Value) -> Res<()> {
+        let policy = if policy.is_null() {
+            QubitOrdering::Auto
+        } else {
+            policy
+                .as_str()
+                .ok_or("Expected a qubit ordering policy.")?
+                .parse()?
+        };
+        let n = self.builder.graph.l.n;
+        self.order = State {
+            policy,
+            enabled: policy.enabled(n) && self.product.is_none(),
+            trigger: 128,
+            ..State::default()
+        };
+        Ok(())
+    }
+    pub(in crate::qpf) fn wants_plan(&self) -> bool {
+        self.order.enabled && self.order.initial.is_none() && self.parity.is_none()
+    }
+    fn positions(&self) -> Vec<usize> {
+        let graph = &self.builder.graph;
+        (0..graph.l.n).map(|i| graph.position(i)).collect()
+    }
+    pub(in crate::qpf) fn plan(&mut self, heads: &str) {
+        if !self.wants_plan() {
+            return;
+        }
+        let mut edges = Interactions::default();
+        for head in heads.lines().take(65536) {
+            if let Some((_, args)) = head.strip_suffix(']').and_then(|s| s.split_once('['))
+                && let Some((a, b)) = args.split_once(',')
+                && let (Ok(i), Ok(j)) = (self.index(a), self.index(b))
+            {
+                edges.observe([i, j]);
+            }
+        }
+        let plan = edges.choose(&self.builder.names, self.positions());
+        self.order.initial = Some(edges);
+        self.try_layout(plan, true);
+    }
+    pub(in crate::qpf) fn ordering_report(&self) -> Value {
+        json!({"policy":self.order.policy.name(),"enabled":self.order.enabled,
+            "plannedEdges":self.order.initial.as_ref().map(Interactions::len),
+            "changes":self.order.changes,"events":self.order.events})
+    }
+    pub(super) fn adapt(&mut self, op: Operation, at: [usize; 2], size: [usize; 2]) {
+        if op.arity() == 2 {
+            self.order.observed.observe(at);
+            let window = (self.builder.graph.l.n / 2).clamp(16, 256);
+            if self.order.recent.len() >= window {
+                self.order.recent.pop_front();
+            }
+            self.order.recent.push_back(at);
+        }
+        if size[0] < self.order.trigger || size[0] > 8192 || self.order.observed.len() == 0 {
+            return;
+        }
+        self.order.trigger = size[0].saturating_mul(3);
+        let current = self.positions();
+        let mut recent = Interactions::default();
+        for &pair in &self.order.recent {
+            recent.observe(pair);
+        }
+        let mut proposal = None;
+        for graph in [&self.order.observed, &recent] {
+            let plan = graph.choose(&self.builder.names, current.clone());
+            if plan.after >= plan.before {
+                continue;
+            }
+            // Avoid undoing a good full-circuit plan just because one
+            // layer happened to finish before other edges were observed.
+            if let Some(all) = &self.order.initial
+                && all.cost(&plan.positions) > all.cost(&current)
+            {
+                continue;
+            }
+            proposal = Some(plan);
+            break;
+        }
+        if let Some(plan) = proposal {
+            self.try_layout(plan, false);
+        }
+    }
+    fn try_layout(&mut self, plan: Plan, initial: bool) {
+        let mut event = plan.report();
+        event["step"] = json!(self.tape.count());
+        event["phase"] = json!(if initial { "initial" } else { "live" });
+        if plan.before == plan.after {
+            event["outcome"] = json!("unchanged");
+            self.order.record(event);
+            return;
+        }
+        let roots = [self.lhs.j, self.lhs.d, self.rhs.j, self.rhs.d];
+        let old = &self.builder.graph;
+        let sizes = |s: &Arena, roots: [Edge; 4]| roots.map(|r| s.size(r));
+        let old_sizes = sizes(&old.s, roots);
+        let total = |a: [[usize; 2]; 4]| a.iter().map(|s| s[0]).sum::<usize>();
+        let before = old_sizes[2];
+        event["beforeJ"] = json!(before);
+        // Avoid duplicating very large preconditions to optimize a small J.
+        if total(old_sizes) > 32768 {
+            event["outcome"] = json!("skipped");
+            self.order.failures += 1;
+            self.order.record(event);
+            return;
+        }
+        // Never risk losing the current graph on a speculative move.
+        let Ok((next, moved)) = old.reordered(plan.positions, roots) else {
+            event["outcome"] = json!("skipped");
+            self.order.failures += 1;
+            self.order.record(event);
+            return;
+        };
+        let new_sizes = sizes(&next.s, moved);
+        let after = new_sizes[2];
+        event["candidateJ"] = json!(after);
+        let smaller = after[0] * 100 <= before[0] * 85
+            && after[1] <= before[1]
+            && total(new_sizes) < total(old_sizes);
+        let safe_start = initial && total(new_sizes) <= 2 * total(old_sizes) + 32;
+        if smaller || safe_start {
+            self.builder.graph = next;
+            [self.lhs.j, self.lhs.d, self.rhs.j, self.rhs.d] = moved;
+            let d = new_sizes[3];
+            if initial {
+                self.tape = Tape::new(after);
+                self.weight_size = d;
+            } else {
+                self.tape.boundary(after, d);
+                self.order.trigger = after[0].saturating_mul(3).max(128);
+            }
+            self.order.changes += 1;
+            self.order.failures = 0;
+            event["outcome"] = json!("applied");
+        } else {
+            event["outcome"] = json!("rejected");
+            self.order.failures += 1;
+        }
+        self.order.record(event);
+    }
+}

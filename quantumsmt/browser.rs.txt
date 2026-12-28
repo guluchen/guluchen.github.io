@@ -1,7 +1,7 @@
 //! Bounded, traceable browser entrypoint for Prof. Mingsheng Ying's QSMT
 //! (arXiv:2612.00595, §6.2). Shares parsing, reduction, PosDir, Z3 and Lift
 //! with the command-line implementation. Only presentation rounds values.
-use super::{Formula, normalize, parser, tree};
+use super::{Formula, QubitOrdering, normalize, parser, tree};
 use crate::{Complex, Matrix, Nomial, Outcome, Step, evaluate, hermitian, integer, solve_traced};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -276,10 +276,17 @@ fn check_inputs(source: &str, sigma: &str) -> Result<(), String> {
     parser::check_browser_input(source)?;
     parser::check_browser_input(sigma).map_err(|msg| format!("Σ {msg}"))
 }
-fn solve_inner(source: &str, sigma: &str, matrix: bool) -> Result<Value, String> {
+fn solve_inner(
+    source: &str,
+    sigma: &str,
+    matrix: bool,
+    ordering: QubitOrdering,
+) -> Result<Value, String> {
     let query = parser::parse_with_sigma(source, sigma)?;
     if !matrix {
-        return super::NormalForm::new(query)?.gdg()?.solve_browser();
+        return super::NormalForm::with_ordering(query, ordering)?
+            .gdg()?
+            .solve_browser();
     }
     let expanded = matrix_size(&query)?;
     let normal = query.normalize_matrix()?;
@@ -466,7 +473,12 @@ pub fn solve_json_matrix(source: &str) -> Value {
     solve_with_sigma(source, "", true)
 }
 pub fn solve_with_sigma(source: &str, sigma: &str, matrix: bool) -> Value {
-    let mut result = request(source, sigma, || solve_inner(source, sigma, matrix));
+    solve_ordered(source, sigma, matrix, QubitOrdering::Static)
+}
+fn solve_ordered(source: &str, sigma: &str, matrix: bool, ordering: QubitOrdering) -> Value {
+    let mut result = request(source, sigma, || {
+        solve_inner(source, sigma, matrix, ordering)
+    });
     result["backend"] = json!(if matrix { "matrix" } else { "swta" });
     result["sigma"] = json!(sigma);
     result
@@ -490,10 +502,14 @@ mod ffi {
                 CHAIN.with(|cell| {
                     cell.borrow_mut().take();
                 });
-                let info = match serde_json::from_str(spec) {
+                let mut info: serde_json::Value = match serde_json::from_str(spec) {
                     Ok(info) => info,
                     Err(_) => return super::failure("Invalid QPF stream header.".into()),
                 };
+                // The web solver uses a single initial placement on both input paths.
+                if let Some(obj) = info.as_object_mut() {
+                    obj.entry("ordering").or_insert(json!("static"));
+                }
                 match GateChain::new(&info, sigma) {
                     Ok(chain) => {
                         CHAIN.with(|cell| *cell.borrow_mut() = Some(chain));
@@ -513,19 +529,35 @@ mod ffi {
         let result = CHAIN.with(|cell| {
             let mut slot = cell.borrow_mut();
             let Some(chain) = slot.as_mut() else {
-                return Err("No active QPF stream.".into());
+                return Err(super::failure("No active QPF stream.".into()));
             };
+            let before = chain.completed_applications();
             if let Err(e) = chain.push(&text) {
+                let mut result = super::failure(e);
+                if result["status"] == "LIMIT" {
+                    result["completed"] = json!(chain.completed_applications());
+                    result["ordering"] = json!(chain.ordering_report());
+                    if let Some(("shared", [nodes, arcs])) = chain.last_symbolic_size() {
+                        result["lastJ"] = json!({"nodes":nodes, "arcs":arcs});
+                    }
+                    // A sum delimiter can fail independently of a gate. Only
+                    // identify the failing head for a straight-line batch.
+                    if !text.lines().any(|line| matches!(line, "(" | "+" | ")"))
+                        && let Some(head) = text
+                            .lines()
+                            .nth((chain.completed_applications() - before) as usize)
+                    {
+                        result["application"] = json!(head);
+                    }
+                }
                 *slot = None;
-                return Err(e);
+                return Err(result);
             }
             Ok(())
         });
         match result {
             Ok(()) => std::ptr::null_mut(),
-            Err(e) => CString::new(super::failure(e).to_string())
-                .unwrap()
-                .into_raw(),
+            Err(e) => CString::new(e.to_string()).unwrap().into_raw(),
         }
     }
     #[unsafe(no_mangle)]
@@ -551,6 +583,17 @@ mod ffi {
         sigma: *const c_char,
     ) -> *mut c_char {
         unsafe { call(source, sigma, |c, s| super::solve_with_sigma(c, s, false)) }
+    }
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn qsmt_solve_fixed(
+        source: *const c_char,
+        sigma: *const c_char,
+    ) -> *mut c_char {
+        unsafe {
+            call(source, sigma, |c, s| {
+                super::solve_ordered(c, s, false, super::QubitOrdering::Fixed)
+            })
+        }
     }
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn qsmt_matrix(
@@ -598,6 +641,19 @@ mod ffi {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn web_defaults_to_static_and_can_keep_logical_order() {
+        let c = "CNOT[a,d](1_a ⊗ 0_b ⊗ 1_c ⊗ 0_d)";
+        let planned = solve_json(c);
+        let fixed = solve_ordered(c, "", false, QubitOrdering::Fixed);
+        assert_eq!(planned["status"], "SAT");
+        assert_eq!(planned["status"], fixed["status"]);
+        assert_eq!(planned["gates"]["ordering"]["policy"], "static");
+        assert_eq!(planned["gates"]["ordering"]["changes"], 1);
+        assert_eq!(fixed["gates"]["ordering"]["policy"], "fixed");
+        assert_eq!(fixed["gates"]["ordering"]["changes"], 0);
+        assert_eq!(planned["witness"]["gap"], fixed["witness"]["gap"]);
+    }
     #[test]
     fn exact_decimal_weights_and_bounds() {
         let c = "p · 0_q − 1/4 · 0_q";
