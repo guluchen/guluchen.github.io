@@ -8,6 +8,7 @@ import { makePlan, protocols, verifyAlignment } from "./planner.js?v=align1";
 import { solverStim } from "./cc-stim.js";
 import { acceptDistance, hasFaults, encodingStim } from "./analysis.js?v=projection1";
 import { pairMemories } from "./memory-bases.js?v=wires1";
+import { extractionQasm, inputQasm } from "./openqasm.js?v=qasm1";
 import { encoderView, inputSummary } from "./encoder-view.js?v=projection1";
 import { routedInput, verificationCount } from "./verification.js";
 import { $, all, el, icon, icons, routeIcon, show, enableGroup, download, saveJSON, basename, pill, options, number } from "./ui.js";
@@ -192,7 +193,7 @@ function renderControls() {
   show("cancel",running);
   $("main").setAttribute("aria-busy",running);
   for(const id of ["stimA","stimB","ccA","ccB","saveJob","distanceInput",
-       "inspectEncoder","encoderA","encoderB"]) $(id).disabled=running;
+       "inspectEncoder","encoderA","encoderB","inputQasm","planQasm","savePlan"]) $(id).disabled=running;
   $("computeDistance").disabled=running || step!==3 || !plan || !canTestDistance();
   $("saveDistances").disabled=running || !(distances.A || distances.B || distances.adaptive);
   $("silentStim").disabled=running || !silentStim;
@@ -829,6 +830,56 @@ for(const [i,key] of ["A","B"].entries()) {
 }
 $("stimA").onclick=()=>withFiles(list=>download("A.stim",list[0].stim));
 $("stimB").onclick=()=>withFiles(list=>download("B.stim",list[1].stim));
+
+// Resolve the basis by logical name. A can be Z memory on an imported PCM.
+function openQasm(encoding) {
+  const dialog=$("qasmDialog");
+  const adaptive=!encoding && plan.id==="flag-bridge";
+  let version=3;
+  const choose=v=>{
+    version=v;
+    for(const n of [2,3]) $("qasm"+n).setAttribute("aria-pressed",String(v===n));
+  };
+  $("qasm2").disabled=adaptive;
+  for(const n of [2,3]) $("qasm"+n).onclick=()=>choose(n);
+  choose(3);
+  show("qasmSchedule",!encoding);
+  show("qasmPair",!adaptive);
+  if(!encoding) {
+    $("qasmScheduleInfo").textContent=adaptive?
+      "OpenQASM 3.0 preserves the conditional second sweep. Supply an encoded input and decode the measured flags and syndromes separately.":
+      (plan.rounds.length===1?"One round.":"All "+plan.rounds.length+" rounds.")+" Supply the prepared data. The circuit ends before final data readout.";
+    $("qasmExtraction").onclick=()=>{
+      dialog.close();
+      try {
+        download(fileStem()+"-"+plan.id+"-extraction.qasm",extractionQasm(candidate().p,hardware,plan,version));
+      } catch(e) {error(e);}
+    };
+  }
+  if(!adaptive) {
+    $("qasmScope").textContent=encoding?"Input preparation only":"Full memory circuit";
+    $("qasmScopeInfo").textContent=encoding?
+      (preparation()==="ideal"?"This ideal reference can use nonlocal gates.":"Stops at the prepared input, before extraction."):
+      "Includes preparation, extraction and final data readout in the selected basis.";
+    for(const [i,m] of memories.entries()) $("qasm"+m.pauli).onclick=()=>{
+      dialog.close();
+      job("Exporting OpenQASM",async signal=>{
+        let file;
+        if(step===2) file=prepared.encoders[i];
+        else {
+          const scheduled=(await getFiles(signal))[i];
+          file=encoding?{...scheduled,stim:encodingStim(scheduled)}:scheduled;
+        }
+        const text=inputQasm(candidate().p,hardware,file,m,{version,full:!encoding,preparation:preparation()});
+        download(fileStem()+"-"+m.pauli+(encoding?"-encoding":"-memory")+".qasm",text);
+      });
+    };
+  }
+  dialog.showModal();
+}
+$("planQasm").onclick=()=>openQasm(false);
+$("inputQasm").onclick=()=>openQasm(true);
+
 $("saveJob").onclick=()=>withFiles((circuits,noise)=>saveJSON(fileStem()+"-circuits.json",
   {schema:"EasyQECC-circuit-inputs-v1",circuits,noise,vertices:hardware.ids}));
 $("distanceInput").onclick=()=>$("distanceFile").click();

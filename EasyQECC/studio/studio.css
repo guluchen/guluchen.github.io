@@ -413,6 +413,22 @@ dialog .panel-head{background:var(--surface);position:sticky;top:0;z-index:2}
 .dialog-body{padding:22px}
 .dialog-body h3:first-child{margin-top:0}
 .dialog-body p+p,.dialog-body a{margin-top:12px}
+#timeline .panel-head{flex-wrap:wrap;row-gap:5px}
+.circuit-exports{display:flex;align-items:center;gap:6px 16px;flex-wrap:wrap}
+.circuit-exports button{white-space:nowrap}
+#inputQasm,#planQasm{color:var(--deep)}
+#qasmDialog{width:min(94vw,455px)}
+#qasmDialog .dialog-body{display:grid;gap:17px}
+#qasmDialog .tabs button{min-width:63px}
+#qasmSchedule,#qasmPair{display:grid;gap:8px}
+#qasmPair .button-row{margin-top:4px}
+#qasmPair button{flex:1}
+#qasmDialog small{font-size:14px;line-height:1.45}
+#qasmDialog .qasm-note{padding-top:14px;border-top:1px solid var(--edge);font-size:13px}
+@media(max-width:420px){
+  #qasmDialog .dialog-body{padding:16px}
+  #qasmPair button{padding-inline:5px;font-size:14px}
+}
 #graphError{color:#ffa99e;overflow-wrap:anywhere}
 
 @media(min-width:801px) and (max-height:830px){
