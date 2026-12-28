@@ -23,12 +23,19 @@ def tanner_is_planar(rows, n):
 
 def planar_hardware(site):
     presets = json.loads((site / "presets.json").read_text())["presets"]
-    result = {}
+    sources = {}
     for preset in presets:
         graph_id = preset["id"]
         el_path = site / "graphs" / f"{graph_id}.el"
         graph = json.loads(el_path.with_suffix(".json").read_text())
-        el = graph.get("el") or el_path.read_text()
+        sources[graph_id] = graph.get("el") or el_path.read_text()
+    # Larger square grids are Studio presets. Certify the actual input
+    # bytes, so a graph edited in the browser cannot reuse this proof.
+    for entry in json.loads((site / "studio/graphs.json").read_text()):
+        if re.fullmatch(r"grid-(\d+)x\1", entry["id"]):
+            sources[entry["id"]] = entry["el"]
+    result = {}
+    for graph_id, el in sources.items():
         union = nx.Graph()
         for raw in el.splitlines():
             line = raw.strip()

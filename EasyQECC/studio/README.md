@@ -4,6 +4,14 @@
 
 Studio searches for a parity-check matrix (PCM) and a placement on a connectivity graph. The four steps are **PCM & placement → Encoding → Syndrome extraction → Analysis**. Prepare a known logical input, schedule the measurements and compare decoders on the same circuit. The browser and the terminal runner use the same WebAssembly solver. Your graph and results stay on your machine.
 
+## Choose a square grid
+
+The 5 × 5 grid stays in **Featured**. Under **Connectivity graph → Square grids**, choose any side length from 6 through 20. Each site connects to its horizontal and vertical neighbours. The grid has no diagonals or wraparound. A site in row `r` and column `c` has ID `r × side + c`, starting at zero in the top left.
+
+[6 × 6](https://guluchen.github.io/EasyQECC/?graph=grid-6x6) · [10 × 10](https://guluchen.github.io/EasyQECC/?graph=grid-10x10) · [15 × 15](https://guluchen.github.io/EasyQECC/?graph=grid-15x15) · [20 × 20](https://guluchen.github.io/EasyQECC/?graph=grid-20x20)
+
+The links select a graph without starting a search. Zoom in to see site IDs on dense grids. The browser and terminal runner accept up to 400 physical sites. Synthesis still uses at most 255 data qubits and 256 checks. Large searches can reach the time limit.
+
 ## Try all four methods on the 5 × 5 grid
 
 **Max shared ancilla** counts the extra checks allowed on each physical ancilla or flag. Set **0** for one check per site. Enter **1** for up to two checks per site, **2** for three, and so on. The same cap applies to syndrome roots, all bridge sites, both Tangled readouts and flags. Each check counts once, even when it is measured repeatedly. Data sites remain separate. Flags cannot double as measurement sites.

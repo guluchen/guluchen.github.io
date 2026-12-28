@@ -43,7 +43,6 @@ async function run(file) {
   const signal=new AbortController().signal;
   const graph=await workerTask(workerURL,{type:"parseGraph",id:req.graph,el:req.el},
     {label:"Graph reader",signal,budget:10000});
-  if(!graph.vertices.length || graph.vertices.length>256) throw Error("Use a graph with 1–256 qubits.");
   const hw=graphInfo(graph,req.el), sweepMode=req.m==null;
   const attempt=solverAttempt(workerURL,{sweepMode,signal,update:console.error});
   const progress=sweep=>{
