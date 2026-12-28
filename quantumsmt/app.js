@@ -1,10 +1,12 @@
-import {compile,verificationPlan,csvChunks,isTriple} from './unfold.js?v=ex2';
-import {mountAnf} from './anf-view.js?v=ex2';
-import {showQpf,coreText} from './section3.js?v=ex2';
-import {mountWalkthrough} from './construction.js?v=ex2';
-import {samples,example,variation} from './cases.js?v=ex2';
-import {esc,icon,overview,trace,matrices,syntax,credits} from './render.js?v=ex2';
-import {request,cancel,loaded} from './engine.js?v=ex2';
+import {quench} from './ising.js?v=tfim1';
+import {isingResult,accuracyForm,accuracyOutput,figureLabel} from './ising-view.js?v=tfim1';
+import {compile,verificationPlan,csvChunks,isTriple} from './unfold.js?v=tfim1';
+import {mountAnf} from './anf-view.js?v=tfim1';
+import {showQpf,coreText} from './section3.js?v=tfim1';
+import {mountWalkthrough} from './construction.js?v=tfim1';
+import {samples,example as makeExample,variation} from './cases.js?v=tfim1';
+import {esc,icon,overview,trace,matrices,syntax,credits} from './render.js?v=tfim1';
+import {request,cancel,loaded} from './engine.js?v=tfim1';
 
 const $=id=>document.getElementById(id);
 const source=$('source'),sigma=$('sigma'),select=$('examples'),nField=$('n');
@@ -16,18 +18,26 @@ const firstAlgorithm=samples.findIndex(s=>!s.ref);
 const formatTime=ms=>ms>=1000?(ms/1000).toFixed(2)+' s':Math.max(1,Math.round(ms))+' ms';
 let current,selected,backend='swta',stage='',tab='result',key='T';
 let last=null,lastMs=null,toastTimer,revision=0,benchmark=null,inspecting=false;
-const currentKey=()=>current.id+'-'+(current.n||0);
+const defaultTitle=document.title;
+const stepsField=$('tfim-steps');
+let stepCount=3;
+const ising=()=>current?.id==='tfim';
+const validSteps=k=>Number.isSafeInteger(k)&&k>=1;
+const example=(s,n)=>s.id==='tfim'?{...s,...quench(n,stepCount),n}:makeExample(s,n);
+const draftKey=(id,n,steps)=>id+'-'+n+(id==='tfim'?'-'+steps:'');
+const currentKey=()=>draftKey(current.id,current.n||0,current.steps);
 const clean=()=>source.value===current.code&&sigma.value===current.sigma;
-const validSize=(s,n)=>Number.isSafeInteger(n)&&n>=(s.min??1);
+const validSize=(s,n)=>Number.isSafeInteger(n)&&n>=(s.min??1)&&(s.id!=='tfim'||Number.isSafeInteger(n*n+1));
 const usesN=()=>!!current.generate||isTriple(source.value)&&(/\bfor\b|\[[^\]\n]*\bn\b/.test(source.value));
-const sizePending=()=>usesN()&&nField.valueAsNumber!==(current.n??2);
+const sizePending=()=>usesN()&&(nField.valueAsNumber!==(current.n??2)||ising()&&stepsField.valueAsNumber!==current.steps);
 const validVerdict=t=>t&&['SAT','UNSAT'].includes(t.status);
 const snapshot=()=>({code:source.value,sigma:sigma.value,n:current.n??2});
 
-// This is the only route from the editor to Rust. No statement, example
-// name, macro or loop bound crosses the WebAssembly boundary.
+// Programs are expanded by the same translator for every backend.
+// Local WFA additionally validates the two compact interval assertions.
 async function evaluate(method,pair,notify){
   let plan;
+  if(method==='local')return request('local','',pair.sigma,notify,{program:pair.code,n:pair.n});
   const solving=method==='swta'||method==='matrix';
   try{plan=(solving?verificationPlan:compile)(pair.code,pair.n);}
   catch(e){
@@ -116,7 +126,17 @@ function describe(){
   $('register').hidden=!usesN();
   $('dirty').hidden=original;
   $('dirty').textContent='Modified';
-  $('comparison').hidden=!current.generate||!original;
+  $('comparison').hidden=ising()||!current.generate||!original;
+  for(const el of [$('local-engine'),$('steps-label'),stepsField,$('ising-bar')])el.hidden=!ising();
+  $('side-label').textContent=ising()?'Side':'Size';
+  $('run-size').textContent=ising()?'Load & run':'Load size';
+  document.body.classList.toggle('is-ising',ising());
+  if(ising()){
+    const n=current.n,k=current.steps;
+    $('ising-time').textContent=original?n+' × '+n+' · '+(n*n).toLocaleString('en-US')+' spins · Jt = '+(k===1?'π/8':k===2?'π/4':k===4?'π/2':k+'π/8'):n+' × '+n+' · Edited program';
+    $('ising-model').innerHTML=original?'Open grid · <i>h</i><sub>x</sub>/<i>J</i> = 2 · <i>h</i><sub>z</sub> = 0 · <i>J</i>Δ<i>t</i> = π/8':'Time accuracy uses the original model.';
+    $('ising-figure').textContent=figureLabel(n);
+  }
   $('scale-link').querySelector('span').textContent=current.ref?'Algorithms':'Paper examples';
   $('question').textContent=original?current.question+(current.note?' '+current.note:''):triple?'Select QPF for the verification condition or ANF for its additive form.':'Run either backend on the edited QPF and constraint.';
   $('tip').innerHTML=original?'<strong>Try it</strong> '+esc(current.tip)+
@@ -124,12 +144,14 @@ function describe(){
     'Both inputs are kept in this tab for each example and size. <button class="textbtn" data-action="reset">Restore original'+icon('reset')+'</button>';
   $('copy-sigma').disabled=$('save-sigma').disabled=!sigma.value.trim();
   if(usesN()){
-    const valid=validSize(current,nField.valueAsNumber);
+    const stepsOK=!ising()||validSteps(stepsField.valueAsNumber);
+    const valid=validSize(current,nField.valueAsNumber)&&stepsOK;
+    stepsField.setAttribute('aria-invalid',String(!stepsOK));
     nField.style.setProperty('--size-width',Math.max(8,nField.value.length)+'ch');
     nField.setAttribute('aria-invalid',String(!valid));
     $('run-size').disabled=!valid;
-    $('size-hint').textContent=!valid?'Enter a whole number ≥ '+current.min+' that the browser can represent exactly.':
-      sizePending()?'Showing n = '+current.n+'. Load to change.':'n ≥ '+current.min+' · '+(original?'Editable program':'Draft for n = '+current.n);
+    $('size-hint').textContent=!stepsOK?'Choose a positive whole number of steps.':!valid?'Enter a whole number ≥ '+current.min+' that the browser can represent exactly.':
+      sizePending()?'Showing n = '+current.n+(ising()?', steps = '+current.steps:'')+'. Load to change.':ising()?'Side length n ≥ 2. More steps give a later final time.':'n ≥ '+current.min+' · '+(original?'Editable program':'Draft for n = '+current.n);
   }
 }
 
@@ -198,6 +220,10 @@ function shareURL(withText){
   if(usesN())url.searchParams.set('n',current.n);
   // Keep the original worker identifier and accept existing shared links.
   if(backend==='matrix')url.searchParams.set('backend','explicit');
+  if(ising()){
+    url.searchParams.set('steps',current.steps);
+    if(backend!=='matrix')url.searchParams.set('backend',backend);
+  }
   url.hash=withText?new URLSearchParams({q:source.value,s:sigma.value,e:current.id}).toString():current.id;
   return url;
 }
@@ -215,18 +241,26 @@ function readURL(){
   const s=samples[index];
   const raw=url.searchParams.get('n');
   const n=raw===null?s.n:Number(raw);
-  const invalid=raw!==null&&!validSize(s,n);
+  const stepParam=Number(url.searchParams.get('steps')??3);
+  const badSteps=s.id==='tfim'&&!validSteps(stepParam);
+  if(s.id==='tfim')stepCount=badSteps?3:stepParam;
+  const invalid=badSteps||raw!==null&&!validSize(s,n);
   const size=invalid?s.n:n;
-  const method=['explicit','matrix'].includes(url.searchParams.get('backend'))?'matrix':'swta';
+  const method=['explicit','matrix'].includes(url.searchParams.get('backend'))?'matrix':
+    s.id==='tfim'&&url.searchParams.get('backend')!=='swta'?'local':'swta';
   const shared=input?{code:input.get('q'),sigma:input.get('s')??''}:null;
+  const viewTime=url.searchParams.get('view')==='time'&&!invalid&&!input&&s.id==='tfim';
   const viewAnf=url.searchParams.get('view')==='anf'&&!invalid&&(i>=0||!!input);
   const viewQpf=['qpf','desugar'].includes(url.searchParams.get('view'))&&!invalid&&!input&&i>=0;
-  change(index,{size,method,shared,auto:!input&&!invalid&&i>=0&&!viewQpf&&!viewAnf,write:false});
-  if(viewAnf)inspect('anf');
+  change(index,{size,method,shared,auto:!input&&!invalid&&i>=0&&!viewQpf&&!viewAnf&&!viewTime,write:false});
+  if(viewTime)openTime(url.searchParams.get('slices')==='64'?64:16);
+  else if(ising()&&url.searchParams.get('view')==='paper')showPaper(true);
+  else if(viewAnf)inspect('anf');
   else if(viewQpf)inspect('syntax');
   if(stage&&url.searchParams.get('view')==='build')openAfterRun={token:revision,step:url.searchParams.get('step')||''};
   if(invalid){
-    nField.value=raw;
+    if(raw!==null)nField.value=raw;
+    if(badSteps)stepsField.value=url.searchParams.get('steps');
     describe();
     render();
     toast('Choose a supported size. No formula was run.');
@@ -250,7 +284,7 @@ function rememberDraft(){
   if(clean())drafts.delete(currentKey());
   else drafts.set(currentKey(),snapshot());
 }
-function change(index,{size,method=backend,shared,auto=true,write=true}={}){
+function change(index,{size,method,shared,auto=true,write=true}={}){
   abandon();
   if(dialog.open){closeAnf?.();closeAnf=null;dialog.close();dialog.classList.remove('anf-inspect','s3-inspect','construction');}
   const previous=current?.id;
@@ -259,10 +293,16 @@ function change(index,{size,method=backend,shared,auto=true,write=true}={}){
   const chosen=size??lastSize.get(s.id)??s.n??2;
   current=s.generate?example(s,chosen):{...s,n:chosen,min:1};
   select.value=current.id;
-  backend=method;
+  backend=method??(ising()&&previous!==current.id?'local':backend);
+  if(!ising()&&backend==='local')backend='swta';
+  stepsField.value=stepCount;
   lastSize.set(current.id,current.n);
   nField.min=current.min;nField.value=current.n;
-  if(previous!==current.id)$('comparison').open=false;
+  if(previous!==current.id){
+    $('comparison').open=false;
+    showPaper(false);
+    document.title=ising()?'2D Ising quench · QuantumSMT solver':defaultTitle;
+  }
   const fill=shared??drafts.get(currentKey())??current;
   source.value=fill.code;sigma.value=fill.sigma;
   if(shared)rememberDraft();
@@ -279,12 +319,18 @@ sigma.addEventListener('input',edited);
 nField.addEventListener('input',()=>{describe();render();});
 function loadSize(){
   if(!validSize(current,nField.valueAsNumber)){nField.focus();return;}
+  if(ising()){
+    if(!validSteps(stepsField.valueAsNumber)){stepsField.focus();return;}
+    stepCount=stepsField.valueAsNumber;
+  }
   const size=nField.valueAsNumber;
   const keep=!clean()&&(!current.generate||example(samples[selected],size).code===current.code);
-  change(selected,{size,shared:keep&&!drafts.has(current.id+'-'+size)?snapshot():undefined});
+  change(selected,{size,shared:keep&&!drafts.has(draftKey(current.id,size,stepCount))?snapshot():undefined});
 }
 nField.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();loadSize();}};
 $('run-size').onclick=loadSize;
+stepsField.onkeydown=nField.onkeydown;
+stepsField.oninput=()=>{describe();render();};
 
 // A timing is usable only for the exact input pair and backend measured.
 function timeKey(s,method){return JSON.stringify([s.id??current.id,s.n??2,s.code,s.sigma,method]);}
@@ -306,6 +352,7 @@ function controls(){
   $('shortcut').hidden=!!used;
   $('run').title=busy||benchmark?'Stop computation':'Run solver';
   $('anf').disabled=$('desugar').disabled=!!used||!!sizePending();
+  $('accuracy').disabled=!!used||!!sizePending();
   for(const b of document.querySelectorAll('#backend button')){
     const m=b.dataset.engine, active=m===backend;
     b.setAttribute('aria-pressed',String(active));
@@ -375,6 +422,10 @@ async function run(method=backend){
       const {done,total}=counts;
       const unit=counts.choices?'applications':'gates';
       const box=panel.querySelector('.waiting p');
+      if(box&&method==='local'){
+        box.textContent=counts.phase==='separator'?'Exact separator passes · '+done+' / '+total:done===total?'All operations read. Contracting the light cone and checking the interval…':'Reading the circuit · '+done.toLocaleString('en-US')+' / '+total.toLocaleString('en-US');
+        return;
+      }
       if(box)box.textContent=done===total?'All '+total.toLocaleString('en-US')+' '+unit+' complete. Checking for a positive direction…':
         done.toLocaleString('en-US')+' of '+total.toLocaleString('en-US')+' '+unit+' processed, working backward from B ('+Math.floor(done*100/total)+'%).';
     }
@@ -402,10 +453,13 @@ function explicitRun(method=backend){
 }
 function render(idle=''){
   controls();comparison();
-  if(!last?.trials)tab='result';
+  const local=backend==='local';
+  const details=local?!!last?.circuit:!!last?.trials;
+  $('tab-matrices').textContent=local?'Automata':'Matrices';
+  if(!details)tab='result';
   for(const b of tabs){
     const active=b.dataset.tab===tab;
-    b.disabled=!last?.trials&&b.dataset.tab!=='result';
+    b.disabled=!details&&b.dataset.tab!=='result';
     b.setAttribute('aria-selected',String(active));b.tabIndex=active?0:-1;
   }
   panel.setAttribute('aria-labelledby','tab-'+tab);
@@ -420,7 +474,7 @@ function render(idle=''){
     $('summary').textContent=title;
     panel.innerHTML='<div class="waiting">'+icon('code')+'<h3>'+title+'</h3><p>'+(isTriple(source.value)?'Select QPF to inspect C = A − wp(P)(B), or run the solver directly.':'Run the solver on C with the constraint Σ.')+'</p></div>';
   }else{
-    panel.innerHTML=tab==='matrices'?matrices(last,key):tab==='trace'?trace(last):overview(last);
+    panel.innerHTML=local?isingResult(last,tab,clean()?current.steps:null):tab==='matrices'?matrices(last,key):tab==='trace'?trace(last):overview(last);
     $('summary').textContent=last.status+' '+(panel.querySelector('h3')?.textContent||'');
   }
 }
@@ -509,7 +563,7 @@ function sizesCSV(button){
     return;
   }
   const gzip=g.tape.count>500000&&!!globalThis.CompressionStream;
-  const job=exportJob=new Worker('./qpf-export.js?v=ex2',{type:'module'});
+  const job=exportJob=new Worker('./qpf-export.js?v=tfim1',{type:'module'});
   button.textContent='Cancel export';
   function stop(){
     job.terminate();exportJob=null;
@@ -557,6 +611,10 @@ document.addEventListener('click',e=>{
     field.focus();field.setRangeText(b.dataset.insert,field.selectionStart,field.selectionEnd,'end');
     edited();return;
   }
+  if(b.dataset.ising==='save'&&last?.circuit){
+    saveJson('quench-'+current.n,{input:snapshot(),elapsed_ms:lastMs,output:last});
+    return;
+  }
   if(b.dataset.engine){syncMethod(b.dataset.engine);return;}
   if(b.dataset.size){
     change(selected,{size:Number(b.dataset.size),method:b.dataset.method||backend});
@@ -584,6 +642,57 @@ document.addEventListener('click',e=>{
   if(b.dataset.action==='reset')$('restore').click();
   if(b.id==='expand')show('matrix');
 });
+function saveJson(name,data){
+  download(name+'.json',JSON.stringify(data,null,2)+'\n');
+}
+function showPaper(open){
+  $('ising-paper').hidden=!open;
+  $('paper-toggle').setAttribute('aria-expanded',String(open));
+}
+$('paper-toggle').onclick=()=>showPaper($('ising-paper').hidden);
+$('accuracy').onclick=()=>openTime();
+function openTime(initialSlices=16){
+  if(stage||benchmark||inspecting||dialog.open||sizePending())return;
+  inspecting=true;
+  controls();
+  $('dialog-title').textContent='Time accuracy · 2D Ising quench';
+  dialog.classList.add('wide');
+  dialogBody.innerHTML=accuracyForm(current.n,clean()?current.steps:0);
+  $('acc-slices').value=String(initialSlices);
+  dialog.showModal();dialogBody.scrollTop=0;
+  const form=$('acc-form'),result=$('acc-result'),button=$('acc-run');
+  const read=()=>({n:$('acc-n').valueAsNumber,units:$('acc-time').value,slices:$('acc-slices').valueAsNumber});
+  const clear=()=>{revision++;cancel();button.textContent='Check error';result.innerHTML='';};
+  form.oninput=clear;
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    if(button.textContent==='Stop'){clear();return;}
+    const spec=read();
+    if(![spec.n,spec.slices].every(Number.isSafeInteger)||spec.n<2||spec.slices<1)return;
+    const token=++revision;
+    button.textContent='Stop';
+    result.textContent='Enclosing the continuous and split evolutions…';
+    const reply=await request('accuracy',JSON.stringify(spec),'');
+    if(!dialog.open||token!==revision)return;
+    button.textContent='Check error';
+    result.innerHTML=accuracyOutput(reply.result);
+    const save=$('acc-save');
+    if(save)save.onclick=()=>saveJson('accuracy-'+spec.n+'-t'+spec.units+'-'+spec.slices,
+      {input:spec,convention:'Z = +1 on zero input. For the all-down display, negate and exchange both endpoints of magnetization intervals.',output:reply.result});
+  };
+  const match=$('acc-match');
+  if(match)match.onclick=()=>{
+    clear();
+    $('acc-n').value=current.n;
+    $('acc-time').value=String(current.steps);
+    $('acc-slices').value=current.steps;
+    form.requestSubmit();
+  };
+  for(const b of dialogBody.querySelectorAll('[data-slices]')){
+    b.onclick=()=>{clear();$('acc-slices').value=b.dataset.slices;form.requestSubmit();};
+  }
+  form.requestSubmit();
+}
 function syncMethod(method){
   if(sizePending())return;
   backend=method;

@@ -1,0 +1,83 @@
+//! Opt-in local observable reduction for a zero-input echo. It checks the
+//! actual streamed gates, eliminates path bits, then uses the ordinary
+//! SWTA/WFA → GDG → PosDir implementation on the resulting factors.
+mod circuit;
+mod contract;
+mod dyadic;
+mod frontier;
+mod paths;
+pub use circuit::Session;
+use num::{BigRational as Rat, Zero};
+use serde_json::{Value, json};
+use swta_loewner::{Ket, Number, Order, numbers::integer};
+type Res<T> = Result<T, String>;
+
+fn check(sites: usize, p: &Number, l: &Rat, h: &Rat) -> Res<Value> {
+    let (a, b) = p.parts();
+    if !a.im.is_zero()
+        || !b.im.is_zero()
+        || (!p.is_zero() && !p.positive_real())
+        || (p + &integer(-1)).positive_real()
+    {
+        return Err("Internal error: the path weight is not a probability.".into());
+    }
+    // W = U† P_c U Π, where Π = |0…0><0…0|. Then W† |0…0> = p |0…0>.
+    // The untouched final qubit checks the two bounds in orthogonal blocks.
+    // Keep all sites (including the complement of the cone) in J.
+    let z = Ket::basis(sites + 1, 0)?;
+    let o = Ket::basis(sites + 1, 1)?;
+    let lo = Number::real(l.clone());
+    let hi = Number::real(h.clone());
+    let pre = z
+        .scaled(lo.clone())
+        .projector()
+        .difference(&o.scaled(hi.clone()).projector())?;
+    let wp = z
+        .scaled(p.clone())
+        .projector()
+        .difference(&o.scaled(p.clone()).projector())?;
+    let reduced = pre.prepare_le(&wp)?;
+    let report = reduced.check_nonpositive(&[])?;
+    let violated = if (&lo + &(&integer(-1) * p)).positive_real() {
+        "lower"
+    } else if (p + &(&integer(-1) * &hi)).positive_real() {
+        "upper"
+    } else {
+        ""
+    };
+    // Cross-check GDG with the exact sign of each algebraic scalar.
+    let status = match report.order {
+        Order::Holds if violated.is_empty() => "UNSAT",
+        Order::Violated(_) if !violated.is_empty() => "SAT",
+        Order::Unknown(reason) => return Err(format!("Z3 {reason}")),
+        _ => return Err("Internal error: GDG and the independent sign check disagree.".into()),
+    };
+    let magnetization = &(&integer(2) * p) + &integer(-1);
+    Ok(
+        json!({"status":status,"lower":l.to_string(),"upper":h.to_string(),"violated":violated,
+        "p":display(p),"m":display(&magnetization),
+        "gdg":{"columns":reduced.column_count().to_string(),"decisionReads":report.decision_reads,
+            "validationReads":report.validation_reads,"statistics":reduced.statistics()}}),
+    )
+}
+
+// Outward 12-place rounding by exact comparisons. No floating-point value
+// affects a bound or a verdict, even if the two radicals nearly cancel.
+fn display(x: &Number) -> Value {
+    let (a, b) = x.parts();
+    let den = 1_000_000_000_000_i64;
+    let mut lo = -den;
+    let mut hi = den;
+    let diff = |k: i64| x + &Number::real(Rat::new((-k).into(), den.into()));
+    while lo < hi {
+        let k = lo + (hi - lo + 1) / 2;
+        let d = diff(k);
+        if d.is_zero() || d.positive_real() {
+            lo = k;
+        } else {
+            hi = k - 1;
+        }
+    }
+    let up = lo + i64::from(!diff(lo).is_zero());
+    json!({"a":a.re.to_string(),"b":b.re.to_string(),"denominator":den,"lower":lo,"upper":up})
+}

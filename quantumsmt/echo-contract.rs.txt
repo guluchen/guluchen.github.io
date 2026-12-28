@@ -1,0 +1,230 @@
+//! Exact contraction of the path sum for a retained circuit.
+//! The inner path bits index deterministic weighted automata.
+//! Synchronized products and partial traces never list complete paths.
+use super::circuit::{Layer, Rotation};
+use super::frontier;
+use super::paths::{Id, Paths};
+use super::{Rat, Res, Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use swta_loewner::numbers::integer;
+use swta_loewner::{Number, compiler::omega};
+type Bit = Option<usize>; // None is the fixed bit 0, never an unconstrained bit.
+pub(super) type Scope = BTreeSet<usize>;
+
+pub(super) struct Factor {
+    pub(super) scope: Scope,
+    pub(super) edge: Id,
+}
+pub(super) struct Network {
+    pub(super) arena: Paths,
+    pub(super) parts: Vec<Factor>,
+    width: usize,
+}
+
+impl Network {
+    fn new() -> Self {
+        Self {
+            arena: Paths::new(),
+            parts: vec![],
+            width: 0,
+        }
+    }
+    // g(a,b)=same when a=b and diff otherwise. A bit can be fixed at zero.
+    fn parity(&mut self, x: Bit, y: Bit, same: Number, diff: Number) -> Res<()> {
+        let mut scope = Scope::new();
+        let s = &mut self.arena;
+        let same = s.leaf(same)?;
+        let diff = s.leaf(diff)?;
+        let edge = match (x, y) {
+            _ if x == y || same == diff => same,
+            (Some(i), None) | (None, Some(i)) => {
+                scope.insert(i);
+                s.branch(i, same, diff)?
+            }
+            (Some(i), Some(j)) => {
+                scope.extend([i, j]);
+                let a = s.branch(i.max(j), same, diff)?;
+                let b = s.branch(i.max(j), diff, same)?;
+                s.branch(i.min(j), a, b)?
+            }
+            _ => unreachable!(),
+        };
+        self.parts.push(Factor { scope, edge });
+        Ok(())
+    }
+
+    fn eliminate(&mut self, var: usize) -> Res<()> {
+        let (mut selected, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.parts)
+            .into_iter()
+            .partition(|f| f.scope.contains(&var));
+        self.parts = rest;
+        let mut scope = Scope::new();
+        selected.sort_by_key(|f| f.scope.len());
+        let s = &mut self.arena;
+        let mut e = 1;
+        for f in selected {
+            scope.extend(f.scope);
+            e = s.product(e, f.edge)?;
+        }
+        self.width = self.width.max(scope.len());
+        scope.remove(&var);
+        let edge = s.sum_out(e, var)?;
+        self.parts.push(Factor { scope, edge });
+        Ok(())
+    }
+
+    fn evaluate(
+        mut self,
+        variables: usize,
+        exponent: usize,
+        force_table: bool,
+    ) -> Res<(Number, Value)> {
+        let mut neighbors = vec![Scope::new(); variables];
+        for f in &self.parts {
+            for &i in &f.scope {
+                for &j in &f.scope {
+                    if i != j {
+                        neighbors[i].insert(j);
+                    }
+                }
+            }
+        }
+        let base = frontier::schedule(&neighbors, 0);
+        if force_table || base.1 > 16 {
+            return frontier::contract(self, neighbors, base, exponent);
+        }
+        for i in base.2 {
+            self.eliminate(i)?;
+        }
+        let mut p = Number::one();
+        for x in self.parts {
+            if !x.scope.is_empty() {
+                return Err("Internal error: A path variable is still free.".into());
+            }
+            p = &p * &self.arena.value(x.edge)?;
+        }
+        Ok((
+            p,
+            json!({"pathBits":variables,"maxBucketBits":self.width,"internedStates":self.arena.sizes().0,"finalWeights":self.arena.sizes().1,
+            "products":self.arena.products,"sums":self.arena.sums}),
+        ))
+    }
+}
+
+pub(super) fn probability(layers: &[Layer], center: usize) -> Res<(Number, Value)> {
+    probability_impl(layers, center, false)
+}
+
+fn probability_impl(layers: &[Layer], center: usize, force_table: bool) -> Res<(Number, Value)> {
+    let mut remaining = BTreeMap::<usize, usize>::new();
+    for &Rotation(a, b, _) in layers.iter().flatten() {
+        if b == 0 {
+            *remaining.entry(a).or_default() += 1;
+        }
+    }
+    if remaining.iter().any(|(&i, &n)| n == 0 || i == 0) {
+        return Err("Invalid X layer.".into());
+    }
+    let variables = remaining
+        .iter()
+        .map(|(&i, &n)| 2 * (n - 1) + usize::from(i != center))
+        .sum::<usize>();
+    let mut network = Network::new();
+    let mut current = BTreeMap::<usize, [Bit; 2]>::new();
+    let mut next = 0;
+    let mut fresh = || {
+        next += 1;
+        Some(next - 1)
+    };
+    let half = Number::real(Rat::new(1.into(), 2.into()));
+    for &Rotation(a, b, k) in layers.iter().flatten() {
+        let input = current.get(&a).copied().unwrap_or([None; 2]);
+        let phase = omega(k.rem_euclid(8) as u8);
+        if b == 0 {
+            let r = remaining.get_mut(&a).unwrap();
+            *r -= 1;
+            // Trace out each unobserved output, and set the readout to zero.
+            // Subsequent diagonal interactions do not change its bit value.
+            let output = if *r != 0 {
+                [fresh(), fresh()]
+            } else if a == center {
+                [None; 2]
+            } else {
+                [fresh(); 2]
+            };
+            let same = &half * &(&Number::one() + &phase);
+            let diff = &half * &(&Number::one() + &(&integer(-1) * &phase));
+            network.parity(input[0], output[0], same.clone(), diff.clone())?;
+            network.parity(input[1], output[1], same.conj(), diff.conj())?;
+            current.insert(a, output);
+        } else {
+            let other = current.get(&b).copied().unwrap_or([None; 2]);
+            network.parity(input[0], other[0], Number::one(), phase.clone())?;
+            network.parity(input[1], other[1], Number::one(), phase.conj())?;
+        }
+    }
+    if next != variables {
+        return Err("Internal error: Invalid path count.".into());
+    }
+    // Every ket/bra X pair contributes at most two factors of 1/2.
+    // For k = ±2 the numerator pair contains 2, and for k = ±4
+    // the rotation is deterministic. ZZ phases are algebraic integers.
+    let exponent = layers
+        .iter()
+        .flatten()
+        .filter(|r| r.1 == 0)
+        .map(|r| match r.2.abs() {
+            4 => 0,
+            2 => 1,
+            _ => 2,
+        })
+        .sum();
+    network.evaluate(variables, exponent, force_table)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use num::Zero;
+
+    #[test]
+    fn sparse_diagrams_and_wide_tables_agree_exactly() {
+        let mut seed = 24031u32;
+        let mut next_angle = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            [-4, -3, -2, -1, 1, 2, 3, 4][(seed >> 29) as usize]
+        };
+        let mut saw_radical = [false; 2];
+        for sample in 0..32 {
+            let n = 2 + sample % 3;
+            let mut layers = vec![];
+            for j in 0..=sample % 4 {
+                if j > 0 {
+                    layers.push((1..n).map(|i| Rotation(i, i + 1, next_angle())).collect());
+                }
+                layers.push((1..=n).map(|i| Rotation(i, 0, next_angle())).collect());
+            }
+            let center = 1 + sample % n;
+            let (expected, info) = probability_impl(&layers, center, false).unwrap();
+            let (actual, log) = probability_impl(&layers, center, true).unwrap();
+            assert!(info["mode"].is_null());
+            assert_eq!(log["mode"], "separator");
+            assert_eq!(actual, expected, "sample {sample}");
+            let b = &actual.parts().1.re;
+            if !b.is_zero() {
+                saw_radical[usize::from(*b > Rat::zero())] = true;
+            }
+        }
+        assert_eq!(saw_radical, [true, true]);
+    }
+
+    #[test]
+    fn multiple_residue_pairs_with_nonzero_radical() {
+        // With only a single spin, 45 successive Rx(π/4) have the same
+        // probability as a single Rx(5π/4). This forces 90 denominator bits.
+        let layers = vec![vec![Rotation(1, 0, 1)]; 45];
+        let (p, log) = probability_impl(&layers, 1, true).unwrap();
+        assert_eq!(log["passes"], 6);
+        assert_eq!(p, probability(&[vec![Rotation(1, 0, -3)]], 1).unwrap().0);
+        assert!(!p.parts().1.re.is_zero());
+    }
+}

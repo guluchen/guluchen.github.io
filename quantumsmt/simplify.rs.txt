@@ -7,10 +7,16 @@ use z3::{
     ast::{Ast, Real},
 };
 
-pub(super) struct Simplifier {
+pub struct Simplifier {
     sum: Tactic,
     wrapper: FuncDecl,
     half: Real,
+}
+
+impl Default for Simplifier {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Simplifier {
@@ -24,7 +30,7 @@ impl Simplifier {
             // First distribute over sums, then collect the monomials
             // it created (including products with 1 or -1).
             sum: sum.and_then(&sum),
-            half: crate::qpf::sqrt_half(),
+            half: crate::scalar::sqrt_half(),
             wrapper: FuncDecl::new("qsmt_simplify", &[&Sort::real()], &Sort::bool()),
         }
     }
@@ -90,11 +96,11 @@ impl Simplifier {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::integer;
+    use crate::scalar::integer;
 
     #[test]
     fn z3_cancels_rational_multiples_of_the_same_radical() {
-        let h = crate::qpf::sqrt_half();
+        let h = crate::scalar::sqrt_half();
         let x = Real::new_const("x");
         let y = Real::new_const("y");
         let a = (&h / integer(16)).simplify();
@@ -109,7 +115,7 @@ mod tests {
             .power(Real::from_rational(1, 2))
             .simplify();
         let x = Real::new_const("qsmt_simplify");
-        let z = (&a + crate::qpf::sqrt_half()) * &x;
+        let z = (&a + crate::scalar::sqrt_half()) * &x;
         let got = Simplifier::new().real(z.clone());
         for i in [-1, 0, 2] {
             let delta = (&got - &z).substitute(&[(&x, &integer(i))]).simplify();

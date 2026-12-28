@@ -1,3 +1,4 @@
+import {quench} from "./ising.js?v=tfim1";
 // Templates are editor text only. No program name reaches the solver.
 const gate = (name, ...qs) => name+'['+qs.join(',')+']';
 const h = q => gate('H',q);
@@ -290,6 +291,8 @@ export const algorithms = [
     'Does the Fourier transform of the uniform superposition of even inputs have support only at 0 and 2ⁿ⁻¹?'],
   ['ising','Ising · XX evolution',4,2,[2,3,4,6,9],ising,
     'Do nearest-neighbor XX interactions preserve even parity on the zero input?'],
+  ['tfim','2D Ising quench',14,2,[2,3,4,5,7,14,20],quench,
+    'Is the probability of measuring zero at the center between 0.53 and 0.54?'],
   ['vqe','VQE · local energy',4,2,[2,4,8,16,32],vqe,
     'For the uniform product ansatz, is the expectation of −Z₁Z₂ − X₁ at least −1?'],
   ['hhl','HHL · success filter',3,2,[2,3,4],hhl,

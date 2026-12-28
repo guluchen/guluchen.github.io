@@ -1,0 +1,85 @@
+//! Uniform control of the dropped X fields on the first frozen shell.
+//! Walk counts and the two time integrals are explained in CONTINUOUS.md.
+use super::{Clock, Q, Z, whole};
+use num::{One, Zero};
+
+fn paths(first: usize, d: usize) -> usize {
+    // Paths from the origin to the first frozen shell. The shortest
+    // ones are monotone. Longer ones have at most 3 forward choices.
+    if d == first {
+        4 * ((1 << d) - 1)
+    } else {
+        4 * 3usize.pow((d - 1) as u32)
+    }
+}
+
+pub(super) fn continuous(radius: usize, r: &Clock) -> Q {
+    let t = r.upper();
+    let u = &t * &t;
+    let v = whole(8) * &u;
+    let d = radius + 1;
+    let term = |k: usize| {
+        let factorial = (1..=2 * k + 2).fold(Z::one(), |a, b| a * b);
+        whole(16) * &u * v.pow(k as i32) / factorial
+    };
+    let leading = whole(paths(d, d)) * term(d);
+    let k = d + 2;
+    let next = whole(paths(d, k)) * term(k);
+    let ratio = whole(9) * &v * &v / whole((2 * k + 3..=2 * k + 6).product());
+    if ratio >= Q::one() {
+        return whole(2);
+    }
+    (leading + next / (Q::one() - ratio)).min(whole(2))
+}
+
+pub(super) fn discrete(radius: usize, r: &Clock, slices: usize) -> Q {
+    // A and B denote integration against the field and bond pulses.
+    // After d alternating pairs (BA)^d, the two remaining integrations
+    // A² contribute (remaining field duration)² / 2. Use integer units
+    // of duration t/(2*slices). Each bond pulse has length two units.
+    let first = radius + 1;
+    if slices < first {
+        return Q::zero();
+    }
+    let last = slices.min(13);
+    let mut a = vec![Z::zero(); last + 1];
+    let mut b = a.clone();
+    let mut double = a.clone();
+    b[0] = Z::one();
+    for j in 0..slices {
+        let field = if j == 0 { 1u8 } else { 2u8 };
+        for d in 1..=last {
+            a[d] += &b[d - 1] * field;
+        }
+        let after = Z::from(2 * (slices - j) - 1).pow(2);
+        for d in 1..=last {
+            b[d] += &a[d] * 2;
+            double[d] += &a[d] * &after;
+        }
+    }
+    let t = r.upper();
+    let tick = (&t / whole(2 * slices)).pow(2);
+    let mut sum = Q::zero();
+    for d in (first..=last).step_by(2) {
+        sum += whole(16 * paths(first, d)) * (&tick * whole(8)).pow(d as i32) * &tick * &double[d];
+    }
+    // For the rest, drop cross-order constraints between the field
+    // and bond pulses. Each ordered integral is at most t^m / m!.
+    let d = if (last - first) % 2 == 0 {
+        last + 2
+    } else {
+        last + 1
+    };
+    if d <= slices {
+        let u = &t * &t;
+        let v = whole(8) * &u;
+        let fact = |n| (1..=n).fold(Z::one(), |a, b| a * b);
+        let head = whole(16 * paths(first, d)) * &u * v.pow(d as i32) / (fact(d + 2) * fact(d));
+        let ratio = whole(9) * &v * &v / whole((d + 1) * (d + 2) * (d + 3) * (d + 4));
+        if ratio >= Q::one() {
+            return whole(2);
+        }
+        sum += head / (Q::one() - ratio);
+    }
+    sum.min(whole(2))
+}

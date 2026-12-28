@@ -1,0 +1,159 @@
+//! Synchronized construction. Supports use one-based closed intervals here
+//! to match the compiler. Public qubit and color positions start at zero.
+use crate::{
+    index::Colors,
+    series::{
+        Arena, Edge, Letter, Res,
+        sites::{self as digit, Layout},
+    },
+};
+
+#[derive(Clone)]
+pub struct Family {
+    pub j: Edge,
+    pub d: Edge,
+    pub colors: Colors,
+    pub sites: Sites,
+}
+
+pub type Sites = Vec<(usize, usize)>;
+pub fn sites(mut spans: Sites, tensor: bool) -> Result<Sites, String> {
+    spans.sort_unstable();
+    let mut out: Sites = vec![];
+    for (lo, hi) in spans {
+        if lo > hi {
+            continue;
+        }
+        if let Some(s) = out.last_mut()
+            && lo <= s.1 + 1
+        {
+            if tensor && lo <= s.1 {
+                return Err(format!("Tensor operands share qubit {lo}."));
+            }
+            s.1 = s.1.max(hi);
+        } else {
+            out.push((lo, hi));
+        }
+    }
+    Ok(out)
+}
+
+fn missing(wanted: &Sites, have: &Sites) -> Sites {
+    let mut out = vec![];
+    let mut i = 0;
+    for &(first, last) in wanted {
+        let mut next = first;
+        while i < have.len() && have[i].0 <= last {
+            let (lo, hi) = have[i];
+            if lo > next {
+                out.push((next, lo - 1));
+            }
+            next = hi + 1;
+            i += 1;
+        }
+        if next <= last {
+            out.push((next, last));
+        }
+    }
+    out
+}
+fn combined(a: &Sites, b: &Sites, tensor: bool) -> Res<Sites> {
+    sites(a.iter().chain(b).copied().collect(), tensor)
+}
+
+pub struct Builder {
+    pub s: Arena,
+    pub l: Layout,
+}
+impl Builder {
+    pub fn new(width: usize, selectors: usize) -> Res<Self> {
+        let slots = selectors
+            .checked_add(1)
+            .and_then(usize::checked_next_power_of_two);
+        let length = width.checked_next_power_of_two();
+        if width == 0
+            || length
+                .zip(slots)
+                .and_then(|(n, k)| (n as u64).checked_mul(k as u64))
+                .is_none()
+        {
+            return Err(
+                "Execution limit: The physical register cannot be indexed on this machine.".into(),
+            );
+        }
+        let l = Layout::new(width, selectors + 1);
+        let mut s = Arena::new();
+        s.blank(l.height)?;
+        Ok(Self { s, l })
+    }
+    pub fn finish(self, family: Family) -> Res<crate::Factors> {
+        crate::Factors::from_builder(self, family)
+    }
+    pub fn span(&mut self, lo: usize, hi: usize, slot: usize, w: Letter) -> Res<Edge> {
+        self.l.span(&mut self.s, lo - 1, hi, slot, w)
+    }
+    pub fn literal(&mut self, lo: usize, hi: usize, one: bool) -> Res<Family> {
+        let d = self.s.blank(self.l.height)?;
+        let j = if one && lo <= hi {
+            self.span(lo, hi, 0, digit::E10)?
+        } else {
+            d
+        };
+        Ok(Family {
+            j,
+            d,
+            colors: Colors::unit(),
+            sites: sites(vec![(lo, hi)], false)?,
+        })
+    }
+    pub fn identity(&mut self, support: Sites) -> Res<Family> {
+        let mut id = self.s.blank(self.l.height)?;
+        let mut colors = Colors::unit();
+        for &(lo, hi) in &support {
+            let factor = self.span(lo, hi, 0, digit::ID)?;
+            id = self.s.tensor(id, factor)?;
+            colors = colors.times(Colors::bits(lo - 1, hi - lo + 1, 0));
+        }
+        Ok(Family {
+            j: id,
+            d: id,
+            colors,
+            sites: support,
+        })
+    }
+    pub fn tensor(&mut self, a: Family, b: Family) -> Res<Family> {
+        let sites = combined(&a.sites, &b.sites, true)?;
+        Ok(Family {
+            sites,
+            j: self.s.tensor(a.j, b.j)?,
+            d: self.s.tensor(a.d, b.d)?,
+            colors: a.colors.times(b.colors),
+        })
+    }
+    pub fn extend(&mut self, a: Family, want: &Sites) -> Res<Family> {
+        if &a.sites == want {
+            return Ok(a);
+        }
+        let padding = self.identity(missing(want, &a.sites))?;
+        self.tensor(a, padding)
+    }
+    pub fn add(&mut self, a: Family, b: Family, slot: usize) -> Res<Family> {
+        let sites = combined(&a.sites, &b.sites, false)?;
+        let a = self.extend(a, &sites)?;
+        let b = self.extend(b, &sites)?;
+        let site = sites.first().map_or(1, |x| x.0);
+        let tag = self.span(site, site, slot, digit::E01)?;
+        let j1 = self.s.tensor(b.j, tag)?;
+        let j = self.s.sum([a.j, j1])?;
+        let tag = self.span(site, site, slot, digit::P1)?;
+        let d1 = self.s.tensor(b.d, tag)?;
+        let d = self.s.sum([a.d, d1])?;
+        let colors = Colors::choice(self.l.key(site - 1, slot), a.colors, b.colors);
+        Ok(Family {
+            sites,
+            colors,
+            j,
+            d,
+        })
+    }
+}

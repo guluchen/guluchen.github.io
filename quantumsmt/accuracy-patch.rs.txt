@@ -1,0 +1,163 @@
+//! A Manhattan ball with all exterior spins frozen in Z=+1.
+//! The exact finite calculation uses amplitudes per word in a D4 orbit.
+//! Repeated neighbors have their ordinary multiplicity.
+pub struct Patch {
+    pub q: usize,
+    pub bound: i64,
+    pub center: usize,
+    pub reps: Vec<usize>,
+    pub sizes: Vec<u8>,
+    pub neighbors: Vec<u32>,
+    pub diagonal: Vec<i64>,
+    pub bonds: Vec<usize>,
+}
+impl Patch {
+    pub fn new(n: usize, radius: i32) -> Self {
+        assert!(n >= 2);
+        // Only the patch and its immediate neighbors matter here.
+        let size = n.min(9) as i32;
+        let inside = |x: i32, y: i32| {
+            (0..size).contains(&(x + (size - 1) / 2)) && (0..size).contains(&(y + size / 2))
+        };
+        assert!(
+            (0..=3).contains(&radius),
+            "The independent reference holds up to 25 active spins."
+        );
+        let mut sites = vec![];
+        for i in -radius..=radius {
+            for j in -radius..=radius {
+                if inside(i, j) && i.abs() + j.abs() <= radius {
+                    sites.push((i, j))
+                }
+            }
+        }
+        let q = sites.len();
+        let locate = |pt| sites.iter().position(|&s| s == pt).unwrap();
+        let center = locate((0, 0));
+        let mut masks = vec![0usize; q];
+        let mut external = vec![0i64; q];
+        let mut interactions = vec![];
+        for (a, &(x, y)) in sites.iter().enumerate() {
+            external[a] = [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)]
+                .iter()
+                .filter(|&&(u, v)| inside(u, v))
+                .count() as i64;
+            for (b, &(r, c)) in sites.iter().enumerate().take(a) {
+                if (r - x).abs() + (c - y).abs() == 1 {
+                    masks[a] |= 1 << b;
+                    interactions.push((1 << a) | (1 << b));
+                    external[a] -= 1;
+                    external[b] -= 1;
+                }
+            }
+        }
+        let bonds =
+            external.iter().sum::<i64>() + masks.iter().map(|x| x.count_ones() as i64).sum::<i64>();
+        let bound = bonds + 2 * q as i64;
+        for (j, &wires) in external.iter().enumerate() {
+            interactions.extend(std::iter::repeat_n(1usize << j, wires as usize));
+        }
+        assert_eq!(bonds as usize, interactions.len());
+        let low = q / 2;
+        let mut tables = vec![];
+        let symmetric = size % 2 == 1 || size >= 2 * radius + 3;
+        for sym in 0..if symmetric { 8 } else { 1 } {
+            let map: Vec<_> = sites
+                .iter()
+                .map(|&(mut x, mut y)| {
+                    if sym & 1 != 0 {
+                        x = -x
+                    }
+                    if sym & 2 != 0 {
+                        y = -y
+                    }
+                    if sym & 4 != 0 {
+                        std::mem::swap(&mut x, &mut y)
+                    }
+                    1usize << locate((x, y))
+                })
+                .collect();
+            let expand = |perm: &[usize]| {
+                let mut table = vec![0; 1 << perm.len()];
+                for word in 1..table.len() {
+                    table[word] = table[word & (word - 1)] | perm[word.trailing_zeros() as usize];
+                }
+                table
+            };
+            tables.push((expand(&map[..low]), expand(&map[low..])));
+        }
+        let mut index = vec![u32::MAX; 1 << q];
+        let mut sizes = vec![];
+        let mut reps = vec![];
+        for x in 0..index.len() {
+            if index[x] != u32::MAX {
+                continue;
+            }
+            let i = reps.len() as u32;
+            reps.push(x);
+            let mut size = 0;
+            for (a, b) in &tables {
+                let y = a[x & ((1 << low) - 1)] | b[x >> low];
+                if index[y] == u32::MAX {
+                    index[y] = i;
+                    size += 1;
+                }
+                assert_eq!(index[y], i);
+            }
+            sizes.push(size);
+        }
+        let mut neighbors = Vec::with_capacity(q * reps.len());
+        let mut diagonal = Vec::with_capacity(reps.len());
+        for &word in &reps {
+            let mut diag = bonds;
+            for j in 0..q {
+                let one = (word >> j) & 1 == 1;
+                let opposite = if one { !word } else { word };
+                diag -= 2
+                    * ((masks[j] & opposite).count_ones() as i64
+                        + if one { external[j] } else { 0 });
+                neighbors.push(index[word ^ (1 << j)]);
+            }
+            diagonal.push(diag);
+        }
+        assert_eq!(
+            sizes.iter().map(|&a| a as usize).sum::<usize>(),
+            1usize << q
+        );
+        Self {
+            q,
+            bound,
+            center,
+            reps,
+            sizes,
+            neighbors,
+            diagonal,
+            bonds: interactions,
+        }
+    }
+    // Division is performed once per output component, toward zero.
+    // The caller verifies the uniform component bound for the recurrence.
+    pub fn step(&self, cur: &[i64], prev: &mut [i64], first: bool) {
+        let d = if first { 1 } else { 2 };
+        let apply = |start: usize, part: &mut [i64]| {
+            let off = &self.neighbors[start * self.q..(start + part.len()) * self.q];
+            for (k, (y, row)) in part.iter_mut().zip(off.chunks_exact(self.q)).enumerate() {
+                let s: i64 = row.iter().map(|&j| cur[j as usize]).sum();
+                let j = k + start;
+                let a = self.diagonal[j] * cur[j] + 2 * s;
+                *y = d * a / self.bound - *y;
+            }
+        };
+        #[cfg(not(target_os = "emscripten"))]
+        if cur.len() >= 100_000 {
+            let chunk = cur.len().div_ceil(6);
+            std::thread::scope(|scope| {
+                for (i, part) in prev.chunks_mut(chunk).enumerate() {
+                    scope.spawn(move || apply(i * chunk, part));
+                }
+            });
+            return;
+        }
+        apply(0, prev);
+    }
+}

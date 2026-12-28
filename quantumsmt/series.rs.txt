@@ -13,16 +13,16 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use z3::ast::{Ast, Real};
 
-pub(crate) mod blocks;
+mod blocks;
 mod export;
-pub(crate) mod sites;
-pub(crate) type Res<T> = Result<T, String>;
-pub(crate) type W = u32;
-pub(crate) type Id = u32;
-pub(crate) type Letter = [W; 4];
+pub mod sites;
+pub type Res<T> = Result<T, String>;
+pub type W = u32;
+pub type Id = u32;
+pub type Letter = [W; 4];
 const MAX_NODES: usize = 300_000;
 const MAX_ARCS: usize = 1_600_000;
-const MAX_CROSS: usize = 2_000_000;
+pub(crate) const MAX_CROSS: usize = 2_000_000;
 const MAX_WEIGHTS: usize = 96_000;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -31,11 +31,11 @@ enum Scalar {
     Expr(Real, Real),
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, PartialOrd, Ord)]
-pub(crate) struct Edge {
+pub struct Edge {
     pub id: Id,
     pub w: W,
 }
-pub(crate) const ZERO: Edge = Edge { id: 0, w: 0 };
+pub const ZERO: Edge = Edge { id: 0, w: 0 };
 impl Edge {
     pub fn unit(id: Id) -> Self {
         if id == 0 { ZERO } else { Self { id, w: 1 } }
@@ -53,7 +53,7 @@ pub(crate) enum Node {
 }
 
 #[derive(Default)]
-pub(crate) struct Arena {
+pub struct Arena {
     scalars: Vec<Scalar>,
     weights: HashMap<Scalar, W>,
     arith: HashMap<(u8, W, W), W>,
@@ -67,8 +67,12 @@ pub(crate) struct Arena {
     dual: HashMap<Id, Edge>,
     sums: HashMap<Vec<Edge>, Edge>,
     arcs: usize,
+    #[cfg(any(feature = "compiler", test))]
     retained: usize,
+    #[cfg(any(feature = "compiler", test))]
     retained_arcs: usize,
+    #[cfg(any(feature = "compiler", test))]
+    retained_weights: usize,
     pub synchronized: usize,
     pub products: usize,
     pub probes: usize,
@@ -87,8 +91,24 @@ impl Arena {
     /// stable across collections, so no Z3 expression needs rebuilding.
     /// Retain allocation order: children always precede their parents,
     /// and union edges remain sorted by their remapped destination.
+    #[cfg(any(feature = "compiler", test))]
     pub fn compact_if_needed(&mut self, roots: &mut [&mut Edge]) -> Res<bool> {
-        if self.nodes.len() < self.retained + MAX_NODES / 5
+        self.compact(roots, false)
+    }
+
+    /// Collect the live stream graph and, under memory pressure, its weights.
+    /// Only for callers with no scalar or node handles outside these roots.
+    #[cfg(any(feature = "compiler", test))]
+    pub fn compact_stream_if_needed(&mut self, roots: &mut [&mut Edge]) -> Res<bool> {
+        let sweep = self.scalars.len() >= MAX_WEIGHTS / 2
+            && self.scalars.len() >= self.retained_weights + MAX_WEIGHTS / 8;
+        self.compact(roots, sweep)
+    }
+
+    #[cfg(any(feature = "compiler", test))]
+    fn compact(&mut self, roots: &mut [&mut Edge], sweep: bool) -> Res<bool> {
+        if !sweep
+            && self.nodes.len() < self.retained + MAX_NODES / 5
             && self.arcs < self.retained_arcs + MAX_ARCS / 5
             && self.sums.len() < MAX_NODES / 3
         {
@@ -112,6 +132,36 @@ impl Arena {
         self.sums.clear();
         self.dual.clear();
         self.paired.clear();
+        // Preserve the reserved weights zero and one. Mark every other
+        // scalar on a reachable letter, a union branch, or a root edge.
+        let mut remap = Vec::new();
+        if sweep {
+            remap.resize(self.scalars.len(), 0);
+            remap[0] = 1;
+            remap[1] = 1;
+            for root in roots.iter() {
+                remap[root.w as usize] = 1;
+            }
+            for (node, &live) in self.nodes.iter().zip(&mapping) {
+                if live != 0 {
+                    match node {
+                        Node::Letter(xs) => xs.iter().for_each(|&w| remap[w as usize] = 1),
+                        Node::Union(xs) => xs.iter().for_each(|e| remap[e.w as usize] = 1),
+                        _ => (),
+                    }
+                }
+            }
+            self.arith.clear();
+            self.converted.clear();
+            self.weights.clear();
+            for (i, x) in std::mem::take(&mut self.scalars).into_iter().enumerate() {
+                if remap[i] != 0 {
+                    remap[i] = self.save_weight(x)?;
+                }
+            }
+            self.retained_weights = self.scalars.len();
+        }
+        let weight = |w: W| if sweep { remap[w as usize] } else { w };
         self.arcs = 0;
         let old = std::mem::replace(&mut self.nodes, vec![Node::Zero]);
         let heights = std::mem::replace(&mut self.heights, vec![0]);
@@ -121,10 +171,12 @@ impl Arena {
             }
             let id = |i: Id| mapping[i as usize];
             let node = match node {
+                Node::Letter(xs) => Node::Letter(xs.map(weight)),
                 Node::Cat(a, b) => Node::Cat(id(a), id(b)),
                 Node::Union(mut v) => {
                     for e in Rc::make_mut(&mut v) {
                         e.id = id(e.id);
+                        e.w = weight(e.w);
                     }
                     Node::Union(v)
                 }
@@ -134,6 +186,7 @@ impl Arena {
         }
         for e in roots {
             e.id = mapping[e.id as usize];
+            e.w = weight(e.w);
         }
         for i in &mut self.blanks {
             *i = mapping[*i as usize];
@@ -142,7 +195,7 @@ impl Arena {
         self.retained_arcs = self.arcs;
         Ok(true)
     }
-    pub fn node(&self, id: Id) -> Node {
+    pub(crate) fn node(&self, id: Id) -> Node {
         self.nodes[id as usize].clone()
     }
     pub fn height(&self, id: Id) -> u8 {
@@ -182,7 +235,7 @@ impl Arena {
             return z.clone();
         }
         let z = match &self.scalars[w as usize] {
-            Scalar::Exact(n) => crate::qpf::exact_complex(n, &mut self.phase),
+            Scalar::Exact(n) => crate::scalar::exact_complex(n, &mut self.phase),
             Scalar::Expr(re, im) => Complex {
                 re: re.clone(),
                 im: im.clone(),
@@ -719,5 +772,67 @@ mod test_blocks {
         assert_eq!(a, s.sum([blank, alt]).unwrap());
         assert_eq!(s.product(b, a).unwrap(), a);
         assert_eq!(zero, ZERO);
+    }
+    #[test]
+    fn stream_scalar_gc_remaps_roots_letters_unions_and_z3_terms() {
+        let mut s = Arena::new();
+        for k in 20..92 {
+            let w = s.num(crate::numbers::integer(k)).unwrap();
+            let _ = s.letter([1, 0, w, 0]).unwrap();
+        }
+        let p = Real::new_const("free_p");
+        let phase = s.num(crate::numbers::h()).unwrap();
+        let z = s.real(&p).unwrap();
+        let three = s.num(crate::numbers::integer(3)).unwrap();
+        let f = s.letter([phase, z, 0, 1]).unwrap();
+        let eye = s.letter(sites::ID).unwrap();
+        let x = s.letter(sites::X).unwrap();
+        let a = s.cat(f, eye).unwrap();
+        let b = s.cat(x, f).unwrap();
+        let tagged = s.scale(a, three).unwrap();
+        let mut both = s.sum([tagged, b]).unwrap();
+        let mut other = s.scale(b, z).unwrap();
+        let eval = |s: &mut Arena, e: Edge| {
+            let mut data = Vec::new();
+            for i in 0..4 {
+                let mut ask = |j: u32| {
+                    let a = s.letter(if j < 2 { sites::P0 } else { sites::P1 }).unwrap();
+                    let b = s
+                        .letter(if j % 2 == 0 { sites::P0 } else { sites::P1 })
+                        .unwrap();
+                    s.cat(a, b).unwrap().id
+                };
+                let row = ask(i);
+                let mut cols = vec![];
+                for j in 0..4 {
+                    cols.push(ask(j));
+                }
+                for col in cols {
+                    data.push(s.value(e, row, col).unwrap());
+                }
+            }
+            data
+        };
+        let before = eval(&mut s, both);
+        let before2 = eval(&mut s, other);
+        let old = s.scalars.len();
+        assert!(s.compact(&mut [&mut both, &mut other], true).unwrap());
+        assert!(s.scalars.len() < old);
+        assert_eq!(s.num(Number::zero()).unwrap(), 0);
+        assert_eq!(s.num(Number::one()).unwrap(), 1);
+        // Algebraic numerals may be reconstructed with different AST IDs.
+        // Prove equality for all values of the free Z3 parameter instead.
+        let mut differences = vec![];
+        for (a, b) in before
+            .into_iter()
+            .chain(before2)
+            .zip(eval(&mut s, both).into_iter().chain(eval(&mut s, other)))
+        {
+            differences.extend([a.re.eq(&b.re).not(), a.im.eq(&b.im).not()]);
+        }
+        let solver = z3::Solver::new();
+        solver.assert(z3::ast::Bool::or(&differences));
+        assert_eq!(solver.check(), z3::SatResult::Unsat);
+        assert_eq!(s.real(&p).unwrap(), other.w);
     }
 }

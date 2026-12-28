@@ -1,0 +1,134 @@
+.is-ising #n,.is-ising #tfim-steps{height:42px;outline:none;color:#075444;padding:0 0 0 5px;width:5.2em;min-width:0;flex-shrink:1;border:none;font:16px var(--mono);background:transparent}
+.is-ising #tfim-steps{width:4.4em}
+.is-ising #steps-label{margin-left:3px}
+.is-ising .size-field{padding-right:4px}
+.is-ising .example{margin-bottom:10px}
+.is-ising #question{line-height:1.45}
+#ising-bar{margin:3px 0 18px;padding:12px 16px;border-radius:10px;background:#e7f2ec;border:1px solid #c5dfd5;color:#134d43}
+.ising-top,.ising-parameters,.ising-citation,.ising-tools{display:flex;align-items:center;gap:4px 16px;flex-wrap:wrap}
+.ising-top{justify-content:space-between;gap:11px}
+.ising-parameters{align-items:baseline}
+#ising-time{font-size:14px;letter-spacing:-.12px;font-weight:630}
+#ising-model{font-size:13px;color:#41675d}
+.ising-citation{margin-top:4px;font-size:12.5px;line-height:1.5;gap:3px 14px}
+.ising-citation a{display:inline-flex;align-items:center;gap:3px;font-weight:530}
+.ising-citation svg{width:12px;height:12px;flex:none}
+.ising-tools{gap:8px}
+.ising-tools button{padding:8px 12px;background:white;color:#075d4d;border:1px solid #b3d3c5;font-size:13px;font-weight:610;gap:7px}
+.ising-tools button:hover{background:#f5fffb}
+.ising-tools svg{width:14px;height:14px}
+#paper-toggle[aria-expanded=true] svg:last-child{transform:rotate(180deg)}
+#ising-paper{border-top:1px solid #c3dcd0;margin-top:13px;padding:14px 0 2px;font-size:13.5px;line-height:1.55;color:#31564e}
+#ising-paper h2{font:600 16px/1.45 Inter,system-ui;letter-spacing:-.25px}
+.ising-bib{margin-top:4px;font-size:13px}
+.ising-notes{display:grid;grid-template-columns:1fr 1fr;gap:12px 28px;margin:16px 0}
+.ising-notes h3{color:#173e36;font-size:14px;margin-bottom:4px}
+.ising-notes p+p,.ising-depth{margin-top:7px}
+.ising-eq{font:18px/1.35 var(--math);color:#075d4d}
+.ising-methods{border-top:1px solid #c3dcd0;padding-top:12px}
+.ising-methods b{color:#084d40}
+.numeric-note{background:#e7f2ec;color:#255249;font-size:13px;padding:8px 12px;border-radius:7px;margin-bottom:10px}
+.is-ising #backend button{flex-direction:column;gap:1px;padding:6px 2px}
+.is-ising .edit-area{min-height:0}
+.is-ising #panel{max-height:none;padding:18px 21px}
+.is-ising .output{min-width:0}
+.ising-result,.accuracy{font-size:13.5px;line-height:1.55;color:#3d5b58;font-variant-numeric:tabular-nums}
+.ising-result h3,.accuracy h3{font:650 18px/1.35 Inter,system-ui;color:#182f30;letter-spacing:-.4px}
+.ising-result h4{font-size:14px;line-height:1.45;color:#183f38;margin:15px 0 4px}
+.ising-result p+p,.accuracy p+p{margin-top:7px}
+.ising-result b,.accuracy b,.accuracy strong{font-weight:630;color:#1b433b}
+.ising-verdict{display:flex;gap:10px;align-items:center;margin:1px 0 4px;flex-wrap:wrap}
+.check-badge{display:inline-flex;align-items:center;padding:3px 9px;border-radius:5px;letter-spacing:.5px;font:600 12.5px var(--mono);flex-shrink:0}
+.check-badge.pass{color:#075943;background:#d3f8e7}
+.check-badge.fail{color:#873914;background:#ffecd6}
+.ising-pair{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:14px 0}
+.ising-pair>div{background:#f1f7f4;border-radius:9px;padding:10px 12px;display:grid;gap:2px}
+.ising-pair span{font-size:12px}
+.ising-pair b{font:550 clamp(16px,1.54vw,20px)/1.35 var(--mono);color:#075d4d;letter-spacing:-.45px}
+.map-flex{display:flex;align-items:center;gap:18px;margin:12px 0 13px}
+.map-flex h4{margin:0 0 4px;font-size:16px;letter-spacing:-.35px}
+.map-flex small{display:block;font-size:11px;margin-top:5px}
+.grid-map{display:block;width:clamp(120px,39%,179px);height:auto;aspect-ratio:1;stroke:none;overflow:visible;flex-shrink:0}
+.grid-legend{display:flex;gap:4px 12px;align-items:center;flex-wrap:wrap;font-size:12px;margin-top:7px}
+.grid-legend span:before{content:"";width:9px;height:9px;border-radius:50%;background:#007c64;display:inline-block;margin-right:5px}
+.grid-legend span:first-child:before{background:#b84a1a}
+.paper-sign{margin:9px 0 10px;border-top:1px solid #dae5e0;padding-top:12px}
+.paper-sign p{margin-top:3px}
+.muted-note{font-size:12px;color:#5c706b}
+.ising-actions{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:11px}
+.ising-table{font-size:13px;width:100%;border-collapse:collapse;margin:9px 0 15px}
+.ising-table th,.ising-table td{text-align:right;padding:7px 8px;border-bottom:1px solid #e0ebe6;line-height:1.45}
+.ising-table th{color:#4a6b61;background:#f1f7f4;font-weight:590}
+.ising-table td{font-family:var(--mono);color:#164639}
+.ising-table th:first-child,.ising-table td:first-child{text-align:left;font-family:Inter,system-ui}
+.math-line{font:17px/1.5 var(--math);color:#0e5346;padding:8px 12px;border-radius:6px;background:#eff6f3;margin-block:5px}
+.code-links{font-size:12px;margin-top:12px}
+.accuracy{font-size:14px}
+.accuracy p{max-width:84ch}
+#acc-form{display:grid;grid-template-columns:1fr 1.2fr 1fr 1.2fr;gap:12px;align-items:end;margin:17px 0 8px}
+#acc-form label{display:block;font-size:13px;font-weight:550}
+#acc-form input,#acc-form select{display:block;width:100%;height:40px;border:1px solid #b4d0c8;border-radius:7px;background:#fff;color:#104d41;font:16px var(--mono);padding:0 10px;margin-top:3px}
+#acc-form i{font:italic 15px var(--math)}
+#acc-form button{background:#076955;color:white;font-weight:610;font-size:14px;height:40px;padding:0 10px}
+#acc-presets{display:flex;align-items:center;gap:5px;flex-wrap:wrap;font-size:13px;margin:0 0 16px}
+#acc-presets span{margin-right:7px}
+#acc-presets button{min-width:31px;padding:4px 8px;border:1px solid #c9dfd6;color:#06614e;font-weight:550}
+#acc-presets button:hover{background:#e5f6ee}
+.accuracy details{margin:15px 0 4px;border-top:1px solid #dce5e3;padding-top:10px;font-size:13px}
+.accuracy summary{cursor:pointer;color:#0b6555;font-weight:620}
+.accuracy details[open] summary{margin-bottom:8px}
+.accuracy-report{background:#f9fcfa;padding:14px 17px 13px;border:1px solid #dcebe3;border-radius:10px}
+.accuracy-report .ising-table{font-size:14px}
+.accuracy-report .textbtn{margin-top:8px}
+@media(max-width:1120px){
+  .is-ising #question{flex:1 0 100%!important;min-height:auto!important;justify-content:flex-start!important;text-align:left}
+}
+@media(max-width:910px){
+  .is-ising #panel{max-height:none}
+  .is-ising .edit-area{min-height:210px}
+  .is-ising .example{align-items:flex-start}
+}
+@media(max-width:680px){
+  #acc-form{grid-template-columns:1fr 1fr;gap:8px}
+  .is-ising #register,.is-ising .size-field{width:100%}
+  .is-ising #n,.is-ising #tfim-steps{width:4em;flex-grow:1}
+  .is-ising #register{flex-direction:column;align-items:flex-start}
+  #ising-bar{padding:10px 12px;margin-bottom:11px}
+  .ising-parameters{display:grid;gap:2px}
+  #ising-time{font-size:13px}
+  #ising-model{font-size:12px}
+  .ising-citation{font-size:12px;gap:2px 10px}
+  .ising-tools{width:100%}
+  .ising-tools button{flex:1 0 auto;padding:8px 6px;font-size:12.5px;gap:4px}
+  .ising-notes{grid-template-columns:1fr}
+  #ising-paper h2{font-size:15px}
+  .is-ising #panel{padding:15px}
+  .ising-pair>div{padding:8px}
+  .ising-pair span{font-size:11px}
+  .ising-pair b{font-size:clamp(14px,4vw,18px)}
+  .map-flex{gap:13px}
+  .map-flex h4{font-size:15px}
+  .map-flex p{font-size:13px}
+  .grid-map{width:38%}
+  .grid-legend{font-size:11px}
+  .accuracy-report{padding:12px}
+  .accuracy-report .ising-table{font-size:12.5px}
+  .accuracy-report .ising-table :is(th,td){padding:6px 3px}
+  .accuracy input,.accuracy select,.accuracy label{min-width:0}
+  .is-ising #backend{padding:7px}
+  .is-ising #backend button strong{font-size:12px}
+}
+@media(max-width:385px){
+  .ising-tools button{font-size:12px}
+  #paper-toggle svg:first-child{display:none}
+  .is-ising #backend button strong{font-size:11px}
+  .is-ising .size-field{gap:1px;padding-left:7px}
+  .is-ising #run-size{font-size:12px;padding-inline:7px}
+  .is-ising .size-field label{font-size:12px}
+  .is-ising .size-field label:after{margin-left:5px}
+  .is-ising #backend button span{font-size:10.5px}
+  .ising-pair b{font-size:12.5px;letter-spacing:-.52px}
+  .ising-pair span{font-size:10.5px}
+  .ising-pair>div{padding:7px 6px}
+  .accuracy-report .ising-table{font-size:11.5px}
+}

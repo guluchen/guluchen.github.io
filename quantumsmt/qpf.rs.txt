@@ -1,6 +1,7 @@
 //! Text frontend for the quantum predicate formulas in arXiv:2612.00595.
 
 pub mod browser;
+pub mod echo;
 mod stream;
 pub use stream::Session as GateChain;
 mod normalize;
@@ -16,18 +17,10 @@ use crate::{Complex, Report};
 
 pub use parser::{inspect_syntax, inspect_with_sigma, parse, parse_with_sigma, section3};
 pub use section3::parse as parse_section3;
+use swta_loewner::{Operation, compiler::sqrt_half};
 pub use symbolic::{NormalForm, SymbolicForm, compile_symbolic, normalize_symbolic};
-pub(crate) use tree::real_number as exact_complex;
 
 type Expr = Rc<Formula>;
-
-// A fixed, exact algebraic entry of H and T. Simplifying the algebraic
-// constant keeps powers of 1/√2 out of the arithmetic path conditions.
-pub(crate) fn sqrt_half() -> Real {
-    use z3::ast::Ast;
-    let q = Real::from_rational(1, 2);
-    q.power(&q).simplify()
-}
 
 enum Formula {
     Atom(usize, String),
@@ -37,30 +30,6 @@ enum Formula {
     Tensor(Expr, Expr),
     Complement(Expr),
     Apply(Operation, Vec<String>, Expr),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Operation {
-    H,
-    X,
-    Y,
-    Z,
-    S,
-    T,
-    Cnot,
-    Cz,
-    Swap,
-    Transfer { to: usize, from: usize },
-    Measure(usize),
-}
-
-impl Operation {
-    fn arity(self) -> usize {
-        match self {
-            Self::Cnot | Self::Cz | Self::Swap => 2,
-            _ => 1,
-        }
-    }
 }
 
 /// Count completed QPF pullbacks. Each application can act on several

@@ -57,7 +57,7 @@ fn signature(a: &Arena, v: &[Edge]) -> (bool, Vec<Edge>) {
     };
     let negative = if n.positive_real() {
         false
-    } else if (n.as_ref() * &crate::swta::numbers::integer(-1)).positive_real() {
+    } else if (n.as_ref() * &crate::numbers::integer(-1)).positive_real() {
         true
     } else {
         return (false, v.to_vec());

@@ -1,0 +1,221 @@
+//! Independent, bounded-error Strang simulation for a *fixed* duration.
+//! Only this reference checker uses rounded gates. The QPF solver uses
+//! exact Clifford+T coefficients and never calls this module.
+use super::{Clock, Patch, Q, Z, whole};
+use num::{Integer, One, ToPrimitive, Zero};
+
+const SCALE: usize = 54;
+const ANGLE: usize = 60;
+type Pair = (i64, i64);
+
+fn rotation(time: &Clock, slices: usize, multiplier: usize) -> Pair {
+    // For a single gate |x|<=1.25 and degree 34 suffices. Grouped
+    // commuting gates can have a larger angle. Check every remainder.
+    let x = &time.t * whole(multiplier) / whole(slices);
+    let k = if multiplier <= 1 {
+        34
+    } else {
+        46 + 3 * x.ceil().to_integer().to_usize().unwrap()
+    };
+    let a = time.t.numer() * multiplier;
+    let b = time.t.denom() * slices;
+    let fact = (1..=k).fold(Z::one(), |f, j| f * j);
+    let common = b.pow(k as u32) * &fact;
+    assert!(x.pow((k + 1) as i32) / (fact * (k + 1)) < Q::new(1.into(), Z::one() << ANGLE));
+    let mut sums = [Z::zero(), Z::zero()];
+    let mut term = common.clone();
+    for j in 0..=k {
+        if j % 4 < 2 {
+            sums[j % 2] += &term
+        } else {
+            sums[j % 2] -= &term
+        }
+        if j < k {
+            let (t, r) = (&term * &a).div_rem(&(&b * (j + 1)));
+            assert!(r.is_zero());
+            term = t;
+        }
+    }
+    let [c, s] = sums.map(|part| ((part << ANGLE) / &common).to_i64().unwrap());
+    (c, s)
+}
+
+// One truncated fixed-point result per real component.
+#[inline]
+fn update((x, y): Pair, (u, v): Pair, (c, s): Pair) -> Pair {
+    (
+        (((x as i128 * c as i128) - (v as i128 * s as i128)) >> ANGLE) as i64,
+        (((y as i128 * c as i128) + (u as i128 * s as i128)) >> ANGLE) as i64,
+    )
+}
+
+pub(super) fn observable(g: &Patch, time: &Clock, slices: usize) -> (Q, Q) {
+    compute(g, time, slices, g.q > 13)
+}
+
+fn compute(g: &Patch, time: &Clock, slices: usize, grouped: bool) -> (Q, Q) {
+    let gate = rotation(time, slices, 1);
+    let gates = slices * g.bound as usize;
+    // The gate error is at most 4 / 2^ANGLE in operator norm, and
+    // roundoff per output component is below one fixed-point unit.
+    let grid = Q::new(Z::one() << ((g.q + 1).div_ceil(2)), Z::one() << SCALE);
+    let err = whole(gates) * (Q::new(8.into(), Z::one() << ANGLE) + grid)
+        + whole(g.bound as usize) * &time.slack;
+    assert!(err < Q::one()); // induction gives norm < 2 at every step
+    let mut state = vec![(0, 0); 1 << g.q];
+    state[0] = (1 << SCALE, 0);
+    if grouped {
+        #[cfg(not(target_family = "wasm"))]
+        grouped_gates(g, time, slices, &mut state, gate);
+        #[cfg(target_family = "wasm")]
+        unreachable!("The grouped native reference does not fit in WebAssembly.");
+    } else {
+        for _ in 0..slices {
+            for side in 0..2 {
+                // exp(i δ sum ZZ), with Z=+1 on a frozen neighbor.
+                if side == 1 {
+                    for &edge in &g.bonds {
+                        for (i, z) in state.iter_mut().enumerate() {
+                            let (c, s) = gate;
+                            let sign = if (i & edge).count_ones() % 2 == 0 {
+                                s
+                            } else {
+                                -s
+                            };
+                            *z = update(*z, *z, (c, sign));
+                        }
+                    }
+                }
+                // exp(i δ sum X), once on either side of the diagonal layer.
+                for j in 0..g.q {
+                    let stride = 1 << j;
+                    for tile in state.chunks_exact_mut(2 * stride) {
+                        let (a, b) = tile.split_at_mut(stride);
+                        for (u, w) in a.iter_mut().zip(b) {
+                            let (x, y) = (*u, *w);
+                            *u = update(x, y, gate);
+                            *w = update(y, x, gate);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut total = 0i128;
+    let mut norm = 0i128;
+    for (i, (x, y)) in state.into_iter().enumerate() {
+        let p = (x as i128).pow(2) + (y as i128).pow(2);
+        total += if i >> g.center & 1 == 0 { p } else { -p };
+        norm += p;
+    }
+    let den = Z::one() << (2 * SCALE);
+    let error = &err * (whole(2) + &err);
+    let norm = Q::new(norm.into(), den.clone());
+    assert!(norm >= Q::one() - &error && norm <= Q::one() + &error);
+    (Q::new(total.into(), den), error)
+}
+// On a 25-spin patch the ungrouped calculation would move terabytes of
+// memory. Adjacent field halves commute, and the diagonal bond energy is
+// an integer. Compute each combined operation with the same absolute
+// coefficient tolerance as one original gate. Keeping the original gate
+// count in compute() only enlarges the roundoff estimate.
+#[cfg(not(target_family = "wasm"))]
+fn grouped_gates(g: &Patch, time: &Clock, slices: usize, state: &mut [Pair], half: Pair) {
+    let bonds = g.bonds.len();
+    assert!(bonds <= u8::MAX as usize);
+    let table: Vec<_> = (0..=bonds)
+        .map(|opposite| {
+            let m = bonds as isize - 2 * opposite as isize;
+            let (c, s) = rotation(time, slices, m.unsigned_abs());
+            (c, if m < 0 { -s } else { s })
+        })
+        .collect();
+    let full = rotation(time, slices, 2);
+    let mut opposite = vec![0u8; state.len()];
+    let local = g.q.saturating_sub(3);
+    let chunk = 1 << local;
+    std::thread::scope(|scope| {
+        for (i, part) in opposite.chunks_mut(chunk).enumerate() {
+            scope.spawn(move || {
+                for (j, x) in part.iter_mut().enumerate() {
+                    let word = i * chunk + j;
+                    *x = g
+                        .bonds
+                        .iter()
+                        .map(|b| ((word & b).count_ones() & 1) as u8)
+                        .sum();
+                }
+            });
+        }
+    });
+    let pairs = |lo: &mut [Pair], hi: &mut [Pair], gate: Pair| {
+        for (a, b) in lo.iter_mut().zip(hi) {
+            let (x, y) = (*a, *b);
+            *a = update(x, y, gate);
+            *b = update(y, x, gate);
+        }
+    };
+    let rotate = |block: &mut [Pair], j: usize, gate: Pair| {
+        for group in block.chunks_exact_mut(2 << j) {
+            let (lo, hi) = group.split_at_mut(1 << j);
+            pairs(lo, hi, gate);
+        }
+    };
+    for pass in 0..=slices {
+        let field = if pass == 0 || pass == slices {
+            half
+        } else {
+            full
+        };
+        let tile_bits = local.min(13);
+        std::thread::scope(|scope| {
+            for (part, energy) in state.chunks_mut(chunk).zip(opposite.chunks(chunk)) {
+                let table = &table;
+                scope.spawn(move || {
+                    if pass > 0 {
+                        for (x, &m) in part.iter_mut().zip(energy) {
+                            *x = update(*x, *x, table[m as usize]);
+                        }
+                    }
+                    for block in part.chunks_exact_mut(1 << tile_bits) {
+                        for j in 0..tile_bits {
+                            rotate(block, j, field);
+                        }
+                    }
+                    for j in tile_bits..local {
+                        rotate(part, j, field);
+                    }
+                });
+            }
+        });
+        for j in local..g.q {
+            std::thread::scope(|scope| {
+                for group in state.chunks_exact_mut(2 << j) {
+                    let (lo, hi) = group.split_at_mut(1 << j);
+                    for (a, b) in lo
+                        .chunks_mut((chunk / 2).max(1))
+                        .zip(hi.chunks_mut((chunk / 2).max(1)))
+                    {
+                        scope.spawn(move || pairs(a, b, field));
+                    }
+                }
+            });
+        }
+    }
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+mod tests {
+    use super::*;
+    use num::Signed;
+    #[test]
+    fn grouped_and_gatewise_intervals_overlap() {
+        for (n, t, k) in [(2, "0.4", 5), (4, "3", 3), (14, "1.25", 1), (14, "0.4", 16)] {
+            let g = Patch::new(n, 2);
+            let r = Clock::read(t).unwrap();
+            let (a, e) = compute(&g, &r, k, false);
+            let (b, f) = compute(&g, &r, k, true);
+            assert!((a - b).abs() <= e + f);
+        }
+    }
+}

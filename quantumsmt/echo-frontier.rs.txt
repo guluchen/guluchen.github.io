@@ -1,0 +1,370 @@
+//! A second exact representation for wider *path* factors. A deterministic
+//! WFA remembers the bits in its scope as a packed prefix, skipping other
+//! positions. Store its final weights in a flat array. Only the current
+//! separator has a table. There is no table indexed by physical basis states
+//! or by nomials. This is a separate, explicitly reported time/memory tradeoff.
+use super::contract::{Network, Scope};
+use super::{Number, Rat, Res, Value, json};
+use num::{BigInt as Z, One, ToPrimitive, Zero};
+use std::collections::BTreeSet;
+use swta_loewner::numbers::{h, integer};
+
+fn progress(done: usize, total: usize) {
+    #[cfg(target_os = "emscripten")]
+    {
+        unsafe extern "C" {
+            fn qsmt_path_progress(done: usize, total: usize);
+        }
+        // The JS library takes two integers without retaining any pointers.
+        unsafe {
+            qsmt_path_progress(done, total);
+        }
+    }
+    #[cfg(not(target_os = "emscripten"))]
+    let _ = (done, total);
+}
+
+// Pairwise distinct primes < 2^31 and choices of omega with omega^4 = -1.
+// The unit test verifies these small constants by direct division.
+const RINGS: &[(u32, u32)] = &[
+    (2147483497, 291288225),
+    (2147483489, 687397799),
+    (2147483353, 268892725),
+    (2147483249, 744593584),
+    (2147483137, 1906299997),
+    (2147483033, 2135717435),
+    (2147482937, 1456684871),
+    (2147482921, 1404081996),
+    (2147482873, 1670112569),
+    (2147482817, 1647546343),
+    (2147482801, 495332030),
+    (2147482697, 1050383265),
+];
+
+#[derive(Copy, Clone)]
+struct Ring(u32);
+impl Ring {
+    #[inline(always)]
+    fn add(self, x: u32, y: u32) -> u32 {
+        let a = x + y;
+        if a >= self.0 { a - self.0 } else { a }
+    }
+    #[inline(always)]
+    fn mul(self, x: u32, y: u32) -> u32 {
+        (x as u64 * y as u64 % self.0 as u64) as u32
+    }
+    fn pow(self, mut x: u32, mut e: u32) -> u32 {
+        let mut y = 1;
+        while e != 0 {
+            if e & 1 == 1 {
+                y = self.mul(y, x);
+            }
+            x = self.mul(x, x);
+            e >>= 1;
+        }
+        y
+    }
+    fn inv(self, a: u32) -> u32 {
+        self.pow(a, self.0 - 2)
+    }
+    fn reduce(self, n: &Z) -> u32 {
+        let k = (n % self.0).to_i64().unwrap();
+        k.rem_euclid(self.0 as i64) as u32
+    }
+    fn eval(self, value: &Number, omega: u32) -> u32 {
+        let i = self.mul(omega, omega);
+        let root = self.add(omega, self.0 - self.mul(i, omega));
+        let (a, b) = value.parts();
+        let rational = |z: &Rat| self.mul(self.reduce(z.numer()), self.inv(self.reduce(z.denom())));
+        let part = |u: &Rat, v: &Rat| self.add(rational(u), self.mul(root, rational(v)));
+        self.add(part(&a.re, &b.re), self.mul(i, part(&a.im, &b.im)))
+    }
+}
+
+// Build a fill-reducing elimination order without using coordinates or
+// lattice symmetries. Only the factor incidence graph is inspected.
+pub(super) fn schedule(edges: &[Scope], attempt: usize) -> (u64, usize, Vec<usize>) {
+    let mut adjacent = edges.to_vec();
+    let n = edges.len();
+    let mut remaining: Scope = (0..n).collect();
+    let mut order = Vec::with_capacity(n);
+    let mut cost = 0u64;
+    let mut width = 0;
+    let mut random = 0x12345678u32.wrapping_add(attempt as u32 * 131);
+    while !remaining.is_empty() {
+        let mut best = None;
+        for &v in &remaining {
+            let ns = &adjacent[v];
+            let missing = ns
+                .iter()
+                .map(|&a| ns.range(..a).filter(|b| !adjacent[a].contains(*b)).count())
+                .sum::<usize>();
+            random = random.wrapping_mul(1664525).wrapping_add(1013904223);
+            let noise = match attempt {
+                0 => 0,
+                1 => (v as u32 + 11).wrapping_mul(805306457),
+                _ => random,
+            };
+            let d = ns.len();
+            let key = match attempt % 4 {
+                2 => (d * 4 + missing, d, noise, v),
+                3 => (missing * 5 + d, d, noise, v),
+                _ => (missing, d, noise, v),
+            };
+            if best.is_none_or(|k| key < k) {
+                best = Some(key);
+            }
+        }
+        let i = best.unwrap().3;
+        remaining.remove(&i);
+        let scope = std::mem::take(&mut adjacent[i]);
+        cost = cost.saturating_add(1u64.checked_shl(scope.len() as u32).unwrap_or(u64::MAX));
+        width = width.max(scope.len() + 1);
+        for &a in &scope {
+            adjacent[a].remove(&i);
+            adjacent[a].extend(scope.iter().copied().filter(|&b| b != a));
+        }
+        order.push(i);
+        if attempt == 0 && width > 28 && n > 180 {
+            break;
+        }
+    }
+    (cost, width, order)
+}
+
+struct Initial {
+    vars: Vec<usize>,
+    weights: Vec<Number>,
+}
+struct Table {
+    vars: Vec<usize>,
+    finals: Vec<u32>,
+}
+struct View<'a> {
+    weights: &'a [u32],
+    low: Vec<u32>,
+    high: Vec<u32>,
+}
+fn offsets(mask: usize, bits: usize, skip: usize) -> Vec<u32> {
+    let mut v = vec![0; 1 << bits];
+    let mut stride = 1u32 << skip;
+    for i in 0..bits {
+        let half = 1 << i;
+        let step = if mask >> i & 1 == 0 {
+            0
+        } else {
+            let s = stride;
+            stride *= 2;
+            s
+        };
+        for j in 0..half {
+            v[half + j] = v[j] + step;
+        }
+    }
+    v
+}
+impl<'a> View<'a> {
+    fn new(x: &'a Table, vars: &[usize], low: usize) -> Self {
+        let mask = vars
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| x.vars[1..].contains(v))
+            .fold(0usize, |m, (i, _)| m | (1 << i));
+        let offset = (mask & ((1 << low) - 1)).count_ones() as usize;
+        Self {
+            weights: &x.finals,
+            low: offsets(mask, low, 1),
+            high: offsets(mask >> low, vars.len() - low, 1 + offset),
+        }
+    }
+    #[inline(always)]
+    fn pair(&self, a: usize, b: usize) -> [u32; 2] {
+        let base = (self.low[a] + self.high[b]) as usize;
+        [self.weights[base], self.weights[base + 1]]
+    }
+}
+
+// Each synchronized product consumes precisely the factor's own letters.
+// The first bit of every input factor is the one to be marginalized.
+fn merge(f: Ring, input: &[Table], vars: &[usize]) -> Vec<u32> {
+    let bits = vars.len().min(10);
+    let views: Vec<_> = input.iter().map(|t| View::new(t, vars, bits)).collect();
+    let mut out = Vec::with_capacity(1 << vars.len());
+    for b in 0..1 << (vars.len() - bits) {
+        for a in 0..1 << bits {
+            let [mut x, mut y] = views[0].pair(a, b);
+            for v in &views[1..] {
+                let [a0, a1] = v.pair(a, b);
+                x = f.mul(x, a0);
+                y = f.mul(y, a1);
+            }
+            out.push(f.add(x, y));
+        }
+    }
+    out
+}
+fn evaluate(initial: &[Initial], n: usize, f: Ring, w: u32) -> Res<(u32, usize)> {
+    let mut bins: Vec<Vec<Table>> = (0..=n).map(|_| vec![]).collect();
+    let mut cells = 0usize;
+    for init in initial {
+        let t = Table {
+            vars: init.vars.clone(),
+            finals: init.weights.iter().map(|x| f.eval(x, w)).collect(),
+        };
+        cells += t.finals.len();
+        bins[*t.vars.first().unwrap_or(&n)].push(t);
+    }
+    let mut peak = cells;
+    for k in 0..n {
+        let steps = std::mem::take(&mut bins[k]);
+        let vars: Vec<_> = steps
+            .iter()
+            .flat_map(|t| t.vars.iter().skip(1).copied())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let count = 1 << vars.len();
+        peak = peak.max(cells + count);
+        if peak > 36 * 1024 * 1024 {
+            return Err("Execution limit: Live separator weights would exceed 144 MiB.".into());
+        }
+        let finals = if steps.is_empty() {
+            vec![2]
+        } else {
+            merge(f, &steps, &vars)
+        };
+        cells += count;
+        for t in &steps {
+            cells -= t.finals.len();
+        }
+        bins[*vars.first().unwrap_or(&n)].push(Table { vars, finals });
+    }
+    Ok((bins[n].iter().fold(1, |v, t| f.mul(v, t.finals[0])), peak))
+}
+
+pub(super) fn contract(
+    net: Network,
+    edges: Vec<Scope>,
+    base: (u64, usize, Vec<usize>),
+    exponent: usize,
+) -> Res<(Number, Value)> {
+    let n = edges.len();
+    let mut best = base;
+    if best.2.len() != n || best.1 > 32 {
+        return Err(
+            "Execution limit: Too many path variables meet at the same elimination step.".into(),
+        );
+    }
+    for attempt in 1..16 {
+        let trial = schedule(&edges, attempt);
+        if trial < best {
+            best = trial;
+        }
+    }
+    let (total, width, order) = best;
+    if width > 25 || total > 48_000_000 {
+        return Err(format!(
+            "Execution limit: A path contraction would require {total} separator weights per pass at width {width}. No bound was proved."
+        ));
+    }
+    let mut rank = vec![0; n];
+    for (i, &v) in order.iter().enumerate() {
+        rank[v] = i;
+    }
+    let mut initial = vec![];
+    for p in net.parts {
+        let mut vars: Vec<_> = p.scope.iter().copied().collect();
+        vars.sort_by_key(|&i| rank[i]);
+        let weights = (0..1 << vars.len())
+            .map(|x| net.arena.local_value(p.edge, &vars, x))
+            .collect::<Res<_>>()?;
+        initial.push(Initial {
+            vars: vars.iter().map(|&i| rank[i]).collect(),
+            weights,
+        });
+    }
+    // 2^exponent p = a + b√2 for integral a,b. Under omega -> -omega
+    // the circuit remains unitary. Hence both a ± b√2 are in [0,2^exponent].
+    // Reconstruct the two integer coordinates, never a rounded amplitude.
+    let den = Z::one() << exponent;
+    let mut modulus = Z::one();
+    let mut a = Z::zero();
+    let mut b = Z::zero();
+    let mut peak = 0;
+    let mut passes = 0;
+    let mut capacity = Z::one();
+    let mut pairs = 0;
+    for &(q, _) in RINGS {
+        capacity *= q;
+        pairs += 1;
+        if capacity > 2u8 * &den {
+            break;
+        }
+    }
+    if capacity <= 2u8 * &den {
+        return Err("Execution limit: Insufficient residue range for this circuit.".into());
+    }
+    progress(0, 2 * pairs);
+    for &(q, w) in &RINGS[..pairs] {
+        let f = Ring(q);
+        let (p, x) = evaluate(&initial, n, f, w)?;
+        progress(passes + 1, 2 * pairs);
+        let (conj, y) = evaluate(&initial, n, f, q - w)?;
+        peak = peak.max(x.max(y));
+        passes += 2;
+        progress(passes, 2 * pairs);
+        let root = f.add(w, q - f.pow(w, 3));
+        let common = f.mul(f.reduce(&den), f.inv(2));
+        let av = f.mul(common, f.add(p, conj));
+        let bv = f.mul(f.mul(common, f.inv(root)), f.add(p, q - conj));
+        let inv = f.inv(f.reduce(&modulus));
+        let lift = |x: &mut Z, v: u32| {
+            let correction = f.mul(f.add(v, q - f.reduce(x)), inv);
+            *x += &modulus * correction;
+        };
+        lift(&mut a, av);
+        lift(&mut b, bv);
+        modulus *= q;
+        if modulus > 2u8 * &den {
+            break;
+        }
+    }
+    if modulus <= 2u8 * &den {
+        return Err(
+            "Execution limit: More residue passes are needed to determine this probability.".into(),
+        );
+    }
+    if b > (&modulus >> 1) {
+        b -= &modulus;
+    }
+    let x = Number::real(Rat::new(a, den.clone()));
+    let y = &Number::real(Rat::new(b, den)) * &(&integer(2) * &h());
+    let p = &x + &y;
+    let alternate = &x + &(&integer(-1) * &y);
+    if (!alternate.is_zero() && !alternate.positive_real())
+        || (&alternate + &integer(-1)).positive_real()
+    {
+        return Err("Inconsistent conjugate after exact reconstruction.".into());
+    }
+    Ok((
+        p,
+        json!({"pathBits":n,"maxBucketBits":width,"mode":"separator","exponent":exponent,"passes":passes,
+       "peakWeights":peak,"scheduledWeights":total}),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn exact_residues() {
+        let mut seen = BTreeSet::new();
+        for &(p, w) in RINGS {
+            assert!(p < 1 << 31 && p % 8 == 1 && seen.insert(p));
+            for d in (3u32..).step_by(2).take_while(|&d| d * d <= p) {
+                assert_ne!(p % d, 0);
+            }
+            assert_eq!(Ring(p).pow(w, 4), p - 1);
+        }
+    }
+}

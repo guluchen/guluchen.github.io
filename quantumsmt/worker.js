@@ -7,7 +7,7 @@ const ready = createQuantumSMT({
   locateFile: asset
 });
 ready.then(() => postMessage({type:"ready"})).catch(() => postMessage({type:"load-error"}));
-const translator=()=>import('./unfold.js?v=ex2');
+const translator=()=>import('./unfold.js?v=tfim1');
 
 async function verify(engine,{stream,backend,sigma,id}){
   const {readProgram,applicationHeads}=await translator();
@@ -21,7 +21,13 @@ async function verify(engine,{stream,backend,sigma,id}){
     finally{engine._qsmt_free(address);}
   };
   const matrix=backend==='matrix';
-  const begin=call('begin',JSON.stringify({pre,post,basis,padding,count,choices,selective,matrix}),sigma);
+  if(backend!=='local'&&(pre===null||post===null)&&!basis&&!padding){
+    return {status:'LIMIT',message:'This backend cannot expand an assertion with more than 4,096 indexed factors in this form. For a zero-input echo interval, use Local WFA.'};
+  }
+  const spec=backend==='local'
+    ? {local:true,assertions:plan.rawAssertions,n:stream.n,count,choices,selective}
+    : {pre,post,basis,padding,count,choices,selective,matrix};
+  const begin=call('begin',JSON.stringify(spec),sigma);
   if(begin.status!=='READY')return begin;
   let batch='',last=0,batchSize=4096;
   try{
@@ -48,8 +54,9 @@ async function verify(engine,{stream,backend,sigma,id}){
         postMessage({type:'progress',id,done:count-left,total:count,choices});
       }
     }
+    if(backend==='local')globalThis.qsmtPathProgress=(done,total)=>postMessage({type:'progress',phase:'separator',id,done,total});
     return call('end');
-  }finally{engine._qsmt_abort();}
+  }finally{delete globalThis.qsmtPathProgress;engine._qsmt_abort();}
 }
 
 onmessage = async ({data}) => {
@@ -70,12 +77,12 @@ onmessage = async ({data}) => {
   postMessage({type:"started", id});
   const start = performance.now();
   try {
-    if(data.stream&&(backend==='swta'||backend==='matrix')){
+    if(data.stream&&(backend==='swta'||backend==='matrix'||backend==='local')){
       const result=await verify(engine,data);
       postMessage({type:"done",id,result,ms:performance.now()-start});
       return;
     }
-    const entry={swta:'qsmt_solve',matrix:'qsmt_matrix',syntax:'qsmt_syntax',construction:'qsmt_construction'}[backend];
+    const entry={accuracy:'qsmt_accuracy',swta:'qsmt_solve',matrix:'qsmt_matrix',syntax:'qsmt_syntax',construction:'qsmt_construction'}[backend];
     if(!entry)throw Error("Unknown request.");
     const ptr=engine.ccall(entry,"number",["string","string"],[source,sigma]);
     if (!ptr) throw new Error("Missing result");

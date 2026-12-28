@@ -16,8 +16,8 @@ use crate::{
         product, rule,
     },
 };
-use num::{BigRational, Zero};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use swta_loewner::compiler::exact_complex as real_number;
 use z3::ast::{Ast, Real};
 
 #[derive(Clone, Debug, Hash, Eq, PartialEq)]
@@ -454,25 +454,6 @@ impl Forest {
         for (bit, branch) in self.node(e.target).child.iter().enumerate() {
             self.amplitudes(&branch.scaled(&e.weight), prefix * 2 + bit, out);
         }
-    }
-}
-
-pub(crate) fn real_number(z: &Number, phase: &mut Option<Real>) -> Complex {
-    let (a, b) = z.parts();
-    let ratio = |x: &BigRational| {
-        Real::from_rational_str(&x.numer().to_string(), &x.denom().to_string())
-            .expect("finite rational")
-    };
-    let mut component = |c: &BigRational, d: &BigRational| {
-        if d.is_zero() {
-            return ratio(c);
-        }
-        let root = phase.get_or_insert_with(super::sqrt_half);
-        (ratio(c) + ratio(d) * integer(2) * &*root).simplify()
-    };
-    Complex {
-        re: component(&a.re, &b.re),
-        im: component(&a.im, &b.im),
     }
 }
 
