@@ -1,6 +1,6 @@
 import {
-  hardware, readMatrix, bridgeBounds, fitsBridgeBudget, solveBridge, compactLayout, searchGroups, bridgeTimeout,
-} from "./bridge-placement.js?v=range1";
+  hardware, readMatrix, bridgeBounds, fitsBridgeBudget, bridgeSatSearch, compactLayout, searchGroups, bridgeTimeout,
+} from "./bridge-placement.js?v=resume1";
 import { bridgeProgram, profileLayout } from "./bridge-profile.js?v=sharing1";
 import { extendedIndexes, matrixReader, placementIndexRows } from "./extended-pcm.js?v=grid20";
 
@@ -32,6 +32,7 @@ export async function findBridgePcm(graph, req, { assetVersion, createSolver, re
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), duration);
   const cache = new Map();
+  let search;
   let best = null;
   const asset = async path => {
     const url = new URL(path, import.meta.url);
@@ -44,7 +45,11 @@ export async function findBridgePcm(graph, req, { assetVersion, createSolver, re
   const pcmAsset = path => asset("pcm/" + path);
   const matrixText = matrixReader(pcmAsset);
   function result(proven) {
-    if (!best) return done("timeout", "Time limit reached. Bridge feasibility is still undetermined.");
+    if (!best) {
+      const event = done("timeout", "Time limit reached. Bridge feasibility is still undetermined.");
+      if (search) event.params = { bridge_sat: { ...search.stats } };
+      return event;
+    }
     const { code, layout } = best;
     const label = auto ? (proven ? "Best placeable PCM" : "Best PCM found") : "Placed PCM";
     const summary = auto ? code.id + " [[" + code.n + "," + code.k + "," + code.d +
@@ -53,6 +58,7 @@ export async function findBridgePcm(graph, req, { assetVersion, createSolver, re
       " · Higher-ranked candidates remain undecided. Optimality is not proven.");
     return { ...done("found", message), layout, params: {
       matrix: code.id, auto_pcm: auto, bridge_qubits: extra, proven_best: auto && proven,
+      bridge_sat: { ...search.stats },
       attribution: cache.get(code.id)?.attribution,
     } };
   }
@@ -69,6 +75,7 @@ export async function findBridgePcm(graph, req, { assetVersion, createSolver, re
 
   try {
     const bounds = bridgeBounds(hw, req, deadline);
+    search = bridgeSatSearch(hw, req, bounds, createSolver);
     const sharing = req.distinct_ancilla ? "disjoint groups" :
       req.max_shared_ancilla == null ? "reuse after reset" : "up to " + (1 + req.max_shared_ancilla) + " checks per site";
     status("Bridge placement · up to " + extra + " extra per check · " + sharing +
@@ -166,7 +173,7 @@ export async function findBridgePcm(graph, req, { assetVersion, createSolver, re
         const localEnd = now + Math.min(localMs, (until - now) * 0.65);
         const answer = quick ? { status: "found", layout: quick } :
           searchGroups(hw, pcm, req, bounds, localEnd) ??
-          solveBridge(hw, pcm, req, bounds, createSolver, until);
+          search.solve(pcm, until);
         if (answer.status === "found") {
           best = { code, layout: answer.layout };
           if (retry.length) report({ type: "incumbent", layout: answer.layout,
@@ -179,6 +186,7 @@ export async function findBridgePcm(graph, req, { assetVersion, createSolver, re
         if (answer.status === "timeout") retry.push(code);
       }
       pending = retry;
+      search.prune(new Set(retry.map(code => cache.get(code.id))));
       slice *= 4;
       if (pending.length && performance.now() < deadline) status("Revisiting " + pending.length + " undecided candidates.");
     }
@@ -189,5 +197,6 @@ export async function findBridgePcm(graph, req, { assetVersion, createSolver, re
     throw error;
   } finally {
     clearTimeout(timer);
+    search?.dispose();
   }
 }

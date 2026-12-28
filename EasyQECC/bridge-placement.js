@@ -447,7 +447,7 @@ export function searchGroups(hw, pcm, request, bounds, deadline) {
 // Each check selects a star center H and at most bridge_qubits other members.
 // With three members the readout root may differ from that center.
 function encode(sat, hw, pcm, request, bounds, deadline) {
-  const { vertices, adj, hard, groups } = hw;
+  const { vertices, adj, groups } = hw;
   const phi = request.flags_per_ancilla || 0;
   let next = 0, clauses = 0;
   const fresh = () => ++next;
@@ -579,12 +579,12 @@ function encode(sat, hw, pcm, request, bounds, deadline) {
       }
     }
   }
-  if (performance.now() >= deadline) throw timedOut;
-  const answer = sat.solve();
-  if (answer === "unsatisfiable") return { status: "none" };
-  if (answer !== "satisfiable") {
-    return { status: performance.now() >= deadline ? "timeout" : "interrupted" };
-  }
+  return { data, members, roots, potential, flagSlots, variables: next, clauses };
+}
+
+function decode(sat, hw, pcm, request, { data, members, roots, potential, flagSlots }) {
+  const { vertices, hard } = hw;
+  const phi = request.flags_per_ancilla || 0;
   const pick = row => row.findIndex(x => sat.value(x));
   const placement = data.map(pick);
   const connected = (a, b) => {
@@ -597,18 +597,100 @@ function encode(sat, hw, pcm, request, bounds, deadline) {
   return { status: "found", layout: layoutForRoutes(hw, pcm, request, placement, routes, flags) };
 }
 
-export function solveBridge(hw, pcm, request, bounds, createSolver, deadline) {
-  if (request.css && !pcm.css) return { status: "none" };
-  const sat = createSolver();
-  try {
-    sat.setTerminate(() => performance.now() >= deadline);
-    return encode(sat, hw, pcm, request, bounds, deadline);
-  } catch (e) {
-    if (e === timedOut) return { status: "timeout" };
-    throw e;
-  } finally {
-    sat.dispose();
+// Bound the total size of paused formulas on the shared WASM heap.
+// These are counts, not bytes. Learned clauses are managed by CaDiCaL.
+const PAUSED_VARIABLES = 512 * 1024;
+const MIN_STATE_COST = PAUSED_VARIABLES / 32;
+
+// One pool per request. The parsed PCM is the identity of a fixed formula
+// within this hardware, geometry and set of resource constraints.
+export function bridgeSatSearch(hw, request, bounds, createSolver, capacity = PAUSED_VARIABLES) {
+  const paused = new Map();
+  const stats = { encodings: 0, incomplete: 0, solves: 0, resumed: 0, uncached: 0, evicted: 0, peak: 0 };
+  let used = 0;
+
+  function remove(pcm, state) {
+    paused.delete(pcm);
+    used -= state.cost;
+    state.sat.dispose();
   }
+
+  function pause(pcm, state) {
+    // Prefer more resumable searches over a few very large instances.
+    // A displaced PCM stays in the retry queue with its original rank.
+    if (used + state.cost > capacity) {
+      let largest;
+      for (const entry of paused) {
+        if (entry[1].cost > (largest?.[1].cost ?? state.cost)) largest = entry;
+      }
+      if (!largest) {
+        stats.uncached++;
+        return;
+      }
+      remove(...largest);
+      stats.evicted++;
+    }
+    paused.set(pcm, state);
+    used += state.cost;
+    stats.peak = Math.max(stats.peak, paused.size);
+  }
+
+  function solve(pcm, deadline) {
+    if (request.css && !pcm.css) return { status: "none" };
+    if (performance.now() >= deadline) return { status: "timeout" };
+    let state = paused.get(pcm);
+    const resume = !!state;
+    if (resume) {
+      paused.delete(pcm);
+      used -= state.cost;
+    } else {
+      state = { sat: createSolver() };
+    }
+    const { sat } = state;
+    try {
+      state.deadline = deadline;
+      if (!resume) {
+        sat.setTerminate(() => performance.now() >= state.deadline);
+        stats.encodings++;
+        state.formula = encode(sat, hw, pcm, request, bounds, deadline);
+        // Up to 32 paused solvers, 512K variables, and 2M original clauses.
+        const { variables, clauses } = state.formula;
+        state.cost = Math.max(MIN_STATE_COST, variables, Math.ceil(clauses / 4));
+      }
+      if (performance.now() < deadline) {
+        stats.solves++;
+        if (state.started) stats.resumed++;
+        state.started = true;
+        const answer = sat.solve();
+        if (answer === "satisfiable") return decode(sat, hw, pcm, request, state.formula);
+        if (answer === "unsatisfiable") return { status: "none" };
+        if (performance.now() < deadline) return { status: "interrupted" };
+      }
+      // A cooperative timeout leaves CaDiCaL reusable. Keep the native
+      // solver, including learned clauses, with its original model map.
+      pause(pcm, state);
+      return { status: "timeout" };
+    } catch (e) {
+      if (e !== timedOut) throw e;
+      // A prefix of the CNF cannot be used to decide a placement.
+      stats.incomplete++;
+      return { status: "timeout" };
+    } finally {
+      if (!paused.has(pcm)) sat.dispose();
+    }
+  }
+
+  function prune(keep) {
+    for (const [pcm, state] of paused) {
+      if (keep?.has(pcm)) continue;
+      remove(pcm, state);
+    }
+  }
+  return { solve, stats, prune, dispose: () => prune() };
+}
+
+export function solveBridge(hw, pcm, request, bounds, createSolver, deadline) {
+  return bridgeSatSearch(hw, request, bounds, createSolver, 0).solve(pcm, deadline);
 }
 
 export function bridgeTimeout(error) {

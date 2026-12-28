@@ -21,7 +21,7 @@ import { importPlacement, savedPreparation } from "./project.js?v=place1";
 import { sizeRange, rangeProblem, searchSizes, attemptLabels, solverAttempt, searchDefaults } from "./size-search.js?v=grid20";
 
 const site=document.documentElement.dataset, catalogue=site.catalog==="true";
-const solveURL=new URL("../"+site.worker+"?v=grid20",import.meta.url);
+const solveURL=new URL("../"+site.worker+"?v=resume1",import.meta.url);
 const analysisURL=new URL("./analysis-worker.js?v=cc1984b74",import.meta.url);
 const forms=["","synthesis","encoding","extraction","analysis"];
 const titles=["","PCM & placement","Encoding","Syndrome extraction","Analysis"];
