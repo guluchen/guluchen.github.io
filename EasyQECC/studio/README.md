@@ -76,7 +76,7 @@ In **Extraction**, choose your protocol and schedule, then enable **Group resets
 
 The planner tests earlier and later batches within each round. It keeps the same placement, two-qubit layers, gate order on every wire, and both Tangled readings before any conditional frame update. Reusing a site requires a measurement before its next reset. **One check at a time** and adaptive Flag-Bridge only group operations within a check. Independent sites can reset and measure in the same layer. The model assumes the hardware permits these simultaneous operations.
 
-The summary compares the original and grouped schedules after converting both to the SI1000 native gate set. **Plan layers** counts the layers in the circuit drawing. **Total physical layers** counts the converted layers, including basis changes. Each **resonator noise location** is one live qubit exposed to the extra SI1000 channel in a reset or measurement layer. These are opportunities for error. Preparation and final data readout enter the fixed memory experiment in Analysis. The adaptive comparison covers one full sweep and preserves all early stopping points.
+The summary compares the original and grouped schedules after converting both to the SI1000 native gate set. **Plan layers** counts the layers in the circuit drawing. **Total physical layers** counts the converted layers, including basis changes. Each **resonator noise location** is one live qubit exposed to the extra SI1000 channel in a reset or measurement layer. These are opportunities for error. Preparation and final data readout enter both physical memory experiments in Analysis. The adaptive comparison covers one full sweep and preserves all early stopping points.
 
 Studio minimizes an estimate of waiting noise among the schedules it tries. Ordinary idle has rate `p/10` and the extra channel has rate `2p`, so the score is `idle_locations + 20 × resonator_idle_locations`. The planner requires a lower score and no increase in either the number of reset/measurement layers or the extra channel count. Otherwise it retains the original. This heuristic can add gate layers. Check LER with the intended noise model, especially for SD6, which has no extra resonator channel. Grouping makes no claim about fault tolerance or circuit distance.
 
@@ -101,13 +101,13 @@ After **Plan circuit**, open **OpenQASM** next to **Circuit JSON**. Choose a dow
 | --- | --- |
 | **Encoding → OpenQASM → X memory** or **Z memory** | Input preparation for that logical basis, including any verification or projection. Ideal preparation may use nonlocal gates. |
 | **Extraction → OpenQASM → Extraction only** | All rounds in the displayed schedule. Supply prepared data on entry and read the syndrome and flag bits on exit. |
-| **Extraction → OpenQASM → X memory** or **Z memory** | The complete fixed experiment for that basis, including preparation, extraction in the selected gate set and final data measurements. |
+| **Extraction → OpenQASM → X memory** or **Z memory** | Preparation, extraction and final data measurements. For adaptive extraction use OpenQASM 3 and the data-readout option. |
 
-The default is OpenQASM 3.0. Fixed circuits also support 2.0. For **Adaptive Flag-Bridge**, export the 3.0 extraction circuit. On the first nonzero syndrome or flag the scan stops and a full retry runs once. Each register corresponds to a check. Bit 0 is the syndrome, followed by its bridge and flag bits. Ignore unvisited registers. Use the triggering flags and retry syndromes with the external decoder. The ideal recovery used for scoring is outside the circuit.
+The default is OpenQASM 3.0. Fixed circuits also support 2.0. The adaptive full circuit checks the verification register before extraction. A first nonzero syndrome or flag stops the scan and starts one full retry. In each scan and retry register, bit 0 holds the syndrome, followed by bridge and flag bits. Ignore unvisited registers. The legacy ideal-recovery comparison offers only the extraction circuit in step 3.
 
 Wire indices match the internal site indices. Comments identify hardware labels when they differ. Measurement bits follow acquisition order in fixed circuits. OpenQASM 2.0 uses individual one-bit registers for circuits with feedback. Frame updates become explicit Pauli gates. Barriers separate layers without specifying duration. Running these extra gates on hardware may add latency and errors.
 
-Use the paired Stim download for simulated noise. The .qasm comments identify verifier acceptance conditions and detector and logical parities when applicable. Apply postselection and decoding externally. The full memory files already include their preparation.
+Use the Stim downloads for simulated noise. OpenQASM contains ideal operations and comments identifying verification bits and output parities. Apply the decoder externally. The full memory files include preparation.
 
 To regenerate a file from **Circuit JSON** or a saved **Report** in the [web checkout](#run-a-search-locally), run one of the following commands.
 
@@ -129,31 +129,41 @@ node EasyQECC/studio/qasm.mjs circuit.json --memory Z --version 2 > memory-Z.qas
 - Each CC run has a 600-second budget. Completed results require a matching lower bound and a verified witness. An interrupted search can report a lower bound and an optional verified upper bound. A hard abort may have no result. **No logical fault** means the allowed channels cannot produce an undetected logical flip in this experiment.
 - Changing the plan, preparation or noise clears circuit distances. A verified code result stays associated with its PCM.
 
-### Adaptive Flag-Bridge
+### Use the same encoding for QECC-Synth and Flag-Bridge
 
-On the 5 × 5 grid, select **Bridge** and synthesize the PCM. In Encoding, choose **Ideal encoded state** and rebuild the input. In Extraction, select **Flag-Bridge · adaptive → Plan circuit → Compute both metrics**. Both tests use the same noisy operations as a complete run of this protocol. This protocol always starts from an ideal encoded input and ends with ideal recovery for scoring. Older projects using the Product state selection follow this same convention. Noisy preparation options are incompatible with the adaptive protocol.
+1. Start with a Bridge placement. Flag-Bridge requires distance three, a measured bridge or flag, tree or direct checks, and at most 16 independent checks within the table size limit.
+2. In **Encoding**, choose hardware encoding with zero, one or two verification passes. The selected logical memory, placement, gate basis and noise model determine the preparation. A verified attempt enters extraction only if every verification bit is zero.
+3. In **Extract**, select **QECC-Synth · fixed** for three rounds or **Flag-Bridge · adaptive** for a scan with one conditional retry. Both finish with the same data readout under the selected noise model. Change the protocol here to reuse the input. Replan before measuring distance or LER.
+4. In **Analysis**, compare X memory and Z memory separately. Each LER is the fraction of accepted attempts with at least one wrong logical bit at the end of the protocol. Triggering a retry alone does not count as failure. The two protocols use different decoders.
 
-| Metric | What counts as failure | How Studio checks it |
-|---|---|---|
-| Circuit distance | A logical flip with all first-sweep readouts and final stabilizer checks zero | DistQLDPC2 full CC on the no-trigger path |
-| Minimum decoder-failure weight | A logical error after the actual lookup-table correction and ideal exit, with or without a trigger | Increasing fault weight on all reachable adaptive paths |
+[QECC-Synth](https://arxiv.org/abs/2308.06428) motivates the connected ancilla trees. [Lao and Almudever, Appendix A](https://arxiv.org/abs/1909.07628) motivates the adaptive sweep and lookup. EasyQECC stops the first sweep at the first nonzero check or flag, then measures the complete second sweep. Its LUT uses the triggering flags and the repeat syndrome. A miss or no trigger leaves the frame unchanged. EasyQECC adds the common encoder and a final readout decoder. It uses only compatible measured check products after the frame update, correcting the fewest possible flipped readout bits with ties resolved in data-column order. The physical decoder never sees the true data error or a perfect final syndrome.
 
-Every nonzero first-sweep readout starts a second sweep, so an undetected fault must complete the first sweep with no trigger. The CC probe includes one detector per root or flag readout, ideal terminal checks, and two Bell observables per logical qubit. A noiseless reference per logical qubit makes both logical Pauli components visible without adding hardware sites. The result is one circuit distance across all logical qubits. This test has different boundaries from the fixed X and Z memory experiments.
-
-The decoder search stops the first sweep at the first nonzero group and then executes a full second sweep. The existing Flag-Bridge LUT uses the triggering flags and the second syndrome. If there is no trigger or no entry, the data gets no correction. The final ideal recovery uses the same minimum-weight syndrome table as LER. At a fixed point in the schedule, paths with the same decoder record and data Pauli modulo stabilizers have the same continuations. Keeping the cheapest such path preserves the minimum failure weight. A verified silent logical fault is also an upper bound on this weight. Each nonidentity channel outcome costs one fault, including a two-qubit Pauli at one location. Mutually exclusive alternatives at a location cannot be combined.
-
-Use **Fault traces** for the physical faults, trigger, lookup and residual Pauli. **Results** exports both tests as JSON. In the CLI, save the planned Circuit JSON as `protocol.json` and run the following commands from the directory containing `distance.mjs`.
+Run these commands in the directory containing `schedule.mjs` with a saved placement. The CLI checks the preparation fingerprints for both schedules. `routed` remains the fixed tree schedule ID.
 
 ```sh
-node distance.mjs protocol.json --model sd6 --p 0.001 --export-dir results > distances.json
-node analyze.mjs protocol.json --model sd6 --p 0.001 --shots 10000 --seed 0 > ler.json
+node encode.mjs placement.json --preparation verified --model si1000 --p 0.001 > encoding.json
+node schedule.mjs encoding.json --protocol flag-bridge > adaptive.json
+node schedule.mjs encoding.json --protocol qecc-synth > fixed.json
+node distance.mjs adaptive.json --export-dir adaptive-results > adaptive-distance.json
+node distance.mjs fixed.json --export-dir fixed-results > fixed-distance.json
+node analyze.mjs adaptive.json --shots 100000 --seed 0 > adaptive-ler.json
+node analyze.mjs fixed.json --shots 100000 --seed 0 --decoder bp > fixed-ler.json
 ```
 
-`circuits[0].distance` and `decoder_failure.weight` are present only for exact results. Each metric has up to 600 seconds. The decoder stops after 200,000 retained states. Interrupted searches report proven bounds and any verified witness. A zero-rate model skips both tests. `no-trigger.cc.stim` reproduces the CC test. For decoder replay, `adaptive.json` includes the path and a sweep template. Sweep, layer and Stim line numbers start at 1. Rows and sites start at 0. A second-sweep fault uses the same template line in a new pass. Flag strings place the first auxiliary readout at the right. The `residual` field uses PCM column order.
+| Adaptive result for each memory | Failure criterion | Search |
+|---|---|---|
+| `circuits[i].distance` | A logical flip with zero verification, first-sweep and terminal detector parities | DistQLDPC2 full CC on the accepted no-trigger path |
+| `decoder_failures[i].weight` | An accepted logical failure after adaptive lookup and terminal decoding | Increasing physical fault weight over both reachable paths |
+
+Each metric has up to 600 seconds per memory. Decoder search also stops at 200,000 retained states. Incomplete runs return proven bounds and any verified witness. Noiseless simulations skip both searches. Faults at a two-qubit gate cost one. Two verifier flips can cancel, so acceptance is checked on the combined record.
+
+**Fault traces** identifies each phase. **Results** exports both metrics. The A and B files use the original basis order. Each `*.no-trigger.cc.stim` covers one accepted no-trigger path. A triggered path has different operations and can be replayed from the sweep template and fault records in `adaptive.json`. Sweep 0 denotes preparation, 1 and 2 denote extraction, and 3 denotes data readout. Rows and sites start at 0. A row of −1 marks a boundary fault. Layer and Stim line numbers start at 1.
+
+For the **legacy comparison**, choose **Ideal encoded state** in Encoding, then **Flag-Bridge → Ideal recovery** in Extract. In the CLI use `--preparation ideal` in step 2 and `--protocol flag-bridge --exit ideal` in step 3. This tests both logical Pauli components together with ideal Bell references and ideal exit. Existing projects without an exit setting retain that score, with `no-trigger.cc.stim` and a single `decoder_failure`. New schedules default to `--exit data`, even when the input is ideal. Product input and noisy projection require a fixed extraction schedule.
 
 ### Initial state
 
-For fixed schedules, the method in Encoding applies to LER, the two Stim files and circuit distance. Each basis fixes k commuting logical observables. These are memory tests of known eigenstates. They do not implement fault-tolerant encoding of an arbitrary unknown input.
+For both physical protocols the method in Encoding applies to LER, the two Stim files and circuit distance. Each basis fixes k commuting logical observables. These are memory tests of known eigenstates. They do not implement fault-tolerant encoding of an arbitrary unknown input.
 
 | Initial state | What happens before the scheduled rounds | First syndrome checks |
 |---|---|---|
@@ -192,11 +202,11 @@ The compiler keeps the final data placement fixed. It starts from the signed sta
 
 Data and temporary wires reset together. Each helper returns to zero in the ideal circuit and is released after its last operation. A later ancilla starts with a fresh reset. The compiler preserves each wire's gate order, schedules disjoint operations together and cancels adjacent H pairs before applying noise. SI1000 uses CZ with explicit basis changes. SD6 uses CX. Custom starts with CX for a new placement. An imported CZ boundary can retain the Gehér convention. Independently compiled hardware prefixes keep their gate basis when scheduling. Gate and wait durations apply when timing is enabled. Encoder faults enter the same detector model, decoder and CC search as extraction and readout.
 
-These circuits prepare known logical eigenstates without a verification or postselection step. One reset or gate fault can become an undetectable logical error even if the code has distance three. The hardware option requires a fixed extraction circuit. Adaptive Flag-Bridge has its own preparation and exit conditions.
+These circuits prepare known logical eigenstates without a verification or postselection step. One reset or gate fault can become an undetectable logical error even if the code has distance three.
 
 ### Verified preparation and acceptance
 
-This EasyQECC extension verifies a known +1 state. It is independent of the Boris extraction schedule. The user can also combine it with a fixed Basic, Bridge, Tangled or Mixed schedule. Adaptive Flag-Bridge keeps its own ideal boundary and requires a separate adaptive simulation.
+This EasyQECC extension verifies a known +1 state before extraction. It can be combined with Basic, Boris, fixed tree, Tangled, Mixed and adaptive Flag-Bridge schedules.
 
 For each chosen logical word the compiler multiplies by compatible positive check rows, retaining at most 256 distinct signed-equivalent representatives. It looks for a tree of non-data sites that can touch the support. Each tree is reset, entangled from its root, coupled to the data, uncomputed and read. The root reports the logical parity and the other measurements test the uncomputation. If no such tree is available, a routed parity network can use data as intermediate wires and restores them in the noiseless circuit.
 
@@ -278,7 +288,7 @@ Custom uses the gates in the plan. The Gehér CZ protocol retains its depolarizi
 
 ### End-of-protocol LER and sweeps
 
-Each trial contributes one final outcome. A fixed circuit tests whether any decoded logical bit is wrong at final readout. X memory and Z memory are separate experiments. A verified input contributes to LER only after acceptance. Adaptive Flag-Bridge runs the first sweep until an alarm or completion. An alarm causes a full second sweep followed by lookup correction. Both paths end with ideal recovery for scoring. Divide the final logical failures by the number of trials. Trigger frequency and time spent on each branch are separate diagnostics.
+Each accepted attempt contributes one final outcome per memory. For adaptive extraction, both paths end with final data readout and decoding. The mean duration per attempt includes preparation on every attempt and includes extraction, any retry and final data readout only on acceptance. The legacy Bell comparison ends with ideal recovery.
 
 **Estimate LER** evaluates the current setting. For SD6 or SI1000, change the exponent with the left arrow (÷10) and right arrow (×10), or tap the value to enter a decimal. Error rates appear in scientific notation. Input rounding is for display only. The simulator and exported data retain full numeric precision.
 
@@ -290,7 +300,7 @@ Both axes are logarithmic. Bars show pointwise 95% Wilson intervals. A hollow do
 
 ### Repeat an analysis locally
 
-**Shots / basis** and the CLI option `--shots` accept 1 to 100,000,000 whole shots. The default is 10,000. X memory and Z memory each run the selected count. Verified encoding counts preparation attempts per basis. Adaptive Flag-Bridge uses a single count of complete trials. The simulator processes bounded batches. For a long browser run, keep the tab open or use **Cancel** to stop without saving a partial estimate.
+**Shots / basis** and the CLI option `--shots` accept 1 to 100,000,000 whole shots. The default is 10,000. X memory and Z memory each run the selected count. Verified encoding counts preparation attempts per basis. Only the legacy adaptive comparison uses a single count of complete trials. The simulator processes bounded batches. For a long browser run, keep the tab open or use **Cancel** to stop without saving a partial estimate.
 
 Use the same checkout as [Run a search locally](#run-a-search-locally). Download **Circuit JSON** or **Report** from Studio. Use a trusted local export. The runner checks placement and physical gate conflicts, recomputes readouts and starts a fresh estimate. It carries over the saved shots, seed and decoder unless overridden. An explicit model selects its defaults. With no model argument it reuses saved noise, falling back to SD6 at p = 0.001.
 
@@ -329,7 +339,7 @@ The table maps the full detector record to a predicted logical flip mask. It use
 
 The hypotheses are no events, one event, or two distinct independent terms in the circuit's detector error model. Terms with identical effects are merged first. For probabilities p and q, the relative weights are 1, p/(1−p), and p/(1−p) × q/(1−q). Sum weights for identical detector and logical masks, then choose the logical mask with the most weight. Numerical ties favor the smallest mask, with L0 as the low bit. Larger models use a single-event index to construct the same rows on demand.
 
-All accepted shots count toward LER. A hit can also fail if the most likely logical mask is wrong. The two-event cutoff does not guarantee correction of two physical faults. These choices apply to fixed circuits. Adaptive Flag-Bridge keeps its separate lookup and experiment boundaries.
+All accepted shots count toward LER. A hit can also fail if the most likely logical mask is wrong. The two-event cutoff does not guarantee correction of two physical faults. These choices apply to fixed circuits. Adaptive Flag-Bridge uses its own syndrome and flag lookup, followed by terminal readout correction for physical memories.
 
 ## Run a search locally
 

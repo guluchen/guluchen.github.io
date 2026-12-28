@@ -1,5 +1,8 @@
 // OpenQASM for the scheduled gates and for the exact Stim streams produced by
 // memory.js. This is intentionally not a general-purpose Stim parser.
+import { adaptiveIO, DATA_EXIT } from "./adaptive-io.js?v=shared1";
+import { noiseLayers } from "./noise.js?v=timing1";
+
 const one={X:"x",Y:"y",Z:"z",H:"h",S:"s",S_DAG:"sdg"};
 const two={CX:"cx",CY:"cy",CZ:"cz"};
 const clean=value=>String(value).replace(/ · /g," - ").replace(/[^\x20-\x7e]/g," ").trim();
@@ -25,7 +28,7 @@ class Program {
   }
   bit(index) {
     if(!Number.isInteger(index) || index<0 || index>=this.count) throw Error("Missing measurement for OpenQASM feedback.");
-    return this.split?"m"+index+"[0]":"c["+index+"]";
+    return this.split?"m"+index+"[0]":(this.stream??"c")+"["+index+"]";
   }
   feedback(axis,q,index) {
     const bit=this.bit(index), gate=one[axis]+" "+this.site(q)+";";
@@ -68,7 +71,7 @@ class Program {
     if(!n) throw Error("Empty OpenQASM circuit.");
     const header=["OPENQASM "+this.v+".0;",this.v===3?'include "stdgates.inc";':'include "qelib1.inc";',"",
       "// EasyQECC - "+clean(title),
-      "// Ideal operations. Simulated noise, decoding and postselection are external.",
+      "// Ideal operations. Simulated noise and classical decoding are external.",
       "// Barriers separate layers. They do not specify elapsed time.",
       ...notes.map(s=>"// "+clean(s)),
       "// Data in PCM column order: "+this.data.map(wire).join(", ")];
@@ -86,18 +89,7 @@ class Program {
   }
 }
 
-// The two complementary memory experiments can swap the historical A/B order.
-// Keep the original readout indices even for the normalized k > 1 labels.
-export function inputQasm(p,hw,file,memory,{version=3,full=false,preparation}={}) {
-  const stim=file.stim;
-  if(!stim || !memory || memory.axis!==file.axis) throw Error("Build the selected input first.");
-  const feedback=/^C[XYZ] rec\[/m.test(stim);
-  const out=new Program(hw,p.data,version,feedback);
-  const notes=[memory.name+" - file "+file.axis+", preparation "+preparation+"."];
-  if(preparation==="product") notes.push(full?
-    "Local initialization only. The first extraction round establishes the syndrome reference.":
-    "Local initialization only. No encoding or stabilizer projection. The output may be outside the code space.");
-  if(preparation==="ideal") notes.push("Ideal reference preparation may use nonlocal gates.");
+function appendStim(out,stim) {
   const record=token=>{
     const m=/^rec\[-([1-9]\d*)\]$/.exec(token);
     if(!m) throw Error("Invalid measurement reference.");
@@ -125,6 +117,22 @@ export function inputQasm(p,hw,file,memory,{version=3,full=false,preparation}={}
       out.gate(name,Number(args[0]),args.length===2?Number(args[1]):undefined);
     }
   }
+  return {detectors,observables};
+}
+
+// The two complementary memory experiments can swap the historical A/B order.
+// Keep the original readout indices even for the normalized k > 1 labels.
+export function inputQasm(p,hw,file,memory,{version=3,full=false,preparation}={}) {
+  const stim=file.stim;
+  if(!stim || !memory || memory.axis!==file.axis) throw Error("Build the selected input first.");
+  const feedback=/^C[XYZ] rec\[/m.test(stim);
+  const out=new Program(hw,p.data,version,feedback);
+  const notes=[memory.name+" - file "+file.axis+", preparation "+preparation+"."];
+  if(preparation==="product") notes.push(full?
+    "Local initialization only. The first extraction round establishes the syndrome reference.":
+    "Local initialization only. No encoding or stabilizer projection. The output may be outside the code space.");
+  if(preparation==="ideal") notes.push("Ideal reference preparation may use nonlocal gates.");
+  const {detectors,observables}=appendStim(out,stim);
   const verify=file.encoding?.verification?.detectors;
   if(out.count) notes.push("Measurement bits follow Stim record order, starting at zero.");
   if(feedback) notes.push("Virtual Pauli updates are emitted as conditional gates.");
@@ -173,14 +181,14 @@ export function extractionQasm(p,hw,plan,version=3) {
 // register per check so every conditional reads only initialized bits.
 // A copy of the retry block in each mutually exclusive branch also works
 // with importers limited to comparisons of a register against an integer.
-function adaptiveQasm(p,hw,plan,version) {
+function adaptiveQasm(p,hw,plan,version,endpoints) {
   if(version!==3) throw Error("Adaptive extraction requires OpenQASM 3.0.");
   if(plan.rounds.length!==2 || JSON.stringify(plan.rounds[0])!==JSON.stringify(plan.rounds[1]))
     throw Error("Adaptive extraction needs matching sweeps.");
   const out=new Program(hw,p.data,version);
   const groups=new Map();
   let previous;
-  for(const layer of plan.rounds[0]) {
+  for(const layer of endpoints?noiseLayers(plan.rounds[0],endpoints.noise):plan.rounds[0]) {
     const row=layer[0]?.row;
     if(!p.routes[row] || !layer.every(g=>g.row===row) || (previous!==row && groups.has(row)))
       throw Error("Adaptive checks must run one at a time.");
@@ -224,10 +232,46 @@ function adaptiveQasm(p,hw,plan,version) {
     for(const s of retry) out.body.push(indent+"  "+s);
     out.body.push(indent+"}");
   }
-  emit(0,"");
-  return out.finish("Adaptive Flag-Bridge extraction only",[
-    "Supply the ideal encoded input. The first nonzero check triggers one full retry.",
+  const notes=["The first nonzero check triggers one full retry.",
     "Bit 0 is the syndrome. Subsequent bits are bridge and flag readouts in route order.",
-    "Ignore skipped registers. Decode externally with the triggering flags and retry syndromes.",
-    "The scoring-only ideal recovery is excluded."]);
+    "Ignore skipped registers. Decode externally with the triggering flags and retry syndromes."];
+  if(!endpoints) {
+    emit(0,"");
+    notes.unshift("Supply the prepared logical input. Final scoring is external.");
+    return out.finish("Adaptive Flag-Bridge extraction only",notes);
+  }
+  const {io,memory}=endpoints;
+  const write=(name,part)=>{
+    out.stream=name;
+    out.count=0;
+    if(part.count) out.registers.push("bit["+part.count+"] "+name+";");
+    appendStim(out,part.lines.join("\n"));
+    if(out.count!==part.count) throw Error("Adaptive memory output count mismatch.");
+  };
+  notes.unshift(memory.name+" - "+io.preparation+" input and final data readout.");
+  if(io.preparation==="ideal") notes.push("Ideal reference preparation may use nonlocal gates.");
+  write("verify",io.input);
+  if(io.input.count) {
+    notes.push("Accept only when all preparation verifier bits are zero. Otherwise skip extraction and readout.");
+    out.body.push("if (verify == 0) {");
+  }
+  const first=out.body.length;
+  emit(0,"");
+  out.body.push("// Terminal parity comments precede classical frame correction.");
+  write("data_bits",io.output);
+  if(io.input.count) {
+    for(let i=first;i<out.body.length;i++) out.body[i]="  "+out.body[i];
+    out.body.push("}");
+  }
+  notes.push("Apply the LUT correction to data bits, then use the minimum-flip terminal decoder.");
+  for(const [i,{terms}] of memory.observables.entries())
+    notes.push("Logical "+(i+1)+" = "+terms.map(j=>"OBSERVABLE_INCLUDE("+j+")").join(" ^ "));
+  return out.finish("Full adaptive Flag-Bridge memory",notes);
+}
+
+export function adaptiveMemoryQasm(p,hw,plan,noise,preparation,memory,version=3) {
+  if(plan.id!=="flag-bridge" || plan.exit!==DATA_EXIT)
+    throw Error("Choose final data readout for a full adaptive memory.");
+  const io=adaptiveIO(p,{...plan,hw},noise,preparation,memory.axes);
+  return adaptiveQasm(p,hw,plan,version,{io,memory,noise});
 }

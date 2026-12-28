@@ -3,10 +3,10 @@ import { extractionCircuit } from "../basic-circuit.js?v=20261223-placement1";
 import { borisGraph, borisUnavailable, request } from "../boris-protocol.js?v=20261223-placement1";
 import { defaults } from "../memory-noise.js?v=20261223-placement1";
 import { kinds, pcmMethod, title } from "./pcm.js?v=place1";
-import { flagEligibility, flagOrder } from "./flag-bridge.js?v=timing1";
+import { flagEligibility, flagOrder } from "./flag-bridge.js?v=shared1";
 import { edgeKey } from "../hardware.js?v=20261223-placement1";
 
-export { papers } from "./papers.js?v=refs1";
+export { papers } from "./papers.js?v=shared1";
 
 export function protocols({p, layout, pcmMethod:requested}) {
   const types = kinds(p);
@@ -33,7 +33,7 @@ export function protocols({p, layout, pcmMethod:requested}) {
     sources:types.includes("bridge") ? ["tree"] : [],
   });
   if (p.routes.length) list.push({
-    id:"routed", name:label+" extraction · CX", options:routed,
+    id:"routed", name:types.includes("bridge") && !tangled ? "QECC-Synth · fixed" : label+" extraction · CX", options:routed,
     checkGroups:checkGroups(false),
     description:"Repeat the assigned checks for three rounds." +
       (types.includes("bridge") ? " Use QECC-Synth trees for Bridge checks." : "") +
@@ -53,13 +53,15 @@ export function protocols({p, layout, pcmMethod:requested}) {
   if (!tangled && p.routes.some(r=>r.kind==="bridge" || r.flags.length)) list.push({
     id:"flag-bridge", name:"Flag-Bridge · adaptive", options:[["adaptive","Conditional second round"]],
     sources:["bridge"], disabled:flagEligibility(p),
-    description:"Read one check at a time. The first nonzero syndrome or flag triggers a full second sweep. Decode with the Appendix A lookup table.",
+    description:"Read one check at a time. The first nonzero syndrome or flag triggers a full second sweep. Decode using the first flags and repeat syndrome.",
   });
   // Direct keeps its joint Basic schedule. All three other methods start
   // with the per-check CX compiler, including all-Direct witnesses.
   const preferred = method === "direct" ? "basic" : "routed";
   const first = list.findIndex(q => q.id === preferred);
   if (first > 0) list.unshift(list.splice(first,1)[0]);
+  const flag=list.findIndex(q=>q.id==="flag-bridge");
+  if(preferred==="routed" && flag>1) list.splice(1,0,list.splice(flag,1)[0]);
   return list;
 }
 
@@ -227,7 +229,7 @@ export async function makePlan(candidate, hw, id, strategy, signal, {align=false
   else if (id === "flag-bridge") {
     const order=flagOrder(p);
     const round=sequential(p.layers,p.pcm.length,order);
-    details={ rounds:[round,round], order, condition:"Stop at first nonzero readout and run the full second sweep. Otherwise exit." };
+    details={ rounds:[round,round], order, exit:"final_data_readout", condition:"Stop at first nonzero readout and run the full second sweep. Otherwise exit." };
   }
   else {
     const round = strategy === "serial" ? sequential(p.layers,p.pcm.length) : p.layers;

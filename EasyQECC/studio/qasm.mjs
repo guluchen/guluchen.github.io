@@ -4,13 +4,14 @@ import { json, preparePlan } from "./cli-plan.mjs";
 import { noiseSettings } from "./cli-noise.mjs";
 import { circuitFiles, prepareInputs } from "./analysis.js";
 import { pairMemories } from "./memory-bases.js";
-import { extractionQasm, inputQasm } from "./openqasm.js";
+import { savedPreparation } from "./project.js";
+import { adaptiveMemoryQasm, extractionQasm, inputQasm } from "./openqasm.js";
 
 const help=[
   "node qasm.mjs circuit.json [--version 3|2] [--encoding X|Z | --memory X|Z] > circuit.qasm",
   "Use Circuit JSON or a saved Report. The default exports the extraction schedule only.",
   "--encoding writes just the input. --memory includes the input and final readout.",
-  "Adaptive Flag-Bridge supports extraction only, in OpenQASM 3.0.",
+  "Adaptive extraction and full memory require OpenQASM 3.0. The legacy ideal score has no data readout.",
 ].join("\n");
 
 async function exportText() {
@@ -26,12 +27,12 @@ async function exportText() {
   const record=json(positionals[0]);
   const {point,plan,hw}=await preparePlan(record,{requireSaved:true,withHardware:true});
   if(!basis) return extractionQasm(point,hw,plan,version);
-  if(plan.id==="flag-bridge") throw Error("Adaptive Flag-Bridge exports only the extraction circuit.");
-  const preparation=record.report?.preparation??record.analysisPreparation??"product";
+  const preparation=savedPreparation(record);
   const noise=noiseSettings({},record);
   const {probes,encoders}=await prepareInputs(point,hw,noise,preparation,plan);
   const pair=pairMemories(encoders), i=pair.findIndex(m=>m.pauli===basis);
   const full=!!values.memory;
+  if(full && plan.id==="flag-bridge") return adaptiveMemoryQasm(point,hw,plan,noise,preparation,pair[i],version);
   const files=full?await circuitFiles(point,{...plan,hw,probes},noise,preparation):encoders;
   return inputQasm(point,hw,files[i],pair[i],{version,full,preparation});
 }

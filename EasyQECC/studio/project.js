@@ -1,10 +1,11 @@
 import { assertPlacement, layoutFromPoint, pcmMethod, routeSites } from "./pcm.js?v=place1";
 
 // A bare placement starts a new experiment. Legacy memory reports omitted
-// the product method, and adaptive Flag-Bridge has its own ideal boundary.
+// the product method. Legacy Flag-Bridge always used an ideal Bell boundary.
 export function savedPreparation(record) {
   const explicit=record.report?.preparation??record.analysisPreparation??
     (record.schema==="EasyQECC-encoding-v1"?record.preparation:null);
+  if(record.plan?.id==="flag-bridge" && !record.plan.exit && explicit==="product") return "ideal";
   if(explicit!=null) return explicit;
   if(record.plan?.id==="flag-bridge") return "ideal";
   return record.plan || record.report || record.history ? "product" : null;

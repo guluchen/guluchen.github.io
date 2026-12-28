@@ -32,7 +32,7 @@ export function matchingEstimates(history,settings) {
     const r=row.report;
     if(r.noise.model!==settings.noise.model || r.decoder!==settings.decoder ||
         r.shots!==settings.shots || r.seed!==settings.seed ||
-        !r.adaptive && (r.preparation??"product")!==settings.preparation) continue;
+        (!r.adaptive || r.boundary==="final_data_readout") && (r.preparation??"product")!==settings.preparation) continue;
     if(r.noise.p>0 && !rows.has(r.noise.p)) rows.set(r.noise.p,row);
   }
   return rows;
@@ -43,19 +43,19 @@ export function matchingEstimates(history,settings) {
 export function curveData(rows,memories,plan) {
   if(!rows.size) return null;
   const first=rows.values().next().value.report;
-  const adaptive=!!first.adaptive;
+  const adaptive=!!first.adaptive, legacy=adaptive && first.boundary!=="final_data_readout";
   const points=[...rows].sort(([a],[b])=>a-b).map(([p,{report}])=>({
     p,runs:report.runs.map((r,i)=>({
-      name:adaptive?"Adaptive Flag-Bridge":memories[i].name,
-      series:adaptive?"adaptive":memories[i].pauli,
+      name:legacy?"Adaptive Flag-Bridge":memories[i].name,
+      series:legacy?"adaptive":memories[i].pauli,
       seed:r.seed,failures:r.failures,scored:r.postselection?.accepted??r.shots,
       ...(adaptive?{triggered:r.triggered,single_fault_audit_passed:r.audit?.passed}:{}),
       rate:r.rate,interval:errorInterval(r),
     })),
   }));
   return {schema:"EasyQECC-ler-curve-v1",model:first.noise.model,decoder:first.decoder,
-    protocol:plan?.id,scoring:"end_of_protocol",boundary:adaptive?"ideal_recovery":"final_data_readout",
-    preparation:adaptive?"ideal":first.preparation??"product",adaptive,
+    protocol:plan?.id,scoring:"end_of_protocol",boundary:legacy?"ideal_recovery":"final_data_readout",
+    preparation:legacy?"ideal":first.preparation??"product",adaptive,
     shots:first.shots,seed:first.seed,points};
 }
 

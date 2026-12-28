@@ -10,7 +10,7 @@ import { indices, readout } from "./readout.js?v=verify1";
 import { fixedCustom, nativeGate, noiseLayers, timingStats, waits } from "./noise.js?v=enc1";
 
 const change = { X:"Z_ERROR", Y:"X_ERROR", Z:"X_ERROR" };
-export function memory(p, plan, axes, noise, preparation="product", {inputOnly=false,captureProjection=false}={}) {
+export function memory(p, plan, axes, noise, preparation="product", {inputOnly=false,captureProjection=false,readoutOnly=false}={}) {
   if (!["product","ideal","projected"].includes(preparation) && !routedInput(preparation)) throw Error("Unknown state preparation.");
   const { products, logicals } = readout(p, axes);
   const cz = plan.id === "geher";
@@ -35,7 +35,7 @@ export function memory(p, plan, axes, noise, preparation="product", {inputOnly=f
     locations[key] = (locations[key] ?? 0) + 1;
     if (!Number.isFinite(rate) || rate < 0 || rate > 0.5) throw Error("Noise probabilities must be between 0 and 0.5.");
     if (!rate) return;
-    ops.push({op,q,t,rate});
+    ops.push({op,q,t,rate,channel:key,tick:ticks});
     lines.push(op+"("+rate+") "+q+(t == null ? "" : " "+t));
   }
   function reset(q, axis) {
@@ -52,7 +52,7 @@ export function memory(p, plan, axes, noise, preparation="product", {inputOnly=f
       fault(change[axis], "measurement", q);
       lines.push((axis === "Z" ? "M " : "M"+axis+" ") + q);
     }
-    ops.push({op:"M",q,index,axis,flip:paperCZ ? noise.measurement : 0});
+    ops.push({op:"M",q,index,axis,tick:ticks,flip:paperCZ ? noise.measurement : 0});
     // The paper also depolarizes a wire after measurement. The release
     // makes that channel unobservable, but it is included in the export.
     if (paperCZ) fault("DEPOLARIZE1","single_qubit",q);
@@ -82,6 +82,32 @@ export function memory(p, plan, axes, noise, preparation="product", {inputOnly=f
     });
     finishLayer(layer,p.data);
     tick();
+  }
+  // Adaptive and fixed schedules share all terminal rotations, waits,
+  // single-shot readout faults, compatible check products and observables.
+  function readData() {
+    rotate();
+    const data = p.data.map((q,i) => measure(q,zBoundary ? "Z" : axes[i]));
+    live.clear();
+    finishLayer(p.data.map(q=>({op:"M",q})));
+    const final = x => indices(x).map(j => data[j]);
+    for (const [mask, support] of products) {
+      detector(indices(mask).flatMap(i => previous[i]).concat(final(support)),"final");
+    }
+    logicals.forEach((x,j) => {
+      const ids = final(x);
+      obs.push(ids);
+      lines.push("OBSERVABLE_INCLUDE("+j+") "+record(ids));
+    });
+  }
+  if(readoutOnly) {
+    // The no-trigger path has already checked each syndrome separately.
+    // These local record offsets remain correct after concatenation.
+    previous=p.pcm.map(()=>[]);
+    paperCZ=cz && useCustom;
+    zBoundary=cz || nativeGate(noise)!=null;
+    readData();
+    return {ops,lines,locations,detectors,obs,count,ticks,axes,timing};
   }
   let extraPairs=0, extraReads=0, encoding;
   if(routedInput(preparation)) {
@@ -267,19 +293,7 @@ export function memory(p, plan, axes, noise, preparation="product", {inputOnly=f
       checkInput();
     }
   }
-  rotate();
-  const data = p.data.map((q,i) => measure(q,zBoundary ? "Z" : axes[i]));
-  live.clear();
-  finishLayer(p.data.map(q=>({op:"M",q})));
-  const final = x => indices(x).map(j => data[j]);
-  for (const [mask, support] of products) {
-    detector(indices(mask).flatMap(i => previous[i]).concat(final(support)),"final");
-  }
-  logicals.forEach((x,j) => {
-    const ids = final(x);
-    obs.push(ids);
-    lines.push("OBSERVABLE_INCLUDE("+j+") "+record(ids));
-  });
+  readData();
   if (locations.two_qubit !== plan.stats.pairs+extraPairs || count !== plan.stats.reads+p.n+extraReads) {
     throw Error("Analysis does not match the chosen circuit.");
   }
@@ -311,6 +325,25 @@ export function errorModel({ops,detectors,obs,count,encoding}) {
     const old = errors.get(mask) ?? 0;
     errors.set(mask, old + p - 2*p*old);
   }
+  propagateFaults(ops,rec,x,z,(_,choices,rate)=>{
+    // Factor a uniform channel into independent toggles only for the
+    // fixed-circuit sampler. Distance needs mutually exclusive Paulis.
+    if(choices.length===1) return add(choices[0],rate);
+    const m=choices.length+1;
+    const prob=-Math.expm1((2/m)*Math.log1p(-rate*m/(m-1)))/2;
+    for(const effect of choices) add(effect,prob);
+  });
+  const shift = BigInt(detectors.length), mask = (1n << shift)-1n;
+  const columns = [...errors].map(([bits,p]) => ({bits,p,syndrome:bits & mask, logical:bits >> shift}));
+  const n=encoding?.verification?.detectors??0;
+  if(n && !detectors.every((d,i)=>(d.kind==="verification")===(i<n))) throw Error("Misplaced verification detectors.");
+  return { columns, shift, mask, ...(n?{postselect:(1n<<BigInt(n))-1n}:{}) };
+}
+
+// Reverse propagation takes output signs as the initial sensitivities.
+// Preserve every physical location, including faults invisible at the
+// requested boundary, so witnesses can be mapped to the exported Stim.
+export function propagateFaults(ops,rec,x,z,emit) {
   for (let i = ops.length-1; i >= 0; i--) {
     const {op,axis,index,rate,flip,q,t,ids} = ops[i];
     x[q] ??= 0n; z[q] ??= 0n;
@@ -320,30 +353,21 @@ export function errorModel({ops,detectors,obs,count,encoding}) {
       case "M":
         x[q] = axis === "X" ? 0n : rec[index];
         z[q] = axis === "Z" ? 0n : rec[index];
-        add(rec[index],flip);
+        if(flip) emit(ops[i],[rec[index]],flip);
         break;
       case "FRAME":
         for (const j of ids) rec[j] ^= axis === "X" ? x[q] : axis === "Z" ? z[q] : x[q]^z[q];
         break;
-      case "X_ERROR": add(x[q],rate); break;
-      case "Z_ERROR": add(z[q],rate); break;
+      case "X_ERROR": emit(ops[i],[x[q]],rate); break;
+      case "Z_ERROR": emit(ops[i],[z[q]],rate); break;
       case "DEPOLARIZE1":
       case "DEPOLARIZE2": {
-        // Exact factorization of a uniform Pauli channel with m outcomes
-        // into m−1 independent toggles. log1p avoids loss for small p.
-        const m = t == null ? 4 : 16;
-        const prob = -Math.expm1((2/m)*Math.log1p(-rate*m/(m-1)))/2;
         const a = [0n,x[q],z[q],x[q]^z[q]];
         const b = t == null ? [0n] : [0n,x[t],z[t],x[t]^z[t]];
-        for (const u of a) for (const v of b) add(u^v,prob);
+        emit(ops[i],a.flatMap(u=>b.map(v=>u^v)).slice(1),rate);
         break;
       }
       default: reverseClifford(op,q,t,x,z);
     }
   }
-  const shift = BigInt(detectors.length), mask = (1n << shift)-1n;
-  const columns = [...errors].map(([bits,p]) => ({bits,p,syndrome:bits & mask, logical:bits >> shift}));
-  const n=encoding?.verification?.detectors??0;
-  if(n && !detectors.every((d,i)=>(d.kind==="verification")===(i<n))) throw Error("Misplaced verification detectors.");
-  return { columns, shift, mask, ...(n?{postselect:(1n<<BigInt(n))-1n}:{}) };
 }

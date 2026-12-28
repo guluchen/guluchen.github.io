@@ -117,7 +117,7 @@ export function lerPlot() {
       const name=el("span","",r.name);
       name.style.color=color(r.series);
       const row=el("div","curve-run",name,el("strong","",scientific(r.rate)));
-      const unit=curve.adaptive?"trial":curve.preparation.startsWith("verified")?"accepted input":"shot";
+      const unit=curve.boundary==="ideal_recovery"?"trial":curve.preparation.startsWith("verified")?"accepted input":"shot";
       if(r.scored) row.append(el("small","",number(r.failures)+(r.failures===1?" failure / ":" failures / ")+
         number(r.scored)+" "+unit+(r.scored===1?"":"s")),
         el("small","","95% CI  "+intervalText({...r,shots:r.scored})));
@@ -178,10 +178,11 @@ export function lerPlot() {
       return;
     }
     const {points,shots,seed,model,adaptive,preparation}=curve;
-    const unit=(adaptive?" trial":preparation.startsWith("verified")?" attempt":" shot")+
-      (shots===1?"":"s")+(adaptive?"":" per basis");
+    const legacy=curve.boundary==="ideal_recovery";
+    const unit=(legacy?" trial":preparation.startsWith("verified")?" attempt":" shot")+
+      (shots===1?"":"s")+(legacy?"":" per basis");
     meta.textContent=[model.toUpperCase(),adaptive?"Flag-Bridge LUT":protocol,
-      ...(adaptive?["Ideal input"]:[$("decoder").selectedOptions[0].textContent,$("analysisMode").textContent]),
+      ...(legacy?["Ideal input"]:adaptive?[$("analysisMode").textContent]:[$("decoder").selectedOptions[0].textContent,$("analysisMode").textContent]),
       number(shots)+unit,"Seed "+seed].join(" · ");
     $("curveLegend").replaceChildren(...points[0].runs.map(r=>{
       const glyph=svg("svg",{width:18,height:18,"aria-hidden":"true"});
@@ -195,7 +196,7 @@ export function lerPlot() {
       "Log scales · 95% Wilson intervals. "+
       (hasLimit(curve)?"▽ marks the 95% upper limit for zero failures. ":"")+
       (hasGap(curve)?"Gaps indicate no accepted inputs. ":"")+
-      (adaptive?"One LER decision per complete protocol, with ideal recovery.":
+      (legacy?"One LER decision per complete protocol, with ideal recovery.":
         preparation.startsWith("verified")?"Only accepted attempts enter LER.":"Scored after final readout and decoding.");
     paint();
   }

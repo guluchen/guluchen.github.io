@@ -3,8 +3,9 @@ import { flippedLogicals, targetState } from "./memory-bases.js?v=wires1";
 import { drawTrace } from "./circuit-trace.js?v=wires1";
 import { codeLabel, kinds, title, sharingUsage } from "./pcm.js?v=place1";
 import { decoders } from "./decode.js?v=shots1";
-import { papers } from "./papers.js?v=refs1";
+import { papers } from "./papers.js?v=shared1";
 import { labels, nativeGate } from "./noise.js?v=enc1";
+import { DATA_EXIT } from "./adaptive-io.js?v=shared1";
 import { verificationCount } from "./verification.js";
 import { scientific, intervalText } from "./probability.js?v=curve1";
 
@@ -224,7 +225,8 @@ export function codeParameters(p,proof) {
 function memoryResults(plan,analysis) {
   const results=$("lerResults");
   const verified=verificationCount(plan.preparation)>0;
-  const label=plan.id==="geher" ? "Two readings" : "Three rounds";
+  const adaptive=plan.id==="flag-bridge";
+  const label=adaptive?"Conditional second sweep":plan.id==="geher" ? "Two readings" : "Three rounds";
   results.replaceChildren(el("p","meta","Plan · "+plan.name+" · "+preparationLabels[plan.preparation]+" · "+label+" · Final data readout"));
   if (plan.checkGroups) {
     const counts=plan.checkGroups.map(g=>g.rows.length+" "+title(g.kind));
@@ -253,6 +255,9 @@ function memoryResults(plan,analysis) {
         }
         panel.append(acceptance);
       }
+      if(adaptive && scored) panel.append(
+        el("small","","Second sweep "+rate(run.triggered/scored)+" · "+number(run.triggered)+" triggers"),
+        el("small","",number(run.flags)+" flagged · "+number(run.misses)+" LUT misses"));
       if (run.lut && scored) {
         const {hits,misses,miss_failures:failed}=run.lut;
         const coverage=el("small","lut-coverage","LUT hit rate "+rate(hits/scored));
@@ -272,7 +277,13 @@ function memoryResults(plan,analysis) {
   }
   results.append(body);
   if (analysis) {
-    results.append(note(decoders[analysis.decoder]+" · "+number(analysis.shots)+(verified?" attempts":" shots")+" per basis · Seed\u00a0"+analysis.seed));
+    if(adaptive) {
+      const a=analysis.runs[0].audit;
+      if(a.cases && !a.passed) results.append(el("p","caution","Extraction LUT audit failed. "+
+        a.ambiguous+" ambiguous addresses, "+a.missed+" missed triggers, "+a.wrong+" incorrect corrections and "+
+        a.input+" input failures. Treat this LER as a diagnostic."));
+    }
+    results.append(note((adaptive?"Flag-Bridge LUT + terminal correction":decoders[analysis.decoder])+" · "+number(analysis.shots)+(verified?" attempts":" shots")+" per basis · Seed\u00a0"+analysis.seed));
     if (analysis.decoder==="lut" && analysis.runs.some(r=>r.lut.misses)) {
       results.append(note("A miss means the detector pattern was absent from the table. Those shots are scored without correction."));
     }
@@ -285,52 +296,72 @@ function memoryResults(plan,analysis) {
     results.append(el("p","caution","Some individual final readout flips can change a logical bit without changing a terminal check. A decoder may miss these errors."));
   }
   $("readout").replaceChildren(...view.axes.map((axes,i) => el("div","probe-description",
-    el("strong","",plan.memories[i].name+" · "+plan.memories[i].axis+".stim"),
+    el("strong","",plan.memories[i].name+" · "+plan.memories[i].axis+(adaptive?".no-trigger.cc.stim":".stim")),
     ...plan.memories[i].observables.map(({word},j)=>el("code","",plan.memories[i].pauli+(j+1)+" = "+word)),
     note("Physical readout"),el("code","",axes),
     note(view.checks[i]+" independent terminal checks · "+view.blindSingle[i]+" blind single readout flips"))),
     note("X memory and Z memory test complementary logical bases. Final axes follow PCM column order. The logical pairing rank is "+view.rank+"."),
+    ...(adaptive?[note("The lookup table uses the triggering flags and the repeat syndrome. A miss leaves the frame unchanged. EasyQECC then corrects the fewest readout flips consistent with the measurable terminal checks. A trigger alone does not count as failure.")]:[]),
     note("A shot fails when any predicted logical bit differs from the final readout. Intervals use the 95% Wilson score method. The seeds for the two tests differ by one."));
 }
 
-function adaptiveTrace(r) {
+function adaptiveTrace(r,name="") {
   const w=r.witness;
-  const title=r.kind==="decoder_failure"?"Decoder failure":"Undetected logical error";
+  const title=name+(r.kind==="decoder_failure"?"Decoder failure":"Undetected logical error");
   const trigger=w.trace.find(t=>t.sweep===1 && t.row===w.trigger_row);
   const syndrome=w.trace.filter(t=>t.sweep===2).map(t=>t.syndrome).join("");
-  const outcome=!trigger?"No trigger. All readouts and final checks are zero.":
+  const outcome=!trigger?"No trigger. All first-sweep readouts are zero.":
     "S"+(trigger.row+1)+" triggered sweep 2 (syndrome "+trigger.syndrome+
     (trigger.flags?", flags "+trigger.flags:"")+"). Second syndrome "+syndrome+" in measurement order.";
   const correction=w.lookup==="hit"?"LUT hit · "+w.correction:w.lookup==="miss"?"LUT miss · No correction":"LUT unused";
   return el("div","probe-description",el("strong","",title+(r.status==="exact"?"":" · Upper bound")),
-    ...w.faults.map(f=>el("code","","Sweep "+f.sweep+" · S"+(f.row+1)+" · Layer "+f.layer+" · "+
-      (f.gate==="I"?"Idle":f.gate)+" q"+f.qubits.join(", q")+" · "+f.pauli)),
-    note(outcome),el("code","",correction+" · Residual "+w.residual));
+    ...w.faults.map(f=>el("code","",(f.row===-1?titleCase(f.phase):"Sweep "+f.sweep+" · S"+(f.row+1))+
+      " · Layer "+f.layer+" · "+(f.gate==="I"?"Idle":f.gate)+" q"+f.qubits.join(", q")+" · "+f.pauli)),
+    note(outcome),el("code","",correction+(w.readout_correction!=null?
+      " · Final bit correction "+w.readout_correction:" · Residual "+w.residual)));
+  function titleCase(x) {return x[0].toUpperCase()+x.slice(1);}
 }
 
-function adaptiveMetrics(report,noise,enabled) {
-  const cc=report?.circuits[0], lut=report?.decoder_failure;
-  $("distanceNoise").textContent="Ideal input & recovery · "+(noise?noiseDescription(noise):"Invalid noise settings");
+function adaptiveMetrics(plan,report,noise,enabled) {
+  const paired=plan.exit===DATA_EXIT;
+  const cc=report?.circuits??[], lut=paired?report?.decoder_failures??[]:[report?.decoder_failure];
+  const memories=paired?plan.memories:[{name:""}];
+  $("distanceNoise").textContent=(paired?preparationLabels[plan.preparation]+" · Final data readout":"Ideal input & recovery")+
+    " · "+(noise?noiseDescription(noise):"Invalid noise settings");
   $("distanceHelp").textContent=enabled?
-    "Up to 600 s per metric. An incomplete search shows only proven bounds.":
+    "Up to 600 s per metric"+(paired?" per basis":"")+". An incomplete search shows only proven bounds.":
     "Both tests need positive fault rates. Edit the noise model in Encoding or Analysis.";
-  $("adaptiveVersion").textContent=cc?cc.tool+" · "+cc.detectors+" detectors · "+cc.observables+" Bell observables":
-    "Compute both metrics to generate the Stim file.";
-  $("distanceSummary").textContent=report?
-    "Circuit distance "+distanceText(cc)+" · Decoder failure "+distanceText(lut):"Not evaluated";
-  function card(title,d,explain) {
-    const status=!d?"":d.status==="exact"?"Exact":d.status==="no_logical_fault"?"Exhausted":
-      d.timed_out?"Timeout · bounds":d.resource_limited?"State limit · bounds":"Bounds";
-    return el("div","distance-line",el("span","",title),
-      el("strong",d?"":"pending",distanceText(d)),el("small","",...(status?[el("b","",status)," · "]:[]),explain));
+  $("adaptiveVersion").textContent=cc.length?cc[0].tool+" · "+cc.map((d,i)=>
+    (paired?memories[i].name+" ":"")+d.detectors+" detectors · "+d.observables+(paired?" observables":" Bell observables")).join(" / "):
+    "Compute both metrics to generate the Stim "+(paired?"files.":"file.");
+  $("adaptiveBoundary").textContent=paired?
+    "Both tests include the selected input, verifier, extraction and final data readout. Rejected inputs cannot cause a scored failure. The decoder also corrects terminal readout bits from the available checks.":
+    "The legacy comparison uses an ideal encoded input, Bell references and ideal recovery. Only extraction faults count.";
+  show("silentStim",!paired);
+  for(const m of plan.memories) {
+    show("silent"+m.axis,paired);
+    if(paired) $("silent"+m.axis).replaceChildren(icon("download"),m.name+" · "+m.axis+".no-trigger.cc.stim");
+  }
+  $("distanceSummary").textContent=report?memories.map(({name},i)=>(paired?name+" · ":"")+
+    "Circuit distance "+distanceText(cc[i])+" · Decoder failure "+distanceText(lut[i])).join(" / "):"Not evaluated";
+  function card(title,values,explain) {
+    const rows=memories.map(({name},i)=>{
+      const d=values[i];
+      const status=!d?"":d.status==="exact"?"Exact":d.status==="no_logical_fault"?"Exhausted":
+        d.timed_out?"Timeout · bounds":d.resource_limited?"State limit · bounds":"Bounds";
+      return el("div","distance-value",...(name?[el("small","",name)]:[]),
+        el("strong",d?"":"pending",distanceText(d)),...(status?[el("small","",status)]:[]));
+    });
+    return el("div","distance-line",el("span","",title),el("div","distance-values",...rows),el("small","",explain));
   }
   $("distances").replaceChildren(
-    card("Circuit distance",cc,"Fewest faults that cause a logical error with no alarm and zero final syndrome."),
-    card("Minimum decoder-failure weight",lut,"Fewest faults that defeat the lookup table, including cases that trigger sweep 2."));
-  const traces=[cc,lut].filter(d=>d?.witness);
+    card("Circuit distance",cc,"Fewest faults that flip a logical value without triggering any detector."),
+    card("Minimum decoder-failure weight",lut,"Fewest faults that defeat decoding, including paths that trigger sweep 2."));
+  const traces=memories.flatMap(({name},i)=>[cc[i],lut[i]].filter(d=>d?.witness).map(d=>adaptiveTrace(d,name?name+" · ":"")));
   show("faultDetails",traces.length>0);
-  $("faultLocations").replaceChildren(...traces.map(adaptiveTrace),
-    note("Layers count from 1 within each check after noise-model gate conversion. Residual Paulis follow PCM column order after ideal recovery."));
+  $("faultLocations").replaceChildren(...traces,
+    note(paired?"Layers count from 1 within preparation, each extraction check or data readout. Corrections follow PCM column order.":
+      "Layers count from 1 within each check after noise-model gate conversion. Residual Paulis follow PCM column order after ideal recovery."));
 }
 
 export function showDistances(plan,distances,noise,enabled) {
@@ -342,7 +373,7 @@ export function showDistances(plan,distances,noise,enabled) {
   $("distances").classList.toggle("adaptive",adaptive);
   show("adaptiveFormat",adaptive);
   show("distanceFormat",!adaptive);
-  if(adaptive) return adaptiveMetrics(distances.adaptive,noise,enabled);
+  if(adaptive) return adaptiveMetrics(plan,distances.adaptive,noise,enabled);
   $("distanceNoise").textContent=preparationLabels[plan.preparation]+" · "+
     (noise?noiseDescription(noise):"Invalid noise settings");
   $("distanceHelp").textContent=enabled ?
@@ -388,10 +419,10 @@ function noiseDescription(noise) {
 
 function timingLine(report,memories) {
   const {runs,noise,adaptive}=report;
-  const prefix=adaptive?"Mean per trial":runs[0].postselection?"Accepted run before retries":"Per shot";
+  const prefix=adaptive?(runs.length===1?"Mean per trial":"Mean per preparation attempt"):runs[0].postselection?"Accepted run before retries":"Per shot";
   function display(k,scale=1) {
     const values=runs.map(r=>Number((r.timing[k]/scale).toPrecision(5)));
-    return values[0]===values[1] || adaptive?values[0]:memories[0].name+" "+values[0]+" / "+memories[1].name+" "+values[1];
+    return values[0]===values[1] || runs.length===1?values[0]:memories[0].name+" "+values[0]+" / "+memories[1].name+" "+values[1];
   }
   const items=[prefix,display("layers")+" physical layers"];
   if (noise.timing) items.push(display("elapsed_ns",1000)+" µs");
@@ -401,7 +432,7 @@ function timingLine(report,memories) {
 }
 
 export function showAnalysis(plan,analysis,history,restoreSettings) {
-  if (plan.id==="flag-bridge") adaptiveResults(analysis);
+  if (plan.id==="flag-bridge" && plan.exit!==DATA_EXIT) adaptiveResults(analysis);
   else memoryResults(plan,analysis);
   if(plan.alignment) $("lerResults").prepend(el("p","group-plan",
     plan.alignment.changed?"Grouped resets and measurements · SI1000 scheduling":"Grouping tried · Original schedule kept"));
@@ -419,11 +450,11 @@ export function showAnalysis(plan,analysis,history,restoreSettings) {
     const btn=button("Restore","mini",()=>restoreSettings(item));
     log.append(el("div","estimate",
       el("div","",el("strong","",report.adaptive ? "Flag-Bridge LUT" : decoders[report.decoder]),el("small","",noiseDescription(report.noise)),
-        ...(report.adaptive?[]:[el("small","",preparationLabels[report.preparation??"product"])]),
+        ...(report.runs.length===1?[]:[el("small","",preparationLabels[report.preparation??"product"])]),
         ...(report.noise.model==="custom"?[el("small","",["1Q "+scientific(report.noise.single_qubit),"2Q "+scientific(report.noise.two_qubit),
           "Reset "+scientific(report.noise.reset),"Read "+scientific(report.noise.measurement)].join(" · "))]:[]),
-        el("small","",number(report.shots)+(report.adaptive?" trials":report.runs[0].postselection?" attempts":" shots")+" · Seed "+report.seed)),
-      el("div","",...report.runs.map((r,i) => el("strong","monospace",(report.adaptive ? "" : plan.memories[i].name+" ")+scientific(r.rate)))),btn));
+        el("small","",number(report.shots)+(report.runs.length===1?" trials":report.runs[0].postselection?" attempts":" shots")+" · Seed "+report.seed)),
+      el("div","",...report.runs.map((r,i) => el("strong","monospace",(report.runs.length===1 ? "" : plan.memories[i].name+" ")+scientific(r.rate)))),btn));
   }
   $("history").replaceChildren(head,log);
 }

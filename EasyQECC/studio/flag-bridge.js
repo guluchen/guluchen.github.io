@@ -1,8 +1,8 @@
 // Port of scripts/frontier_flag_bridge.py, Lao & Almudever, Appendix A.
-// A clean encoded input and ideal exit are for scoring. Neither the residual
-// data error nor the second flag string is given to the physical decoder.
+// Neither the residual data error nor the second flag string is given to
+// the physical decoder. The original ideal score remains a separate option.
 import { bit, high, parity, pauliWord } from "./readout.js";
-import { checkShots, random, wilson } from "./decode.js?v=shots1";
+import { acceptance, checkShots, random, wilson } from "./decode.js?v=shots1";
 import { noiseLayers, timingStats, waits } from "./noise.js?v=timing1";
 
 export function flagEligibility(p) {
@@ -10,7 +10,7 @@ export function flagEligibility(p) {
   if (p.d !== 3) return "Requires a distance-three code.";
   if (p.routes.some(r => r.kind === "tangled")) return "Requires only tree or direct measurements.";
   if (!p.routes.some(r => r.kind === "bridge" || r.flags.length)) return "Requires a measured bridge or flag.";
-  if (m > 16 || m !== p.rank) return "The ideal exit table supports up to 16 independent checks.";
+  if (m > 16 || m !== p.rank) return "The adaptive lookup tables support up to 16 independent checks.";
   const helpers = Math.max(...p.routes.map(r => r.sites.length+r.flags.length));
   if (2*p.n+helpers > 64 || (m+1).toString(2).length+helpers-1+m > 63) return "Observation exceeds the packed lookup table.";
   return null;
@@ -162,16 +162,17 @@ export function idealExit(c) {
   return table;
 }
 
-export function runFlagCycle(p,plan,{shots,seed,noise},progress) {
+export function runFlagCycle(p,plan,{shots,seed,noise,io},progress) {
   checkShots(shots);
+  if(plan.exit==="final_data_readout" && !io) throw Error("Missing input and data readout.");
   const { code:c, table, audit }=buildFlagDecoder(p,plan,noise);
-  const exit=idealExit(c), rng=random(seed);
+  const exit=io?null:idealExit(c), rng=random(seed);
+  let accepted=0;
   let failures=0, triggered=0, misses=0, flags=0, visits=0;
   const use=Array(c.m).fill(0);
-  function sampleGroup(i,count) {
-    use[i]+=count;
+  function sample(sites,count) {
     const mask=Array(count).fill(0n);
-    for(const [name,effects,rate=noise[name]] of c.groups[i]) {
+    for(const [name,effects,rate=noise[name]] of sites) {
       if(!rate) continue;
       const log=Math.log1p(-rate);
       for(let j=-1; ; ) {
@@ -182,8 +183,17 @@ export function runFlagCycle(p,plan,{shots,seed,noise},progress) {
     }
     return mask;
   }
+  function sampleGroup(i,count) {
+    use[i]+=count;
+    return sample(c.groups[i],count);
+  }
   for(let first=0;first<shots;first+=4096) {
-    const size=Math.min(4096,shots-first), data=Array(size).fill(0n), address=Array(size).fill(0n);
+    const attempts=Math.min(4096,shots-first);
+    // Test the whole recorded verifier string. Correlated preparation
+    // faults survive on accepted shots, including cancellation of flags.
+    const data=io?sample(io.entry,attempts).filter(e=>!(e>>c.shift)):Array(attempts).fill(0n);
+    const size=data.length, address=Array(size).fill(0n);
+    accepted+=size;
     const again=[];
     let active=Array.from({length:size},(_,j)=>j);
     for(const i of c.order) {
@@ -215,13 +225,24 @@ export function runFlagCycle(p,plan,{shots,seed,noise},progress) {
       if(correction==null) misses++;
       data[j]^=correction ?? 0n;
     }
-    for(const e of data) if(e && c.reduce(e^exit[c.syndrome(e)])) failures++;
-    progress?.(0,first+size);
+    if(io) {
+      const flips=sample(io.final,size);
+      for(let j=0;j<size;j++) {
+        const residual=data[j]^flips[j];
+        if(residual && io.terminal.failure(residual)) failures++;
+      }
+    } else for(const e of data) if(e && c.reduce(e^exit[c.syndrome(e)])) failures++;
+    progress?.(0,first+attempts);
   }
   // The realized cycle duration includes only visited groups, including
   // conditional second sweeps. No clean-up gates are charged to the ideal exit.
   const timing=timingStats(noise);
   for (const k of Object.keys(timing)) timing[k]=c.timing.reduce((s,g,i)=>s+g[k]*use[i],0)/shots;
-  return {audit,triggered,misses,flags,groups:visits/shots,shots,seed,failures,rate:failures/shots,
-    interval:wilson(failures,shots),...(noise.model ? {timing} : {})};
+  if(io) for(const k of Object.keys(timing))
+    timing[k]+=io.input.timing[k]+io.output.timing[k]*accepted/shots;
+  return {audit,triggered,misses,flags,groups:accepted?visits/accepted:null,shots,seed,failures,
+    rate:accepted?failures/accepted:null,interval:wilson(failures,accepted),...(noise.model ? {timing} : {}),
+    ...(io?{axes:io.axes,terminal_checks:io.terminal.checks,extraction_attempts:accepted,
+      ...(io.input.encoding?{encoding:io.input.encoding}:{}),
+      ...(io.input.count?{postselection:acceptance(shots,accepted)}:{})}:{})};
 }

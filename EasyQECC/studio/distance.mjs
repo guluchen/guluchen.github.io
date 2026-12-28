@@ -7,7 +7,8 @@ import {chooseReadout,pauliWord,rank} from "./readout.js";
 import {noiseSettings} from "./cli-noise.mjs";
 import {circuitFiles,hasFaults,encodingStim} from "./analysis.js";
 import {build,codeDistance,circuitDistance,loadDistance} from "./distance.js";
-import {adaptiveExperiment,adaptiveDistances} from "./adaptive-distance.js";
+import {savedPreparation} from "./project.js";
+import {adaptiveExperiments,adaptiveReport} from "./adaptive-distance.js";
 import {solverStim} from "./cc-stim.js";
 import {bellProbe} from "./encoding.js";
 import {routedInput} from "./verification.js";
@@ -39,19 +40,22 @@ async function run() {
   const code=codeDistance(p,options);
   const out={schema:"EasyQECC-distance-v1",version:build,n:p.n,k:p.k,pcm:p.pcm,code,circuits:[]};
   if(dest && code.method==="data_only_bell") writeFileSync(join(dest,"code-data-only.stim"),bellProbe(p).stim);
-  if(!raw && !o["code-only"]) {
-    const {point,plan,hw}=await preparePlan(record,{requireSaved:true,withHardware:true});
+  if(!raw && !o["code-only"] && record.plan?.id==="flag-bridge" && code.status!=="exact") {
+    out.skipped="Flag-Bridge requires a confirmed code distance of three.";
+  } else if(!raw && !o["code-only"]) {
+    const {point,plan,hw}=await preparePlan(record,{requireSaved:true,withHardware:true,codeProof:code});
     if(plan.id==="flag-bridge") {
-      const prep=o.preparation??record.report?.preparation??record.analysisPreparation??"product";
-      if(!["product","ideal"].includes(prep)) throw Error("Adaptive Flag-Bridge uses its own ideal input and exit.");
-      if(code.status==="exact") {
-        if(code.distance!==3) throw Error("Adaptive Flag-Bridge requires code distance three.");
-        point.d=code.distance;
-      }
-      const exp=await adaptiveExperiment(point,plan,noiseSettings(o,record),hw);
-      Object.assign(out,await adaptiveDistances(exp,options));
+      const prep=o.preparation??savedPreparation(record);
+      const experiments=await adaptiveExperiments(point,plan,noiseSettings(o,record),hw,prep);
+      Object.assign(out,await adaptiveReport(experiments,options));
       if(dest) {
-        if(!out.skipped) writeFileSync(join(dest,"no-trigger.cc.stim"),solverStim(exp.file.stim));
+        for(const {file:f,io} of experiments) {
+          if(io) {
+            writeFileSync(join(dest,f.axis+".no-trigger.stim"),f.stim);
+            if(f.encoding) writeFileSync(join(dest,f.axis+".encoding.stim"),encodingStim(f));
+          }
+          if(!out.skipped) writeFileSync(join(dest,(io?f.axis+".":"")+"no-trigger.cc.stim"),solverStim(f.stim));
+        }
         writeFileSync(join(dest,"adaptive.json"),JSON.stringify(out,null,2)+"\n");
       }
     }

@@ -13,7 +13,7 @@ async function nativeSchedule(input) {
   return JSON.parse(boris_protocol(JSON.stringify(input)));
 }
 
-export async function preparePlan(record,{protocol,strategy,solution,align=false,requireSaved=false,withHardware=false,placementOnly=false}={}) {
+export async function preparePlan(record,{protocol,strategy,solution,align=false,requireSaved=false,withHardware=false,placementOnly=false,codeProof}={}) {
   const saved=record.plan && !protocol && !strategy && solution==null;
   if(requireSaved && !saved) throw Error("Use a Studio export with a planned extraction circuit.");
   const pkg=existsSync(local("./pkg/easyqecc_wasm.js"))?"./pkg/":"../pkg/";
@@ -26,6 +26,18 @@ export async function preparePlan(record,{protocol,strategy,solution,align=false
   const candidate=list[index-1],{p,pcmMethod}=candidate;
   const hardware=record.hardware??{id:hw.graph.id,el:hw.el,vertices:hw.ids};
   if(placementOnly) return {hardware,request:record.request,pcmMethod,point:p,hw};
+  // A placement may omit d, and an imported d is not a certificate. Apply
+  // the same exact eligibility check as the UI, before building the LUT.
+  if((saved?record.plan.id:protocol)==="flag-bridge") {
+    if(!codeProof) {
+      const {loadDistance,codeDistance}=await import("./distance.js");
+      await loadDistance(readFileSync(local("./cc/distqldpc2_bg.wasm")));
+      codeProof=codeDistance(p,{limitMs:600000});
+    }
+    if(codeProof.status!=="exact" || codeProof.distance!==3)
+      throw Error("Adaptive Flag-Bridge requires a confirmed code distance of three.");
+    p.d=codeProof.distance; p.t=1; p.score=p.k/p.n; p.distance_check="distqldpc2";
+  }
   let plan;
   if(saved) {
     const rounds={basic:3,boris:3,routed:3,geher:1,"flag-bridge":2};
