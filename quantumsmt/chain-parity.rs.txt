@@ -104,9 +104,9 @@ impl Parity {
             .iter()
             .position(|&x| x != FREE)
             .ok_or("Missing parity rule.")?;
-        let mut family = b.graph.literal(1, r.n, false)?;
+        let mut family = b.literal(1, r.n, false)?;
         let free = sites(vec![(1, pivot), (pivot + 2, r.n)], true)?;
-        let id = b.graph.identity(free)?;
+        let id = b.identity(free)?;
         family.d = id.d;
         family.colors = id.colors;
         // Repeated runs share complete subtrees. A pivot takes no input
@@ -134,13 +134,8 @@ impl Parity {
                         } else {
                             h()
                         };
-                        let h = b.graph.s.num(h())?;
-                        [
-                            h,
-                            h,
-                            b.graph.s.num(pos.clone())?,
-                            b.graph.s.num(&pos * &exact(-1))?,
-                        ]
+                        let h = b.s.num(h())?;
+                        [h, h, b.s.num(pos.clone())?, b.s.num(&pos * &exact(-1))?]
                     }
                     _ => unreachable!(),
                 };
@@ -154,8 +149,8 @@ impl Parity {
                 };
                 let mut out = [ZERO; 2];
                 for k in 0..2 {
-                    let leaf = b.graph.s.letter(rules[k])?;
-                    out[k] = b.graph.s.digit(b.graph.l.stride, 0, leaf)?;
+                    let leaf = b.s.letter(rules[k])?;
+                    out[k] = b.s.digit(b.l.stride, 0, leaf)?;
                 }
                 alphabet.insert((v, fixed), out);
                 out
@@ -163,14 +158,7 @@ impl Parity {
             runs.push((end, pair));
             lo = end;
         }
-        let pair = segments(
-            &mut b.graph.s,
-            b.graph.l,
-            &runs,
-            0,
-            b.graph.l.height,
-            &mut HashMap::new(),
-        )?;
+        let pair = segments(&mut b.s, b.l, &runs, 0, b.l.height, &mut HashMap::new())?;
         family.j = pair[usize::from(self.odd)];
         decorate(b, family, &r.right, 1)
     }

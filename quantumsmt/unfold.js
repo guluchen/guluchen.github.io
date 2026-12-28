@@ -465,7 +465,7 @@ export function readProgram(program,n) {
   space();if(pos!==program.length)throw locate(program,pos,Error('The postcondition must end the program.'));
   const basis=basisDescription(assertions,n,seq.applications);
   const padding=basis?null:paddingDescription(assertions,n,seq.applications);
-  return {pre,post,rawAssertions:assertions,selective,padding,conditional:!!seq.choices,applications:seq.applications,choices:seq.choices,count:seq.count,gate:k=>seq.at(k,{n}),locations:{a,p,b},n,program,
+  return {pre,post,selective,padding,conditional:!!seq.choices,applications:seq.applications,choices:seq.choices,count:seq.count,gate:k=>seq.at(k,{n}),locations:{a,p,b},n,program,
     basis};
 }
 

@@ -474,40 +474,14 @@ pub fn solve_with_sigma(source: &str, sigma: &str, matrix: bool) -> Value {
 
 #[cfg(target_os = "emscripten")]
 mod ffi {
-    use super::super::{GateChain, echo};
-    use serde_json::Value;
-
-    enum Chain {
-        General(Box<GateChain>),
-        Local(Box<echo::Session>),
-    }
-    impl Chain {
-        fn new(info: &Value, sigma: &str) -> Result<Self, String> {
-            if info["local"] == true {
-                return echo::Session::new(info, sigma).map(|x| Self::Local(Box::new(x)));
-            }
-            GateChain::new(info, sigma).map(|x| Self::General(Box::new(x)))
-        }
-        fn push(&mut self, batch: &str) -> Result<(), String> {
-            match self {
-                Self::General(g) => g.push(batch),
-                Self::Local(g) => g.push(batch),
-            }
-        }
-        fn finish(self) -> Result<Value, String> {
-            match self {
-                Self::General(g) => g.finish(),
-                Self::Local(g) => g.finish(),
-            }
-        }
-    }
+    use super::super::GateChain;
     use serde_json::json;
     use std::cell::RefCell;
     use std::ffi::{CStr, CString, c_char};
     thread_local! {
         // A worker executes a single request. Dropping it on cancellation
         // discards the incomplete chain, including its arithmetic context.
-        static CHAIN: RefCell<Option<Chain>> = const {RefCell::new(None)};
+        static CHAIN: RefCell<Option<GateChain>> = const {RefCell::new(None)};
     }
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn qsmt_begin(spec: *const c_char, sigma: *const c_char) -> *mut c_char {
@@ -520,7 +494,7 @@ mod ffi {
                     Ok(info) => info,
                     Err(_) => return super::failure("Invalid QPF stream header.".into()),
                 };
-                match Chain::new(&info, sigma) {
+                match GateChain::new(&info, sigma) {
                     Ok(chain) => {
                         CHAIN.with(|cell| *cell.borrow_mut() = Some(chain));
                         json!({"status":"READY"})
@@ -559,7 +533,7 @@ mod ffi {
         let result = CHAIN
             .with(|cell| cell.borrow_mut().take())
             .ok_or_else(|| "No active QPF stream.".to_string())
-            .and_then(Chain::finish)
+            .and_then(GateChain::finish)
             .unwrap_or_else(super::failure);
         CString::new(result.to_string()).unwrap().into_raw()
     }
@@ -591,13 +565,6 @@ mod ffi {
         sigma: *const c_char,
     ) -> *mut c_char {
         unsafe { call(source, sigma, super::syntax_with_sigma) }
-    }
-    #[unsafe(no_mangle)]
-    pub unsafe extern "C" fn qsmt_accuracy(
-        source: *const c_char,
-        sigma: *const c_char,
-    ) -> *mut c_char {
-        unsafe { call(source, sigma, |s, _| crate::quench::browser(s)) }
     }
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn qsmt_construction(

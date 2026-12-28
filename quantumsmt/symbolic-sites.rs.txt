@@ -3,15 +3,15 @@
 //! all unassigned color bits are fixed to zero. A repeated site interval
 //! is compiled once, even when it spans millions of logical levels.
 use super::*;
-pub const P0: Letter = [1, 0, 0, 0];
-pub const P1: Letter = [0, 0, 0, 1];
-pub const E10: Letter = [0, 0, 1, 0];
-pub const E01: Letter = [0, 1, 0, 0];
-pub const ID: Letter = [1, 0, 0, 1];
-pub const X: Letter = [0, 1, 1, 0];
+pub(crate) const P0: Letter = [1, 0, 0, 0];
+pub(crate) const P1: Letter = [0, 0, 0, 1];
+pub(crate) const E10: Letter = [0, 0, 1, 0];
+pub(crate) const E01: Letter = [0, 1, 0, 0];
+pub(crate) const ID: Letter = [1, 0, 0, 1];
+pub(crate) const X: Letter = [0, 1, 1, 0];
 
 #[derive(Clone, Copy, Debug)]
-pub struct Layout {
+pub(crate) struct Layout {
     pub height: u8,
     pub stride: u8,
     pub n: usize,

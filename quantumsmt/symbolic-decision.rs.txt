@@ -2,17 +2,9 @@
 //! stage. A missing digit forces 00. Conditioning a row or column, and
 //! the three-way Schur update, all operate on reachable state tuples.
 //! No table of colors or table of pairs of colors is allocated.
-use crate::series::{Node, W};
-use crate::{
-    Complex,
-    scalar::{Entry, integer},
-    simplify::Simplifier,
-};
-use crate::{
-    index,
-    series::{Arena, Edge, Id, Res, sites::Layout},
-};
-use num::BigUint;
+use super::*;
+use crate::swta::series::{Node, W};
+use crate::{Complex, Entry, integer, simplify::Simplifier};
 use std::collections::{HashMap, HashSet};
 use z3::ast::{Ast, Bool, Real};
 
@@ -31,29 +23,11 @@ enum State {
     Next(u64, Branch),
 }
 
-/// One step of positive-direction search. The public trace uses zero-based
-/// color ranks. Pivot values and pair entries are evaluated in the trial model.
-#[derive(Clone, Debug)]
-pub enum Event<I = BigUint> {
-    /// A positive diagonal supplies a direction.
-    Positive(I, Real),
-    /// A negative diagonal is eliminated by a Schur complement.
-    Pivot(I, Real),
-    /// All diagonals vanish but the off-diagonal entry is nonzero.
-    Pair(I, I, Complex),
-    /// The remaining block is zero.
+pub(super) enum Event {
+    Positive(Id, Real),
+    Pivot(Id, Real),
+    Pair(Id, Id, Complex),
     Zero,
-}
-
-/// Work reported by the ordered decision automaton.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SearchStats {
-    /// Distinct nonzero residual blocks considered by the reduction.
-    pub blocks: usize,
-    /// Cumulative count of interned ordered states.
-    pub states: usize,
-    /// Work charged against the synchronized state-tuple budget.
-    pub operations: usize,
 }
 pub(super) type Direction = Vec<(Id, Complex)>;
 type Local = Vec<(Bits, Complex)>;
@@ -97,12 +71,8 @@ impl Decision {
         }
         Ok(d)
     }
-    pub(super) fn stats(&self) -> SearchStats {
-        SearchStats {
-            blocks: self.roots.len(),
-            states: self.states.len(),
-            operations: self.operations,
-        }
+    pub(super) fn stats(&self) -> Value {
+        json!({"blocks":self.roots.len(),"states":self.states.len(),"operations":self.operations})
     }
     fn work(&mut self) -> Res<()> {
         self.operations += 1;
@@ -452,7 +422,7 @@ impl Decision {
         priority: &[u64],
         observe: &mut impl FnMut(Bool) -> Res<bool>,
         mut full: impl FnMut(&[u64]) -> Res<Id>,
-        events: &mut Vec<Event<Id>>,
+        events: &mut Vec<Event>,
     ) -> Res<Option<Local>> {
         let mut pivots = vec![];
         let one = Complex::real(integer(1));
@@ -506,7 +476,7 @@ impl Decision {
         s: &mut Arena,
         layout: Layout,
         mut observe: impl FnMut(Bool) -> Res<bool>,
-        events: &mut Vec<Event<Id>>,
+        events: &mut Vec<Event>,
     ) -> Res<Option<Direction>> {
         for i in 0..self.roots.len() {
             let (root, label, mut priority) = self.roots[i].clone();
@@ -568,7 +538,7 @@ fn check_depth(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::numbers::{Number, integer as exact};
+    use crate::swta::numbers::{Number, integer as exact};
     #[test]
     fn positive_direction_survives_complex_pairs_and_schur_back_substitution() {
         for diagonal in [0, -1] {

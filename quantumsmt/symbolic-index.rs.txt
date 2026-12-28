@@ -1,16 +1,11 @@
 //! A grammar for the accepted colors. Its job is to count columns and
 //! translate a *single* position for the inspector. Neither multiplication
 //! nor the decision algorithm uses an iterator over this language.
-use crate::series::{
-    Arena, Edge, Id, Res,
-    sites::{self as digit, Layout},
-};
+use super::*;
 use num::{BigUint, Integer, One, ToPrimitive, Zero};
-use serde_json::{Value, json};
-use std::rc::Rc;
 
 #[derive(Clone)]
-pub struct Colors(Rc<(BigUint, Language)>);
+pub(super) struct Colors(Rc<(BigUint, Language)>);
 enum Language {
     EmptyWord,
     Bits {
@@ -21,7 +16,7 @@ enum Language {
     Choice(u64, Colors, Colors),
     Concat(Colors, Colors),
 }
-pub fn display(n: &BigUint) -> Value {
+pub(super) fn display(n: &BigUint) -> Value {
     if n.bits() <= 53 {
         return json!(n.to_u64().unwrap());
     }
@@ -87,10 +82,9 @@ impl Colors {
     pub fn count(&self) -> &BigUint {
         &self.0.0
     }
-    pub fn display_count(&self) -> Value {
+    pub fn len(&self) -> Value {
         display(self.count())
     }
-    #[cfg(feature = "compiler")]
     pub fn preview_len(&self, cap: usize) -> usize {
         self.count().to_usize().unwrap_or(cap).min(cap)
     }
@@ -112,7 +106,6 @@ impl Colors {
             Language::Concat(a, b) => a.rank(s, l, id) * b.count() + b.rank(s, l, id),
         }
     }
-    #[cfg(feature = "compiler")]
     pub fn at(&self, s: &mut Arena, l: Layout, i: u64) -> Res<Id> {
         self.at_big(s, l, &BigUint::from(i))
     }
@@ -147,17 +140,7 @@ impl Colors {
     }
 }
 // Read one specified index, joining runs of 1 digits to the blank word.
-pub(super) fn pack(s: &mut Arena, l: Layout, end: usize, slot: usize, i: &BigUint) -> Res<Id> {
-    Ok(pack_with(s, l, end, slot, i, digit::P1)?.id)
-}
-pub(super) fn pack_with(
-    s: &mut Arena,
-    l: Layout,
-    mut end: usize,
-    slot: usize,
-    i: &BigUint,
-    letter: crate::series::Letter,
-) -> Res<Edge> {
+pub(super) fn pack(s: &mut Arena, l: Layout, mut end: usize, slot: usize, i: &BigUint) -> Res<Id> {
     if i.bits() > end as u64 {
         return Err("Basis index outside the register.".into());
     }
@@ -167,12 +150,12 @@ pub(super) fn pack_with(
         v >>= zeros;
         end -= zeros as usize;
         let ones = (&v + 1u32).trailing_zeros().unwrap() as usize;
-        let part = l.span(s, end - ones, end, slot, letter)?;
+        let part = l.span(s, end - ones, end, slot, digit::P1)?;
         e = s.tensor(e, part)?;
         v >>= ones;
         end -= ones;
     }
-    Ok(e)
+    Ok(e.id)
 }
 pub(super) fn word(s: &mut Arena, l: Layout, ones: &[u64]) -> Res<Id> {
     let mut e = s.blank(l.height)?;
@@ -183,8 +166,7 @@ pub(super) fn word(s: &mut Arena, l: Layout, ones: &[u64]) -> Res<Id> {
     }
     Ok(e.id)
 }
-#[cfg(feature = "compiler")]
-pub fn basis(s: &mut Arena, l: Layout, i: u64) -> Res<Id> {
+pub(super) fn basis(s: &mut Arena, l: Layout, i: u64) -> Res<Id> {
     let mut bits = vec![];
     for k in 0..l.n.min(64) {
         if (i >> k) & 1 == 1 {

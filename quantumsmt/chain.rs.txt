@@ -34,8 +34,17 @@ fn builder(
     names: Vec<String>,
     slots: HashMap<Key, usize>,
 ) -> Res<Builder> {
+    if width == 0 || width.checked_next_power_of_two().is_none() {
+        return Err(
+            "Execution limit: The physical register cannot be indexed on this machine.".into(),
+        );
+    }
+    let l = Layout::new(width, depth + 1);
+    let mut s = Arena::new();
+    s.blank(l.height)?;
     Ok(Builder {
-        graph: Graph::new(width, depth)?,
+        s,
+        l,
         names,
         slots,
         memo: HashMap::new(),
@@ -44,10 +53,10 @@ fn builder(
     })
 }
 fn factors(b: &mut Builder, start: usize, n: usize, spec: &Factors) -> Res<Family> {
-    let mut y = b.graph.literal(start + 1, start + n, false)?;
+    let mut y = b.literal(start + 1, start + n, false)?;
     for &(lo, hi) in &spec.ones {
-        let block = b.graph.span(start + lo + 1, start + hi, 0, digit::E10)?;
-        y.j = b.graph.s.tensor(y.j, block)?;
+        let block = b.span(start + lo + 1, start + hi, 0, digit::E10)?;
+        y.j = b.s.tensor(y.j, block)?;
     }
     if !spec.identity.is_empty() {
         let ranges = spec
@@ -55,8 +64,8 @@ fn factors(b: &mut Builder, start: usize, n: usize, spec: &Factors) -> Res<Famil
             .iter()
             .map(|&(lo, hi)| (start + lo + 1, start + hi))
             .collect();
-        let id = b.graph.identity(sites(ranges, true)?)?;
-        y.j = b.graph.s.tensor(y.j, id.j)?;
+        let id = b.identity(sites(ranges, true)?)?;
+        y.j = b.s.tensor(y.j, id.j)?;
         y.d = id.d;
         y.colors = id.colors;
     }
@@ -64,17 +73,14 @@ fn factors(b: &mut Builder, start: usize, n: usize, spec: &Factors) -> Res<Famil
 }
 fn decorate(b: &mut Builder, mut y: Family, spec: &Factors, slot: usize) -> Res<Family> {
     if spec.complement {
-        let id = b.graph.identity(y.sites.clone())?;
-        let neg = b.graph.s.num(exact(-1))?;
-        y.d = b.graph.s.scale(y.d, neg)?;
-        y = b.graph.add(id, y, slot)?;
+        let id = b.identity(y.sites.clone())?;
+        let neg = b.s.num(exact(-1))?;
+        y.d = b.s.scale(y.d, neg)?;
+        y = b.add(id, y, slot)?;
     }
     if let Some(scale) = &spec.scale {
-        let w = b
-            .graph
-            .s
-            .num(crate::swta::numbers::Number::real(scale.clone()))?;
-        y.d = b.graph.s.scale(y.d, w)?;
+        let w = b.s.num(crate::swta::numbers::Number::real(scale.clone()))?;
+        y.d = b.s.scale(y.d, w)?;
     }
     Ok(y)
 }
@@ -98,7 +104,7 @@ impl Chain {
         let lhs = decorate(&mut b, lhs, &register.left, 1)?;
         let base = factors(&mut b, 0, n, &register.right)?;
         let full = decorate(&mut b, base.clone(), &register.right, 1)?;
-        let weight_size = b.graph.s.size(full.d);
+        let weight_size = b.s.size(full.d);
         let product = if choices == 0
             && register.right.identity.is_empty()
             && (!register.right.complement || !selective)
@@ -111,7 +117,7 @@ impl Chain {
             for &(lo, hi) in &register.right.ones {
                 word[lo..hi].fill(1);
             }
-            Some(product::Product::new(&mut b.graph.s, word)?)
+            Some(product::Product::new(&mut b.s, word)?)
         } else {
             None
         };
@@ -127,7 +133,7 @@ impl Chain {
         } else {
             product
                 .as_ref()
-                .map_or_else(|| b.graph.s.size(rhs.j), product::Product::size)
+                .map_or_else(|| b.s.size(rhs.j), product::Product::size)
         });
         let expressions = 4_u64 * (n as u64)
             + register
@@ -195,8 +201,8 @@ impl Chain {
             {
                 identity = prefix..width;
             }
-            lhs = b.graph.tensor(lhs, f)?;
-            rhs = b.graph.tensor(rhs, g)?;
+            lhs = b.tensor(lhs, f)?;
+            rhs = b.tensor(rhs, g)?;
             extra = 4 * reg.n as u64;
             for s in [&reg.left, &reg.right] {
                 for (lo, hi) in &s.identity {
@@ -204,8 +210,8 @@ impl Chain {
                 }
             }
         }
-        let weight_size = b.graph.s.size(rhs.d);
-        let tape = Tape::new(b.graph.s.size(rhs.j));
+        let weight_size = b.s.size(rhs.d);
+        let tape = Tape::new(b.s.size(rhs.j));
         let expressions = b.memo.len() as u64 + 2 + extra;
         b.memo.clear();
         b.slots.clear();
@@ -232,19 +238,19 @@ impl Chain {
     pub(in crate::qpf) fn branch(&mut self, symbol: &str) -> Res<()> {
         let b = &mut self.builder;
         if let Some(left) = Branch::advance(&mut self.branches, &mut self.rhs, symbol)? {
-            self.rhs = b.graph.add(left, self.rhs.clone(), self.slot)?;
+            self.rhs = b.add(left, self.rhs.clone(), self.slot)?;
             self.slot += 1;
             self.expressions += 1;
         }
         if symbol != "(" {
             self.tape
-                .boundary(b.graph.s.size(self.rhs.j), b.graph.s.size(self.rhs.d));
+                .boundary(b.s.size(self.rhs.j), b.s.size(self.rhs.d));
         }
         Ok(())
     }
     pub(in crate::qpf) fn index(&self, q: &str) -> Res<usize> {
         if let Some(reg) = &self.register {
-            let prefix = self.builder.graph.l.n - reg.n;
+            let prefix = self.builder.l.n - reg.n;
             if prefix == 0 {
                 return reg.index(q);
             }
@@ -264,7 +270,7 @@ impl Chain {
         if let Some(p) = self.parity.take() {
             let reg = self.register.as_ref().ok_or("Missing local rules.")?;
             self.rhs = p.finish(&mut self.builder, reg)?;
-            let s = &self.builder.graph.s;
+            let s = &self.builder.s;
             if continue_trace {
                 self.tape.boundary(s.size(self.rhs.j), s.size(self.rhs.d));
             }
@@ -288,20 +294,12 @@ impl Chain {
         } else {
             let b = &mut self.builder;
             let j = self.rhs.j;
-            if !b
-                .graph
-                .l
-                .map(&mut b.graph.s, j, at, at + 1, digit::P1, None)?
-                .empty()
-                && !b
-                    .graph
-                    .l
-                    .map(&mut b.graph.s, j, at, at + 1, digit::P0, None)?
-                    .empty()
+            if !b.l.map(&mut b.s, j, at, at + 1, digit::P1, None)?.empty()
+                && !b.l.map(&mut b.s, j, at, at + 1, digit::P0, None)?.empty()
             {
                 return Ok(false);
             }
-            self.tape.record(b.graph.s.size(j))?;
+            self.tape.record(b.s.size(j))?;
         }
         Ok(true)
     }
@@ -320,7 +318,7 @@ impl Chain {
                 && !matches!(op, Operation::Transfer { .. } | Operation::Measure(_))
             {
                 self.invariant_updates += 1;
-                return self.tape.record(b.graph.s.size(self.rhs.j));
+                return self.tape.record(b.s.size(self.rhs.j));
             }
             // Discard a suffix when a projection or cross-boundary
             // operation can destroy its independence.
@@ -331,21 +329,21 @@ impl Chain {
             }
         }
         let size = if let Some(x) = &mut self.product {
-            x.step(&mut b.graph.s, op, at)?;
+            x.step(&mut b.s, op, at)?;
             x.size()
         } else {
             let mut v = Colored {
-                s: &mut b.graph.s,
-                layout: b.graph.l,
+                s: &mut b.s,
+                layout: b.l,
                 j: self.rhs.j,
             };
             v.update(op, at)?;
             self.rhs.j = v.j;
-            b.graph.s.size(self.rhs.j)
+            b.s.size(self.rhs.j)
         };
         if self.product.is_none()
             && self.branches.is_empty()
-            && b.graph.s.compact_stream_if_needed(&mut [
+            && b.s.compact_if_needed(&mut [
                 &mut self.lhs.j,
                 &mut self.lhs.d,
                 &mut self.rhs.j,
@@ -356,35 +354,20 @@ impl Chain {
         }
         self.tape.record(size)
     }
-    pub(in crate::qpf) fn last_size(&self) -> (&'static str, [usize; 2]) {
-        let kind = if self.parity.is_some() {
-            "parity"
-        } else if self.product.is_some() {
-            "product"
-        } else {
-            "shared"
-        };
-        (kind, self.tape.last())
-    }
-
-    pub(in crate::qpf) fn normal_form(
-        mut self,
-        stats: GateStats,
-        logical: u64,
-    ) -> Res<(NormalForm, Option<Value>)> {
+    pub(in crate::qpf) fn finish(mut self, stats: GateStats, logical: u64) -> Res<Value> {
         self.materialize_parity(false)?;
         let b = &mut self.builder;
         let product = self.product.is_some();
         if let Some(x) = self.product.take() {
-            self.rhs.j = x.finish(&mut b.graph.s, b.graph.l)?;
+            self.rhs.j = x.finish(&mut b.s, b.l)?;
         }
         if self.complement {
             let register = self.register.as_ref().ok_or("Missing indexed assertion.")?;
             self.rhs = decorate(b, self.rhs, &register.right, 1)?;
         }
-        let neg = b.graph.s.num(exact(-1))?;
-        self.rhs.d = b.graph.s.scale(self.rhs.d, neg)?;
-        let family = b.graph.add(self.lhs, self.rhs, self.slot)?;
+        let neg = b.s.num(exact(-1))?;
+        self.rhs.d = b.s.scale(self.rhs.d, neg)?;
+        let family = b.add(self.lhs, self.rhs, self.slot)?;
         let mut gates = stats.report();
         gates["logical"] = json!(logical);
         gates["execution"] = json!("qpf-stream");
@@ -399,7 +382,7 @@ impl Chain {
         gates["identityUpdates"] = json!(self.invariant_updates);
         let mut description = None;
         if let Some(reg) = &self.register {
-            let prefix = b.graph.l.n - reg.n;
+            let prefix = b.l.n - reg.n;
             let mut labels = b.names[..prefix]
                 .iter()
                 .map(|name| json!(name))
@@ -407,7 +390,7 @@ impl Chain {
             labels.extend(reg.describe().as_array().unwrap().iter().cloned());
             description = Some(Value::Array(labels));
             if prefix > 0 {
-                if b.graph.l.n <= 16384 {
+                if b.l.n <= 16384 {
                     b.names.extend(reg.names(16384));
                 } else {
                     b.names.clear();
@@ -415,20 +398,18 @@ impl Chain {
             }
         }
         let build = Build {
-            factors: self.builder.graph.finish(family)?,
+            s: self.builder.s,
+            layout: self.builder.l,
             names: self.builder.names,
+            family,
             gates,
             expressions: self.expressions.saturating_add(logical),
         };
-        let form = NormalForm {
+        let mut reduced = NormalForm {
             query: self.theory,
             build,
-        };
-        Ok((form, description))
-    }
-    pub(in crate::qpf) fn finish(self, stats: GateStats, logical: u64) -> Res<Value> {
-        let (form, description) = self.normal_form(stats, logical)?;
-        let mut reduced = form.gdg()?;
+        }
+        .gdg()?;
         let mut result = reduced.solve_browser()?;
         if let Some(labels) = description {
             result["register"] = labels;

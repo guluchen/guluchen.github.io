@@ -1,7 +1,7 @@
 // There is at most one outstanding call. A stopped worker cannot update
 // either backend's result after an edit, a size change or a new request.
 let worker,ready=false,seq=0,pending=null;
-const budget = {accuracy:30000,matrix:10000,local:30000,swta:20000,syntax:20000,construction:15000};
+const budget = {matrix:10000,swta:20000,syntax:20000,construction:15000};
 function drop(){
   worker?.terminate();
   worker=null;
@@ -23,7 +23,7 @@ export function cancel(){
 function timeout(){
   const {backend,incremental}=pending;
   drop();
-  finish({status:'TIMEOUT',message:incremental?'The verifier reported no progress for 30 seconds. No conclusion was reached.':'The '+(backend==='matrix'?'Explicit':'WebAssembly')+
+  finish({status:'TIMEOUT',message:incremental?'SWTA / WFA reported no progress for 30 seconds. No conclusion was reached.':'The '+(backend==='matrix'?'Explicit':'WebAssembly')+
     ' computation stopped at the '+(budget[backend]/1000)+' second limit. No conclusion was reached.'});
 }
 function interrupted(detail){
@@ -41,7 +41,7 @@ function interrupted(detail){
   }
 }
 function startWorker(){
-  const instance=new Worker('./worker.js?v=tfim1');
+  const instance=new Worker('./worker.js?v=ex2');
   worker=instance;
   instance.onerror=event=>{
     if(instance!==worker)return;
@@ -92,7 +92,7 @@ function submit(){
 export function request(backend,source,sigma,notify=()=>{},stream=null){
   cancel();
   return new Promise(resolve=>{
-    pending={backend,source,sigma,stream,incremental:(backend==='swta'||backend==='local')&&!!stream,notify,resolve,elapsed:0,retry:false};
+    pending={backend,source,sigma,stream,incremental:backend==='swta'&&!!stream,notify,resolve,elapsed:0,retry:false};
     submit();
   });
 }

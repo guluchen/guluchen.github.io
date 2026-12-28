@@ -4,9 +4,9 @@
 //! At the QPF boundary we hash-cons it into the usual J automaton.
 use super::*;
 use crate::qpf::Operation::*;
+use crate::qpf::symbolic::gates::omega;
 use crate::swta::numbers::h;
 use crate::swta::series::W;
-use swta_loewner::compiler::omega;
 
 const ZERO: u16 = 0;
 const ONE: u16 = 1;

@@ -65,27 +65,3 @@ impl Arena {
         json!({"roots":named,"nodes":nodes,"weights":weights})
     }
 }
-
-#[cfg(feature = "compiler")]
-impl Arena {
-    pub fn word_definition(&self, id: Id) -> Value {
-        fn encode(s: &Arena, id: Id, m: &mut HashMap<Id, Value>) {
-            if m.contains_key(&id) {
-                return;
-            }
-            let value = match s.node(id) {
-                Node::Letter(t) => json!(t[3]),
-                Node::Cat(l, r) => {
-                    encode(s, l, m);
-                    encode(s, r, m);
-                    json!([l, r])
-                }
-                _ => unreachable!(),
-            };
-            m.insert(id, value);
-        }
-        let mut m = HashMap::new();
-        encode(self, id, &mut m);
-        json!({"root":id,"nodes":m})
-    }
-}

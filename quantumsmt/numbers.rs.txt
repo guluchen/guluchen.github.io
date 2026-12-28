@@ -27,7 +27,7 @@ pub fn h() -> Number {
 impl Number {
     // a + b sqrt(2), with Gaussian rational a and b. The browser translates
     // only these exact coefficients to Z3, never a float approximation.
-    pub fn parts(&self) -> (&Gaussian, &Gaussian) {
+    pub(crate) fn parts(&self) -> (&Gaussian, &Gaussian) {
         (&self.0, &self.1)
     }
 

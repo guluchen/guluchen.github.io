@@ -1,129 +1,99 @@
-//! Algebraic reduction of a signed family without expanding its columns.
-use crate::{
-    BigUint, Complex, Real,
-    builder::{Builder, Family},
-    index,
-    series::{Arena, Edge, Res, sites::Layout},
-};
+//! Symbolic additive normal form. The physical and index dimensions
+//! remain separate throughout. D is a diagonal embedding of a one-tape
+//! weight series; G, GD and T are synchronized two-tape automata.
+use crate::qpf::{Query, parser};
+use crate::swta::series::{Arena, Edge, Id, Letter, Res, sites as digit};
+use digit::Layout;
+use index::Colors;
 use serde_json::{Value, json};
-use std::{
-    cell::{OnceCell, RefCell},
-    rc::Rc,
-};
+use std::rc::Rc;
+mod compiler;
+pub(super) use compiler::chain::Chain;
 
-/// A named root of the automata. J has a basis row and a color column.
-/// All other roots are indexed by two colors.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Series {
-    J,
-    D,
-    G,
-    GD,
-    T,
+struct Theory {
+    parameters: Vec<(String, z3::ast::Real)>,
+    assumptions: Vec<z3::ast::Bool>,
 }
-
-impl TryFrom<&str> for Series {
-    type Error = String;
-    fn try_from(name: &str) -> Res<Self> {
-        match name {
-            "J" => Ok(Self::J),
-            "D" => Ok(Self::D),
-            "G" => Ok(Self::G),
-            "GD" => Ok(Self::GD),
-            "T" => Ok(Self::T),
-            _ => Err("Expected J, D, G, GD or T.".into()),
+impl From<Query> for Theory {
+    fn from(query: Query) -> Self {
+        Self {
+            parameters: query.parameters,
+            assumptions: query.assumptions,
         }
     }
 }
+mod decision;
+mod gates;
+mod index;
+mod report;
 
-/// A compiled SWTA and diagonal WFA with a common finite color language.
-/// The graph is shared with any counterexamples, even after a check ends.
-#[derive(Clone)]
-pub struct Factors {
-    pub(crate) arena: Rc<RefCell<Arena>>,
-    pub(crate) layout: Layout,
-    pub(crate) family: Family,
+/// ANF before any Gram product. The signed scalar series and the
+/// amplitude family share a color language even when some columns vanish.
+pub struct NormalForm {
+    query: Theory,
+    build: compiler::Build,
 }
-
-impl Factors {
-    /// Finish a complete family. All operands must belong to this builder.
-    pub(crate) fn from_builder(builder: Builder, family: Family) -> Res<Self> {
-        if family.sites != [(1, builder.l.n)] {
-            return Err("The compiled family does not cover the register.".into());
-        }
+impl NormalForm {
+    pub(in crate::qpf) fn new(query: Query) -> Res<Self> {
+        let build = compiler::compile(&query)?;
         Ok(Self {
-            arena: Rc::new(RefCell::new(builder.s)),
-            layout: builder.l,
-            family,
+            query: query.into(),
+            build,
         })
     }
-
-    /// Number of physical qubits. Basis indices follow big-endian order.
-    pub fn qubits(&self) -> usize {
-        self.layout.n
+    pub fn column_count(&self) -> &num::BigUint {
+        self.build.family.colors.count()
     }
-
-    /// Exact color count, retaining duplicate or zero columns.
-    pub fn column_count(&self) -> &BigUint {
-        self.family.colors.count()
-    }
-
-    /// Read one J entry without expanding any other vector.
-    pub fn amplitude(&self, basis: &BigUint, color: &BigUint) -> Res<Complex> {
-        self.read(self.family.j, true, basis, color)
-    }
-
-    /// Read the real scalar d(color), before the outer product is taken.
-    pub fn weight(&self, color: &BigUint) -> Res<Real> {
-        Ok(self.read(self.family.d, false, color, color)?.re)
-    }
-
-    fn read(&self, root: Edge, physical: bool, row: &BigUint, col: &BigUint) -> Res<Complex> {
-        let mut s = self.arena.borrow_mut();
-        let l = self.layout;
-        let x = if physical {
-            index::pack(&mut s, l, l.n, 0, row)?
-        } else {
-            self.family.colors.at_big(&mut s, l, row)?
-        };
-        let y = self.family.colors.at_big(&mut s, l, col)?;
-        s.value(root, x, y)
-    }
-
-    /// Graph sizes are [reachable nodes, stored arcs] for each root.
     pub fn statistics(&self) -> Value {
-        let s = self.arena.borrow();
-        json!({"representation":"synchronized-color-words",
-            "columns":self.family.colors.display_count(), "qubits":self.qubits(),
-            "J":s.size(self.family.j), "D":s.size(self.family.d), "entryReads":s.probes})
+        let b = &self.build;
+        json!({"representation":"synchronized-color-words","columns":b.family.colors.len(),
+            "J":b.s.size(b.family.j),"D":b.s.size(b.family.d),"qubits":b.layout.n,
+            "expressions":b.expressions,"entryReads":b.s.probes})
     }
-
-    /// Serialize reachable nodes and the color grammar. No GDG product is run.
+    /// Serialize just the two ANF automata. This does not build G or T,
+    /// and the same form remains available for a later call to gdg().
     pub fn automata(&self) -> Value {
-        self.export(
-            &[("J", self.family.j), ("D", self.family.d)],
+        let b = &self.build;
+        export(
+            &self.query,
+            b,
             self.statistics(),
+            &[("J", b.family.j), ("D", b.family.d)],
         )
     }
-
-    fn export(&self, roots: &[(&str, Edge)], stats: Value) -> Value {
-        let mut graph = self.arena.borrow().export(roots);
-        let l = self.layout;
-        graph["format"] = json!("swta-loewner-v1");
-        graph["layout"] = json!({"qubits":l.n,"positionsPerSite":1usize<<l.stride,
-            "tapeLength":1u64<<l.height,"physicalSlot":0});
-        graph["colors"] = self.family.colors.export();
-        graph["statistics"] = stats;
-        graph
+    pub fn gdg(self) -> Res<SymbolicForm> {
+        SymbolicForm::reduce(self)
     }
+    /// Solve directly from the shared ANF without generating previews.
+    pub fn solve(self) -> Res<Value> {
+        self.gdg()?.solve()
+    }
+}
+/// Parse and normalize a §3 QPF. This stage stops at J and D.
+pub fn normalize_symbolic(source: &str) -> Res<NormalForm> {
+    NormalForm::new(parser::parse(source)?)
+}
 
-    /// Compute G = J†J, GD, and T = (GD)G by contracting the middle tape.
-    pub fn gdg(self) -> Res<Reduced> {
-        let mut s = self.arena.borrow_mut();
-        let j = self.family.j;
-        let d = self.family.d;
+/// The reduced form with its original J and D retained for lifting.
+pub struct SymbolicForm {
+    query: Theory,
+    build: compiler::Build,
+    g: Edge,
+    gd: Edge,
+    t: Edge,
+    stats: Value,
+}
+/// Compile QPF source through GDG without running the decision procedure.
+pub fn compile_symbolic(source: &str) -> Res<SymbolicForm> {
+    normalize_symbolic(source)?.gdg()
+}
+impl SymbolicForm {
+    fn reduce(form: NormalForm) -> Res<Self> {
+        let NormalForm { query, mut build } = form;
+        let s = &mut build.s;
+        let j = build.family.j;
+        let d = build.family.d;
         let before = s.products;
-        let before_reads = s.probes;
         let jt = s.adjoint(j)?;
         let g = s.product(jt, j)?;
         let after_gram = s.products;
@@ -131,94 +101,103 @@ impl Factors {
         let t = s.product(gd, g)?;
         let stats = json!({
             "representation":"synchronized-color-words",
-            "columns":self.family.colors.display_count(),"qubits":self.qubits(),
-            "positionsPerSite":1usize<<self.layout.stride,
+            "columns":build.family.colors.len(),"qubits":build.layout.n,
+            "positionsPerSite":1usize<<build.layout.stride,
+            "expressions":build.expressions,
             "J":s.size(j),"D":s.size(d),"G":s.size(g),"GD":s.size(gd),"T":s.size(t),
             "gramPairs":after_gram-before,"gdgPairs":s.products-after_gram,
-            "synchronized":s.synchronized,"readsThroughGdg":s.probes - before_reads,
+            "synchronized":s.synchronized,"readsThroughGdg":s.probes,
         });
-        drop(s);
-        Ok(Reduced {
-            factors: self,
+        Ok(Self {
+            query,
+            build,
             g,
             gd,
             t,
-            epsilon: OnceCell::new(),
             stats,
         })
     }
-}
-
-/// A prepared signed operator C = JDJ†. The question asked at this stage is
-/// whether C ≼ 0. A prepared difference A − B therefore checks A ≼ B.
-pub struct Reduced {
-    pub(crate) factors: Factors,
-    pub(crate) g: Edge,
-    gd: Edge,
-    pub(crate) t: Edge,
-    // Reuse the same symbol so repeated domains share the interned T − ε G.
-    pub(crate) epsilon: OnceCell<Real>,
-    stats: Value,
-}
-
-impl Reduced {
-    /// Original signed factors, retained for lifting a direction.
-    pub fn factors(&self) -> &Factors {
-        &self.factors
-    }
-    /// Snapshot immediately after GDG, before any search or inspections.
+    /// Compact, serializable diagnostics. Each pair counts distinct
+    /// reachable automaton fragments and their stored arcs.
     pub fn statistics(&self) -> &Value {
         &self.stats
     }
-    /// Exact number of columns in J.
-    pub fn column_count(&self) -> &BigUint {
-        self.factors.column_count()
+    /// Exact size of the index language, including distinct colors for
+    /// coincident vectors and terms with zero weight.
+    pub fn column_count(&self) -> &num::BigUint {
+        self.build.family.colors.count()
     }
-    /// Read a coordinate using zero-based ranks.
-    pub fn entry(&self, series: Series, row: u64, column: u64) -> Res<Complex> {
-        self.entry_big(series, &row.into(), &column.into())
+    /// Inspect one entry. Colors are zero-based in syntactic order;
+    /// tensor products use the right factor as the fast coordinate.
+    pub fn entry(&mut self, series: &str, row: u64, column: u64) -> Res<crate::Complex> {
+        self.entry_big(
+            series,
+            &num::BigUint::from(row),
+            &num::BigUint::from(column),
+        )
     }
-    /// Read an arbitrarily large basis or color rank.
-    pub fn entry_big(&self, series: Series, row: &BigUint, column: &BigUint) -> Res<Complex> {
-        let root = match series {
-            Series::J => self.factors.family.j,
-            Series::D => self.factors.family.d,
-            Series::G => self.g,
-            Series::GD => self.gd,
-            Series::T => self.t,
+    /// Probe a coordinate of any bit length. Only the supplied index
+    /// words are constructed, even for the last of 2^n columns.
+    pub fn entry_big(
+        &mut self,
+        series: &str,
+        row: &num::BigUint,
+        column: &num::BigUint,
+    ) -> Res<crate::Complex> {
+        let b = &mut self.build;
+        let l = b.layout;
+        let a = match series {
+            "J" => b.family.j,
+            "D" => b.family.d,
+            "G" => self.g,
+            "GD" => self.gd,
+            "T" => self.t,
+            _ => return Err("Expected J, D, G, GD or T.".into()),
         };
-        self.factors.read(root, series == Series::J, row, column)
+        let x = if series == "J" {
+            index::pack(&mut b.s, l, l.n, 0, row)?
+        } else {
+            b.family.colors.at_big(&mut b.s, l, row)?
+        };
+        let y = b.family.colors.at_big(&mut b.s, l, column)?;
+        b.s.value(a, x, y)
     }
+}
 
-    /// Export the shared factor and reduction graphs.
+impl SymbolicForm {
+    /// Export the shared nodes, exact transition weights and the grammar
+    /// of legal index words. No implicit rank-one terms are materialized.
     pub fn automata(&self) -> Value {
-        let f = &self.factors.family;
-        self.factors.export(
+        let b = &self.build;
+        export(
+            &self.query,
+            b,
+            self.stats.clone(),
             &[
-                ("J", f.j),
-                ("D", f.d),
+                ("J", b.family.j),
+                ("D", b.family.d),
                 ("G", self.g),
                 ("GD", self.gd),
                 ("T", self.t),
             ],
-            self.stats.clone(),
         )
     }
+}
 
-    /// Only for the host's bounded teaching previews, after the decision.
-    #[cfg(feature = "compiler")]
-    #[doc(hidden)]
-    pub fn with_graph<R>(
-        &self,
-        inspect: impl FnOnce(&mut Arena, Layout, &Family, Edge, Edge) -> R,
-    ) -> R {
-        let f = &self.factors;
-        inspect(
-            &mut f.arena.borrow_mut(),
-            f.layout,
-            &f.family,
-            self.g,
-            self.t,
-        )
-    }
+fn export(q: &Theory, b: &compiler::Build, statistics: Value, roots: &[(&str, Edge)]) -> Value {
+    let mut data = b.s.export(roots);
+    data["format"] = json!("quantumsmt-automata-v1");
+    data["layout"] = json!({"qubits":b.layout.n,"positionsPerSite":1usize<<b.layout.stride,"tapeLength":1u64<<b.layout.height,"physicalSlot":0});
+    data["layout"]["names"] = json!(&b.names);
+    data["colors"] = b.family.colors.export();
+    data["statistics"] = statistics;
+    data["assumptions"] = json!(
+        q.assumptions
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+    );
+    data["parameters"] = json!(q.parameters.iter().map(|(x, _)| x).collect::<Vec<_>>());
+    data["query"] = json!("positive");
+    data
 }

@@ -8,11 +8,10 @@
   <meta name="referrer" content="no-referrer">
   <title>QuantumSMT solver · Mingsheng Ying’s algorithm in WebAssembly</title>
   <link rel="icon" href="./mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=tfim1">
-  <link rel="stylesheet" href="./construction.css?v=tfim1">
-  <link rel="stylesheet" href="./anf.css?v=tfim1">
-  <script type="module" src="./app.js?v=tfim1"></script>
-  <link rel="stylesheet" href="./ising.css?v=tfim1">
+  <link rel="stylesheet" href="./style.css?v=ex2">
+  <link rel="stylesheet" href="./construction.css?v=ex2">
+  <link rel="stylesheet" href="./anf.css?v=ex2">
+  <script type="module" src="./app.js?v=ex2"></script>
 </head>
 <body>
   <svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -66,49 +65,13 @@
       </div>
       <div id="register" hidden>
         <div class="size-field">
-          <label for="n"><span id="side-label">Size</span> <i>n</i></label>
+          <label for="n">Size <i>n</i></label>
           <input id="n" type="number" min="1" step="1" required inputmode="numeric" enterkeyhint="go" autocomplete="off" aria-describedby="size-hint">
-          <label for="tfim-steps" id="steps-label" hidden>Steps</label>
-          <input id="tfim-steps" type="number" min="1" step="1" required inputmode="numeric" aria-label="Number of steps at fixed step length π/8" value="3" hidden>
           <button type="button" id="run-size" aria-label="Load the example at this size">Load size</button>
         </div>
         <span id="size-hint"></span>
       </div>
       <p id="question"></p>
-    </section>
-    <section id="ising-bar" hidden aria-label="2D Ising quench and paper reference">
-      <div class="ising-top">
-        <div class="ising-overview">
-          <div class="ising-parameters"><b id="ising-time"></b><span id="ising-model"></span></div>
-          <div class="ising-citation">
-            <a href="https://doi.org/10.1103/x4gs-g63p" target="_blank" rel="noopener">Vovrosh et al. · Phys. Rev. Research 8, 023311 (2026)<svg aria-hidden="true"><use href="#i-external"/></svg></a>
-            <a href="https://arxiv.org/pdf/2511.19340v1#page=22" target="_blank" rel="noopener"><span id="ising-figure">Fig. 17</span><svg aria-hidden="true"><use href="#i-external"/></svg></a>
-          </div>
-        </div>
-        <div class="ising-tools">
-          <button id="paper-toggle" type="button" aria-expanded="false" aria-controls="ising-paper"><svg aria-hidden="true"><use href="#i-book"/></svg>Paper &amp; model<svg aria-hidden="true"><use href="#i-down"/></svg></button>
-          <button id="accuracy" type="button" aria-haspopup="dialog">Time accuracy <svg aria-hidden="true"><use href="#i-right"/></svg></button>
-        </div>
-      </div>
-      <div id="ising-paper" hidden>
-        <h2><a href="https://arxiv.org/abs/2511.19340" target="_blank" rel="noopener">Simulating dynamics of the two-dimensional transverse-field Ising model: a comparative study of large-scale classical numerics</a></h2>
-        <p class="ising-bib">Joseph Vovrosh et al. · <a href="https://doi.org/10.1103/x4gs-g63p" target="_blank" rel="noopener">Phys. Rev. Research 8, 023311 (2026)</a> · <a href="https://arxiv.org/html/2511.19340v1" target="_blank" rel="noopener">arXiv:2511.19340v1</a></p>
-        <div class="ising-notes">
-          <section>
-            <h3>What the paper measures</h3>
-            <p>Start with all spins down on an open square lattice. Switch on a transverse field and track the center magnetization ⟨Z<sub>c</sub>⟩ over time. The middle column of <a href="https://arxiv.org/pdf/2511.19340v1#page=22" target="_blank" rel="noopener">Fig. 17</a> uses <i>h</i><sub>x</sub>/<i>J</i> = 2 and <i>h</i><sub>z</sub> = 0. Panel (d2) shows 14 × 14 spins.</p>
-            <p class="ising-eq"><i>H</i>/<i>J</i> = ∑<sub>⟨i,j⟩</sub> Z<sub>i</sub>Z<sub>j</sub> + 2∑<sub>i</sub> X<sub>i</sub></p>
-            <p>The paper compares classical simulations. The values labelled 2DTN are approximate readings from the plotted curves. They never enter the solver.</p>
-          </section>
-          <section>
-            <h3>What the editor verifies</h3>
-            <p>This example uses a symmetric split circuit with step length <i>J</i>Δ<i>t</i> = π/8. The all-zero input gives a probability <i>p</i> of measuring zero at the center. The interval 0.53 ≤ <i>p</i> ≤ 0.54 is a regression check chosen for this demo.</p>
-            <p>The circuit uses the opposite sign for <i>H</i>. Complex conjugation preserves these probabilities. Flipping every spin changes the sign of ⟨Z<sub>c</sub>⟩, so the paper’s convention gives <b>1 − 2<i>p</i></b>.</p>
-          </section>
-        </div>
-        <p class="ising-methods"><b>Local WFA</b> reduces the circuit to the center’s backward light cone and checks the resulting bounds with SWTA / WFA and GDG. <b>SWTA / WFA</b> processes the full circuit gate by gate. <b>Time accuracy</b> runs an independent numerical simulation at fixed time without automata.</p>
-        <p class="ising-depth">At 14 × 14, Local WFA completes four circuit steps and reaches its resource limit at five. The 64 slices in Time accuracy divide a fixed time into smaller intervals.</p>
-      </div>
     </section>
     <div class="workbench">
       <section class="editor" aria-labelledby="editor-label">
@@ -122,7 +85,6 @@
           </div>
         </div>
         <div id="backend" role="group" aria-label="Solver backend">
-          <button type="button" data-engine="local" id="local-engine" aria-pressed="false" title="Contract the backward light cone with path automata and check both bounds using SWTA / WFA and GDG" hidden><strong>Local WFA</strong><span></span></button>
           <button type="button" data-engine="swta" aria-pressed="true"><strong>SWTA / WFA</strong><span></span></button>
           <button type="button" data-engine="matrix" aria-pressed="false" title="Store the columns of J and the entries of G and T explicitly"><strong>Explicit</strong><span></span></button>
         </div>
