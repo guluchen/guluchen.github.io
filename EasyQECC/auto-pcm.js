@@ -1,5 +1,6 @@
 /** Best-first placement of exact-distance QEC Challenge matrices. */
 import { PLANAR_HARDWARE } from "./planar-hardware.js?v=20261215-planar";
+import { extendedIndexes, matrixReader } from "./extended-pcm.js?v=range1";
 export const AUTO_PCM = "qecchallenge:auto";
 
 export function placementIndex(maxCheckWeight) {
@@ -23,6 +24,8 @@ export function eligibleMatrices(index, graph, request) {
     const flagSites = Math.max(flags, Math.ceil(code.m * flags / capacity));
     return code.k >= (request.auto_k_min ?? 1)
       && code.d >= (request.auto_d_min ?? 1)
+      && code.n <= (request.auto_n_max ?? graph.n_vertices)
+      && code.weight <= (request.auto_weight_max ?? maximum)
       && code.n + ancillas + flagSites <= graph.n_vertices
       && code.weight + flags <= maximum
       && (!request.css || code.type === "CSS")
@@ -32,7 +35,7 @@ export function eligibleMatrices(index, graph, request) {
   });
 }
 
-// The catalog contains matrices with maximum check weight at most 6.
+// The direct-centre overlap filter is used only on the original 4–6 indices.
 const CATALOG_MAX_WEIGHT = 6;
 
 function sharedNeighborsByWeight(graph, flags) {
@@ -117,7 +120,7 @@ export async function findBestPcm(graph, request, { assetVersion, solve, report,
   if (request.bridge_qubits && !routed) {
     // A shared connected group need not satisfy the direct-center degree,
     // Tanner planarity, or pairwise common-neighbor bounds.
-    const { findBridgePcm } = await import("./bridge-auto.js?v=place1");
+    const { findBridgePcm } = await import("./bridge-auto.js?v=range1");
     return findBridgePcm(graph, request, {
       assetVersion, report, createSolver, auto: request.matrix === AUTO_PCM,
       planar: await hasPrecomputedPlanarity(request),
@@ -125,12 +128,14 @@ export async function findBestPcm(graph, request, { assetVersion, solve, report,
   }
   const maximum = Math.max(0, ...graph.placement_degrees);
   const flags = request.flags_per_ancilla || 0;
-  const routes = routed ? await import("./studio/place-index.js?v=place1") : null;
-  const limits = routes?.routeLimits(graph, request);
-  const maxCheckWeight = routed ? Math.max(...limits) : Math.max(0, maximum - flags);
+  const routes = routed ? await import("./studio/place-index.js?v=range1") : null;
+  const limits = routes?.routeLimits(graph, request, 32);
+  const maxN = Math.min(graph.n_vertices - 1 - flags, request.auto_n_max ?? Infinity);
+  const maxCheckWeight = Math.max(0, Math.min(routed ? Math.max(...limits) : maximum - flags,
+    request.auto_weight_max ?? Infinity, maxN, routed ? 32 : 6));
   const indexName = placementIndex(maxCheckWeight);
   if (!indexName) {
-    return done("none", `Maximum degree ${maximum} with ${flags} flags per ancilla allows check weight at most ${maxCheckWeight} with this geometry. The catalog starts at weight 4.`);
+    return done("none", `Maximum degree ${maximum} · ${flags} flags per check. The geometry and selected limits allow weight up to ${maxCheckWeight}. The catalog starts at weight 4.`);
   }
 
   const controller = new AbortController();
@@ -140,7 +145,7 @@ export async function findBestPcm(graph, request, { assetVersion, solve, report,
   const pool = {
     "weight-4": "weight 4",
     "weight-4-5": "weights 4 and 5",
-    "weight-4-6": routed ? "weights 4 to 6" : "weights 4 and 6",
+    "weight-4-6": routed ? "weights 4 to " + maxCheckWeight : "weights 4 and 6",
   }[indexName];
   let pending = null;
 
@@ -161,14 +166,17 @@ export async function findBestPcm(graph, request, { assetVersion, solve, report,
   try {
     const planar = !routed && await hasPrecomputedPlanarity(request);
     const variant = planar ? `${indexName}-planar` : indexName;
-    const index = await (await asset(`place-${variant}.json`)).json();
+    const loadIndex = async name => (await asset(`place-${name}.json`)).json();
     let candidates, skipped = 0;
     if (routed) {
-      const indexes = [index];
-      if (maxCheckWeight >= 6) indexes.push(await (await asset("place-weight-4-5.json")).json());
-      candidates = routes.rankedRoutes(indexes, graph, request, limits);
+      const [index, extra, high] = await Promise.all([
+        loadIndex(variant),
+        maxCheckWeight >= 6 ? loadIndex("weight-4-5") : [],
+        extendedIndexes(asset, maxN, maxCheckWeight),
+      ]);
+      candidates = routes.rankedRoutes([index, extra, ...high], graph, request, limits);
     } else {
-      const degreeEligible = eligibleMatrices(index, graph, request);
+      const degreeEligible = eligibleMatrices(await loadIndex(variant), graph, request);
       candidates = filterBySharedNeighbors(degreeEligible, graph, request);
       skipped = degreeEligible.length - candidates.length;
     }
@@ -176,12 +184,13 @@ export async function findBestPcm(graph, request, { assetVersion, solve, report,
     report({ type: "status", message: `Auto PCM · max degree ${maximum} · ${pool} · ${minimums} · ${candidates.length} eligible` });
     if (planar) report({ type: "status", message: "Planar hardware · using the precomputed planar PCM index." });
     if (skipped) report({ type: "status", message: `Shared-neighbor check skipped ${skipped} incompatible PCM candidates before SAT.` });
+    const readText = matrixReader(asset);
     for (const [i, code] of candidates.entries()) {
       pending = code;
       if (performance.now() >= deadline) return timedOut();
       const score = (code.k * code.d ** 2 / code.n).toFixed(3);
       report({ type: "attempt", message: `Trying ${i + 1}/${candidates.length} · ${code.id} [[${code.n},${code.k},${code.d}]] · kd²/n ${score}` });
-      const matrixText = await (await asset(`matrices/${encodeURIComponent(code.id)}.pcm`)).text();
+      const matrixText = await readText(code);
       const remaining = deadline - performance.now();
       if (remaining <= 0) return timedOut();
       const result = solve({

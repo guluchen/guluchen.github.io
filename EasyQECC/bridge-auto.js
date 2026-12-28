@@ -1,7 +1,8 @@
 import {
   hardware, readMatrix, bridgeBounds, fitsBridgeBudget, solveBridge, compactLayout, searchGroups, bridgeTimeout,
-} from "./bridge-placement.js?v=sharing1";
+} from "./bridge-placement.js?v=range1";
 import { bridgeProgram, profileLayout } from "./bridge-profile.js?v=sharing1";
+import { extendedIndexes, matrixReader } from "./extended-pcm.js?v=range1";
 
 const score = code => (code.k * code.d ** 2 / code.n).toFixed(3);
 const rank = (a, b) => b.k * b.d ** 2 * a.n - a.k * a.d ** 2 * b.n || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
@@ -13,7 +14,7 @@ export function bridgeCandidates(indexes, hw, bounds, req) {
   const all = new Map();
   for (const index of indexes) for (const code of index) {
     if (code.k < (req.auto_k_min ?? 1) || code.d < (req.auto_d_min ?? 1) ||
-        code.n > (req.auto_n_max ?? hw.N) || code.weight > (req.auto_weight_max ?? 6) ||
+        code.n > (req.auto_n_max ?? hw.N) || code.weight > (req.auto_weight_max ?? bounds.max) ||
         (req.css && code.type !== "CSS") || !fitsBridgeBudget(code, hw, bounds, req)) continue;
     all.set(code.id, code);
   }
@@ -40,6 +41,8 @@ export async function findBridgePcm(graph, req, { assetVersion, createSolver, re
     return response;
   };
   const status = message => report({ type: "status", message });
+  const pcmAsset = path => asset("pcm/" + path);
+  const matrixText = matrixReader(pcmAsset);
   function result(proven) {
     if (!best) return done("timeout", "Time limit reached. Bridge feasibility is still undetermined.");
     const { code, layout } = best;
@@ -56,7 +59,7 @@ export async function findBridgePcm(graph, req, { assetVersion, createSolver, re
 
   async function load(code) {
     if (!cache.has(code.id)) {
-      const text = await (await asset("pcm/matrices/" + encodeURIComponent(code.id) + ".pcm")).text();
+      const text = await matrixText(code);
       const pcm = readMatrix(text, auto ? code : null);
       pcm.attribution = text.match(/^# QEC Challenge attribution (.+)$/m)?.[1];
       cache.set(code.id, pcm);
@@ -72,11 +75,18 @@ export async function findBridgePcm(graph, req, { assetVersion, createSolver, re
       " · " + phi + (req.distinct_ancilla ? " dedicated" : " reusable") + " flags per check · maximum support " + bounds.max);
     let candidates;
     if (auto) {
-      const cap = Math.min(bounds.max, req.auto_weight_max ?? 6);
-      if (cap < 4) return done("none", "No connected ancilla group has four free data neighbors.");
+      // The classic page requests its original 4–6 catalogue without a method.
+      const maxN = Math.min(hw.N - 1 - phi, req.auto_n_max ?? Infinity);
+      const cap = Math.min(bounds.max, maxN, req.auto_weight_max ?? Infinity,
+        req.place_method === "bridge" ? 32 : 6);
+      if (cap < 4) return done("none", "No PCM fits the selected limits. The catalogue starts at weight 4.");
       const names = cap === 4 ? ["4"] : cap === 5 ? ["4-5"] : ["4-6", "4-5"];
-      const indexes = await Promise.all(names.map(async part =>
-        (await asset("pcm/place-weight-" + part + (planar ? "-planar" : "") + ".json")).json()));
+      const [original, high] = await Promise.all([
+        Promise.all(names.map(async part =>
+          (await pcmAsset("place-weight-" + part + (planar ? "-planar" : "") + ".json")).json())),
+        extendedIndexes(pcmAsset, maxN, cap, planar),
+      ]);
+      const indexes = [...original, ...high];
       candidates = bridgeCandidates(indexes, hw, bounds, req);
       status("Auto PCM · weights 4–" + cap + " · k ≥ " + (req.auto_k_min ?? 1) +
         ", d ≥ " + (req.auto_d_min ?? 1) + (req.auto_n_max ? ", n ≤ " + req.auto_n_max : "") +

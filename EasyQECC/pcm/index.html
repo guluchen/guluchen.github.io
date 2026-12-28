@@ -9,7 +9,7 @@
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="../style.css" />
   <link rel="stylesheet" href="catalog.css" />
-  <script src="catalog.js" defer></script>
+  <script type="module" src="catalog.js?v=range1"></script>
 </head>
 <body>
   <header class="topbar">
@@ -18,7 +18,7 @@
   </header>
   <main class="catalog">
     <h1>Parity-check matrices</h1>
-    <p class="catalog-intro">Download QEC Challenge stabilizer matrices with maximum check weight 4–6 and an exact code distance.</p>
+    <p class="catalog-intro">Download QEC Challenge stabilizer matrices with exact code distances. Auto PCM can use weights above 6 with Bridge, Tangled or Mixed when the graph allows it.</p>
 
     <section aria-labelledby="common-pcms">
       <h2 id="common-pcms">Common PCMs</h2>
@@ -47,6 +47,7 @@
     </div>
 
     <p id="matrix-status" class="mode-hint" role="status">Loading matrices…</p>
+    <p id="matrix-error" role="alert" hidden></p>
     <noscript><p>Enable JavaScript to browse the library, or open the <a href="catalog.json">catalog JSON</a>.</p></noscript>
 
     <div class="catalog-scroll">
@@ -72,7 +73,8 @@
 
     <footer class="catalog-footer">
       <a href="https://qecchallenge.com/">QEC Challenge</a>
-      <a href="catalog.json">Catalog JSON</a>
+      <a href="catalog.json">Weights 4–6 JSON</a>
+      <a href="https://github.com/unitaryfoundation/qldpc-challenge/tree/f7e24726b77b5443f3eb35654bc438c8c2eec6e9">Weights 7–32 source</a>
       <a href="LICENSE.txt">Matrix license</a>
     </footer>
   </main>
