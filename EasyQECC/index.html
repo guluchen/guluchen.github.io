@@ -14,7 +14,7 @@
   </script>
   <link rel="icon" href="./studio/mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./studio/studio.css?v=refs1">
-  <script type="module" src="./studio/app.js?v=refs1"></script>
+  <script type="module" src="./studio/app.js?v=range1"></script>
 </head>
 <body>
   <header class="mast"><div class="wrap top">
@@ -84,7 +84,7 @@
                 <textarea id="matrixText" name="matrix_text" spellcheck="false" placeholder="One row per line using I, X, Y, Z" rows="5"></textarea>
                 <input id="matrixFile" type="file" hidden accept=".txt,.pcm,text/plain">
               </div>
-              <small id="autoInfo" hidden>Auto tries compatible catalogue codes in descending kd²/n order.</small>
+              <small id="autoInfo" aria-live="polite" hidden>Auto ranks compatible matrices by kd²/n.</small>
             </div>
             <div class="fields" id="timeFields">
               <label class="synth-only"><span id="nLabel">Min. data</span> <var>n</var><input type="number" id="n" name="n" required inputmode="numeric" min="2" max="255" value="9" aria-describedby="sizeHint"></label>
@@ -121,6 +121,8 @@
               </div>
               <div class="fields inset">
                 <label>Flags / check<input type="number" name="flags" id="flags" value="0" min="0" max="255" inputmode="numeric" required></label>
+                <label id="autoWeightField" hidden>Max. weight<input type="number" id="autoWeightMax" name="auto_weight_max" min="1" max="255" inputmode="numeric" placeholder="Auto" disabled></label>
+                <label id="autoDataField" hidden>Max. data <var>n</var><input type="number" id="autoNMax" name="auto_n_max" min="1" max="255" inputmode="numeric" placeholder="Auto" disabled></label>
                 <label class="synth-only">Max. weight<input type="number" id="weight" name="weight" min="1" max="255" inputmode="numeric" placeholder="Up to n"></label>
                 <label class="synth-only">Solutions<input type="number" name="solutions" id="solutions" value="1" min="1" max="64" inputmode="numeric" required></label>
                 <label class="synth-only">SAT models<input type="number" name="models" id="models" value="1000" min="1" max="1000000" inputmode="numeric" required></label>
@@ -543,6 +545,8 @@
       <p>For synthesis on the 5 × 5 grid, each method sets its own starting size and sharing limit. Direct uses 0, Bridge 4, Tangled 3 and Mixed 5. Once you edit a search setting, switching methods keeps the whole set of values. Use the button next to <b>Manual settings</b> to restore the selected method’s defaults.</p>
       <p>For longer runs, choose <b>Search options → Save search settings</b> and follow the <a href="https://github.com/guluchen/guluchen.github.io/tree/main/EasyQECC/studio#run-a-search-locally" target="_blank" rel="noopener noreferrer">GitHub instructions</a>. Use <b>Open placement</b> to bring a result back here.</p>
       <p><b>Place PCM</b> uses the same four geometries. Choose a bundled code or paste Pauli rows. The solver keeps the matrix fixed and finds physical sites and contacts. Bridge and Mixed allow one or two extra bridge sites per check. A placement alone does not establish code distance.</p>
+      <p><b>Auto PCM</b> ranks catalogue matrices by kd²/n. Bridge, Tangled and Mixed can use checks above weight 6 when their combined neighborhoods reach enough data. The displayed limit is an upper bound for one check. The solver still has to place every check together. Use Search options to set lower weight or data limits.</p>
+      <p>For a weight 8 example, choose <b>Place PCM → Trihex 3 → Tangled → Auto</b>. Set <b>Max shared ancilla</b> to 5 and leave the other fields at their defaults. The search can place [[12,4,4]] using two helpers per check.</p>
       <p>Open <b>⋯ → Methods &amp; references</b> to see which sources apply to your current step. The same menu opens a saved placement.</p>
       <h3>2 &nbsp; Encoding</h3>
       <p>The selected PCM fixes the number of data qubits <var>n</var>, logical qubits <var>k</var> and code distance <var>d</var>. Studio shows these values automatically. It checks imported and custom codes in the background. A question mark means the exact distance is unknown.</p>

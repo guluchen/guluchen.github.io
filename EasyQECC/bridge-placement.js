@@ -151,6 +151,9 @@ export function fitsBridgeBudget(code, hw, bounds, request) {
   if (code.weight > bounds.max) return false;
   const phi = request.flags_per_ancilla || 0;
   const capacity = maxRows(request);
+  // Each participating check must touch a data column via at least one
+  // neighbour. Each such helper can serve at most capacity checks.
+  if (code.maxColumn > bounds.sockets[1] * capacity) return false;
   const free = hw.N - code.n - Math.max(phi, Math.ceil(phi * code.m / capacity));
   if (free * capacity < code.m) return false;
   if (free < bounds.minGroup(code.weight)) return false;

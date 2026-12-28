@@ -4,6 +4,7 @@ import { scientific } from "./probability.js?v=curve1";
 import { sweepValues, atProbability, matchingEstimates, curveData, curveCSV } from "./ler-curve.js?v=curve1";
 import { lerPlot } from "./ler-plot.js?v=curve1";
 import { kinds, title, codeLabel, methods, candidates, graphInfo, noResult } from "./pcm.js?v=place1";
+import { routeLimits } from "./place-index.js?v=range1";
 import { makePlan, protocols, verifyAlignment } from "./planner.js?v=refs1";
 import { openReferences } from "./references.js?v=refs1";
 import { catalogSource, extractionReferences } from "./papers.js?v=refs1";
@@ -20,7 +21,7 @@ import { importPlacement, savedPreparation } from "./project.js?v=place1";
 import { sizeRange, rangeProblem, searchSizes, attemptLabels, solverAttempt, searchDefaults } from "./size-search.js?v=presets1";
 
 const site=document.documentElement.dataset, catalogue=site.catalog==="true";
-const solveURL=new URL("../"+site.worker+"?v=place1",import.meta.url);
+const solveURL=new URL("../"+site.worker+"?v=range1",import.meta.url);
 const analysisURL=new URL("./analysis-worker.js?v=cc1984b74",import.meta.url);
 const forms=["","synthesis","encoding","extraction","analysis"];
 const titles=["","PCM & placement","Encoding","Syndrome extraction","Analysis"];
@@ -342,6 +343,31 @@ function sharingHint() {
     " Includes bridges, Tangled pairs and flags.";
 }
 
+function autoLimits() {
+  return {
+    ...($("autoWeightMax").value ? {auto_weight_max:$n("autoWeightMax")} : {}),
+    ...($("autoNMax").value ? {auto_n_max:$n("autoNMax")} : {}),
+  };
+}
+
+function autoHint(method) {
+  if(!hardware) return;
+  const flags=$n("flags");
+  if(!["flags","autoWeightMax","autoNMax"].every(id=>$(id).validity.valid)) {
+    $("autoInfo").textContent="Check the flag count and limits in Search options.";
+    return;
+  }
+  const allowed=method==="direct" ? 6 : 32;
+  const limits=routeLimits(hardware.graph,{el:hardware.el,place_method:method,
+    flags_per_ancilla:flags,bridge_qubits:Number($("bridges").value)},allowed);
+  const options=autoLimits();
+  const upper=Math.min(allowed,Math.max(...limits),options.auto_n_max ?? Infinity,
+    options.auto_weight_max ?? Infinity);
+  $("autoInfo").textContent=upper<4 ? "No catalogue match. The selected limits allow weight below 4." :
+    "Auto · "+(upper===4 ? "weight 4" : method==="direct" && upper===6 ? "weights 4 and 6" :
+      "weight up to "+upper)+" per check · ranked by kd²/n.";
+}
+
 function updateForm() {
   const synth=synthesizing(), method=selectedMethod();
   const auto=!synth && $("matrix").value===automatic;
@@ -350,6 +376,9 @@ function updateForm() {
   $("matrixText").required=!$("paste").hidden;
   enableGroup("minima",synth || auto);
   show("autoInfo",auto); show("searchHint",synth);
+  enableGroup("autoWeightField",auto);
+  enableGroup("autoDataField",auto);
+  if(auto) autoHint(method);
   const bridges=method==="bridge" || method==="mixed";
   enableGroup("treeField",synth && bridges);
   enableGroup("bridgeField",!synth && bridges);
@@ -438,7 +467,7 @@ function searchRequest() {
       req.matrix_text=$("matrixText").value.trim();
       if (!req.matrix_text) throw Error("Enter a Pauli matrix.");
     }
-    if(req.matrix===automatic) Object.assign(req,{auto_k_min:$n("kMin"),auto_d_min:$n("dMin")});
+    if(req.matrix===automatic) Object.assign(req,{auto_k_min:$n("kMin"),auto_d_min:$n("dMin"),...autoLimits()});
   }
   return req;
 }

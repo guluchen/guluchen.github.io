@@ -38,6 +38,12 @@ Select **Place PCM**, choose the graph and pick **Direct**, **Bridge**, **Tangle
 
 **Max shared ancilla** initially allows zero additional checks per helper. To compare the geometries on the same code, choose **5 × 5 grid → Rotated surface [[9,1,3]]**. Keep this limit at zero and switch the geometry. The result shows the actual counts. All four choices permit an all-Direct placement.
 
+**Auto · best placeable PCM** uses the catalogue distance and ranks by kd²/n. Direct keeps the original weight 4–6 indexes. Bridge, Tangled and Mixed also consider [QEC Challenge entries with exact distance certificates](https://github.com/unitaryfoundation/qldpc-challenge/tree/f7e24726b77b5443f3eb35654bc438c8c2eec6e9/certs) through weight 32. The displayed upper bound counts distinct external data neighbors after reserving flags. Tangled needs two common data sites. Mixed also considers connected groups up to the chosen bridge limit. Optional edges can raise the bound, and the solver must still check the complete placement and edge conflicts.
+
+On the 5 × 5 grid with zero flags, Direct reaches weight 4, Tangled reaches 6 and Bridge or Mixed reaches 6 with one bridge or 8 with two. **Search options → Max. weight** and **Max. data n** apply only to Auto. Leave either blank to use the available range. Switching geometry retains explicit limits. An incomplete search cannot certify the highest-scoring placement.
+
+To try a weight 8 example on degree 6 hardware, choose **Place PCM → Trihex 3 → Tangled → Auto**. Set **Max shared ancilla** to 5 and leave the other fields at their defaults. The search can place [12-4-4](https://qecchallenge.com/codes/12-4-4.html) with eight Tangled checks. To compare geometries, set **Min. logical k** to 4 and **Max. data n** to 10. This admits [10-4-3-c](https://qecchallenge.com/codes/10-4-3-c.html), which also fits with Bridge or Mixed and up to two bridges per check. These inputs start a fresh search.
+
 **⋯ → Methods & references** opens the sources for the current step. Before solving, the list reflects allowed geometries. After solving it follows the actual checks. The catalogue entry links to the submitted code. **All methods** includes software, file formats and related papers. The Bridge geometry uses [Yin et al.](https://arxiv.org/abs/2308.06428). The Tangled construction follows [Gehér, Crawford and Campbell](https://arxiv.org/abs/2307.10147). The optional [adaptive Flag-Bridge protocol](https://arxiv.org/abs/1909.07628) belongs to Extraction.
 
 ## From PCM through Encoding to Extraction
