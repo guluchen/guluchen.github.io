@@ -110,6 +110,8 @@ select{
 input[type=number]:hover,select:hover,textarea:hover{border-color:var(--muted)}
 .fields,.method-grid,.switch{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .fields var{color:var(--quiet);font-size:15px;margin-left:2px}
+#timeFields.time-only{grid-template-columns:1fr}
+#timeFields{align-items:end}
 .fields.border{border-top:1px solid var(--soft);padding-top:17px}
 #shotLimit{margin-top:6px}
 .switch{padding:4px;background:var(--paper);gap:3px;border-radius:var(--control)}
@@ -410,6 +412,24 @@ footer svg{width:14px}
 dialog{background:var(--surface);color:var(--text);width:min(94vw,565px);max-height:88dvh;border:0;padding:0;border-radius:var(--corner);box-shadow:0 20px 80px #0006}
 dialog::backdrop{background:#050b10ad}
 dialog .panel-head{background:var(--surface);position:sticky;top:0;z-index:2}
+#menu{width:min(244px,calc(100vw - 32px))}
+#citations{width:min(94vw,610px);overscroll-behavior:contain}
+#citations .tabs{padding:16px 20px 0}
+#citations .tabs button{min-height:40px}
+#referenceList{padding:0 20px 22px;overflow-wrap:anywhere}
+#referenceList h3{color:var(--deep);margin:22px 0 8px;font-size:17px}
+#referenceList p{color:var(--muted);font-size:14px;line-height:1.52;margin:6px 0}
+.paper{padding:16px 0 0;border-top:1px solid var(--soft);margin-top:16px}
+.paper-heading{display:flex;gap:4px 12px;justify-content:space-between;align-items:baseline;flex-wrap:wrap}
+.paper small{display:block}
+.paper .text-link{display:block;color:var(--accent);margin-top:4px;line-height:1.45}
+.paper .text-link svg{width:13px;height:13px;vertical-align:middle}
+@media(max-width:420px){
+  #citations .panel-head h2{font-size:17px}
+  #citations .tabs{padding:12px 14px 0}
+  #citations .tabs button{flex:1;padding:6px}
+  #referenceList{padding:0 14px 18px}
+}
 .dialog-body{padding:22px}
 .dialog-body h3:first-child{margin-top:0}
 .dialog-body p+p,.dialog-body a{margin-top:12px}
@@ -772,6 +792,20 @@ dialog .panel-head{background:var(--surface);position:sticky;top:0;z-index:2}
 .encoder-header{display:flex;gap:9px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding-top:15px}
 #encodingTarget{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 16px;margin:10px 0 14px;color:var(--muted);font-size:14px;max-height:116px;overflow:auto}
 #encodingTarget code{color:var(--text);font:13px/1.45 var(--mono);overflow-wrap:anywhere}
+#inputCheck{margin:0 20px 14px;border-radius:6px;background:var(--mint);color:var(--deep)}
+#inputCheck.outside{background:var(--warn-panel);color:var(--warn)}
+#inputCheck summary{display:grid;grid-template-columns:1fr auto auto;gap:2px 12px;padding:9px 12px;font-size:14px;color:inherit}
+#inputCheck summary strong{font-weight:600}
+#inputCheck summary span{font-weight:450}
+#inputCheckDetails{padding:0 12px 10px;font-size:13px;color:var(--text);max-height:320px;overflow:auto}
+#inputCheckDetails p{color:inherit;font-size:13px;margin-bottom:6px}
+#inputCheck table{width:100%;border-collapse:collapse;text-align:left}
+#inputCheck th,#inputCheck td{padding:4px 6px 4px 0;border-top:1px solid var(--edge)}
+#inputCheck th{font-weight:540}
+#inputCheck tr>:last-child{text-align:right}
+#inputCheck code{font:13px/1.4 var(--mono);overflow-wrap:anywhere}
+#inputCheck .unfixed,.input-basis .unfixed{color:var(--warn);font-weight:600}
+.input-basis .fixed{color:var(--deep)}
 #encodingPasses{flex-wrap:wrap;margin-bottom:12px}
 #encodingPasses button{font-size:13px;min-height:32px;padding:4px 12px}
 #encodingScroll{background:var(--canvas);max-height:min(47vh,430px);overscroll-behavior-inline:contain}
@@ -790,6 +824,10 @@ dialog .panel-head{background:var(--surface);position:sticky;top:0;z-index:2}
 #distanceSummary{overflow-wrap:anywhere}
 @media(max-width:600px){
   .encoder-header,.encoder-footer,#encodingTarget,#encodingPasses{padding-inline:14px}
+  #inputCheck{margin-inline:14px}
+  #inputCheck summary{font-size:13px;grid-template-columns:1fr auto}
+  #inputCheck summary::after{grid-column:2;grid-row:1/3}
+  #inputCheck th,#inputCheck td,#inputCheck code{font-size:12px}
   #encodingPasses button{font-size:12px;padding-inline:10px}
   .encoder-row{gap:6px}
   .layer-caption{font-size:13px}

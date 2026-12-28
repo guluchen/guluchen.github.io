@@ -1,10 +1,48 @@
 import { $, el, show, svg, rate, note, button } from "./ui.js";
 import { coordsFor } from "./graph.js?v=enc1";
 import { edgeKey } from "../hardware.js?v=20261223-placement1";
-import { encodingStim } from "./analysis.js?v=projection1";
+import { encodingStim } from "./analysis.js?v=state1";
 import { drawTrace, clearTrace } from "./circuit-trace.js?v=projection1";
 import { targetState } from "./memory-bases.js?v=wires1";
 import { scientific } from "./probability.js?v=curve1";
+
+function localState(axes) {
+  if(axes.length<=12 && !axes.includes("Y"))
+    return "|"+axes.replaceAll("Z","0").replaceAll("X","+")+"⟩";
+  if(new Set(axes).size===1)
+    return "|"+({Z:"0",X:"+",Y:"+i"})[axes[0]]+"⟩⊗"+axes.length;
+  return "Local +1 eigenstates";
+}
+
+function showInputCheck(result,pcm,memory) {
+  show("inputCheck",!!result);
+  if(!result) return;
+  const {checks,logicals}=result;
+  const n=checks.filter(v=>v===1).length;
+  const inside=n===checks.length;
+  const box=$("inputCheck");
+  box.classList.toggle("outside",!inside);
+  box.querySelector("summary").replaceChildren(
+    el("strong","","Noiseless output · "+(inside?"Encoded":"Outside code space")),
+    el("span","",n+"/"+checks.length+" stabilizers at +1"));
+  const table=el("table","",el("thead","",el("tr","",
+    el("th","","Operator"),el("th","","Pauli string"),el("th","","Expectation"))));
+  const body=el("tbody","");
+  function row(label,word,value) {
+    body.append(el("tr",value===1?"":"unfixed",el("th","",label),el("td","",el("code","",word)),
+      el("td","",value===1?"+1":String(value))));
+  }
+  checks.forEach((v,j)=>row("S"+(j+1),pcm[j],v));
+  // Each displayed logical is a product of the raw logicals. The factors
+  // use one Pauli basis per wire and the check requires every sign to be +1.
+  memory.observables.forEach(({word,terms},j)=>
+    row(memory.pauli+(j+1),word,terms.reduce((v,k)=>v*logicals[k],1)));
+  table.append(body);
+  const detail=$("inputCheckDetails");
+  detail.replaceChildren(note("After preparation with noise removed, including any frame updates. The requested logical state needs +1 for every row. Noise can still change the result."));
+  if(checks.includes(0)) detail.append(note("An expectation of 0 means a measurement gives +1 or −1 with equal probability."));
+  detail.append(table);
+}
 
 function stateSummary(encoders,verified,memories) {
   const detail=el("details","input-state",el("summary","","State before correction"));
@@ -42,7 +80,14 @@ export function inputSummary(prepared,hw,memories) {
   const verified=!!prepared.encoders[0].encoding?.verification;
   for(const [i,file] of prepared.encoders.entries()) {
     const {axes,encoding:e}=file, m=memories[i];
-    const cell=el("div","input-basis",el("b","",m.name+" · "+targetState(m)));
+    const label=method==="product"?localState(axes):"Target "+targetState(m);
+    const cell=el("div","input-basis",el("b","",m.name+" · "+label));
+    const reference=prepared.noiseless[i];
+    if(reference) {
+      const n=reference.checks.filter(v=>v===1).length;
+      cell.append(el("small",n===reference.checks.length?"fixed":"unfixed",
+        "Noiseless · "+n+"/"+reference.checks.length+" stabilizers at +1"));
+    }
     if(verified) {
       const a=file.acceptance;
       cell.append(el("small","","Predicted acceptance"),el("strong","acceptance",a==null?"Estimate in Analysis":rate(a)));
@@ -53,7 +98,7 @@ export function inputSummary(prepared,hw,memories) {
           " layers per accepted input"+(c.ns_per_accept!=null?" · "+(c.ns_per_accept/1000).toFixed(2)+" µs":"")));
       }
     }
-    cell.append(el("small","logical-label","Target logical "+(m.observables.length===1?"observable":"observables")),
+    cell.append(el("small","logical-label","Logical "+(m.observables.length===1?"observable":"observables")),
       ...m.observables.map(({word},j)=>el("code","",m.pauli+(j+1)+"  +"+word)),
       el("small","logical-label","Physical readout"),el("code","",axes));
     const mapping=el("details","verification-checks memory-mapping",el("summary","", "Stim readout mapping"));
@@ -87,7 +132,7 @@ export function inputSummary(prepared,hw,memories) {
   else if(method==="projected") box.append(note(prepared.encoders[0].deferred?
     "Choose a compatible plan in Extraction to build the projection circuit.":
     "The projection circuit uses an extra copy of the first extraction round. Every shot is kept, including preparation faults."));
-  else if(method==="product") box.append(note("The input enters the code space during the first extraction round. No separate encoder runs."));
+  else if(method==="product") box.append(note("Local initialization only. The first extraction round sets the syndrome reference. An individual shot can have negative stabilizer signs."));
   else if(method==="ideal") box.append(note("The reference input has no physical preparation cost."));
   else box.append(note("All preparations are kept. Check circuit distance in Extraction and estimate logical error rates in Analysis."));
   if(prepared.encoders[0].encoding && method!=="projected") box.append(stateSummary(prepared.encoders,verified,memories));
@@ -252,9 +297,11 @@ export function encoderView() {
     const method=context.method;
     show("wireLegend",context.step===2 && !!file.encoding?.helpers.length);
     $("encodingCaption").textContent=ideal()?"Gate order · no physical timing":
-      method==="product"?"Projection in round 1":(file.encoding.projection?"Native ":"")+file.encoding.native+" · "+file.encoding.timing.layers+" layers";
-    $("encodingTarget").replaceChildren(el("span","", "Target "+targetState(memory)),
+      method==="product"?"Local initialization":(file.encoding.projection?"Native ":"")+file.encoding.native+" · "+file.encoding.timing.layers+" layers";
+    const label=method==="product"?localState(file.axes):"Target "+targetState(memory);
+    $("encodingTarget").replaceChildren(el("span","",label),
       ...memory.observables.map(({word},j)=>el("code","",memory.pauli+(j+1)+" = "+word)));
+    showInputCheck(context.noiseless?.[i],context.pcm,memory);
     markColumn=drawTrace(chart,{layers:layers.ops,data:context.data,hardware:hw,encoder:true,
       caption:memory.name+" · "+$("encodingTitle").textContent,breaks:groups.slice(1).map(g=>g.start),
       frameColumn:file.encoding?.projection?file.encoding.timing.layers:null,
@@ -286,6 +333,8 @@ export function encoderView() {
     $("encodingMap").replaceChildren();
     $("encodingGates").textContent="";
     $("encodingTarget").replaceChildren();
+    $("inputCheck").open=false;
+    $("inputCheckDetails").replaceChildren();
     $("encodingOps").textContent="";
     show("encodingDiagram",false);
     show("wireLegend",false);

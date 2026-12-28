@@ -1,8 +1,8 @@
 import { validateRates } from "./noise.js?v=enc1";
 export { physicalRates, validateRates } from "./noise.js?v=enc1";
 import { score } from "./decode.js?v=shots1";
-import { errorModel, memory, stimText } from "./memory.js?v=projection1";
-export { encodingStim } from "./memory.js?v=projection1";
+import { errorModel, memory, stimText } from "./memory.js?v=state1";
+export { encodingStim } from "./memory.js?v=state1";
 import { runFlagCycle } from "./flag-bridge.js?v=adaptive1";
 import { bit, chooseReadout, readout } from "./readout.js?v=verify1";
 
@@ -81,11 +81,13 @@ export async function prepareInputs(p,hw,noise,preparation,plan={}) {
   const boundary=inputBoundary??(id==="geher"?"geher":"routed");
   if(!["geher","routed"].includes(boundary)) throw Error("Unknown input gate set.");
   const rates=validateRates(noise), probes=chooseReadout(p);
+  const noiseless=[];
   const encoders=await Promise.all(probes.axes.map(async (axes,i)=>{
     const logicals=readout(p,axes).logicals.map(m=>[...axes].map((a,j)=>m&bit(j)?a:"I").join(""));
     const entry={axis:i?"B":"A",axes,logicals};
     if(preparation==="projected" && !rounds.length) return {...entry,deferred:true};
     const exp=memory(p,{hw,id,rounds,probes,inputBoundary:boundary},axes,rates,preparation,{inputOnly:true});
+    noiseless[i]={axis:entry.axis,...exp.noiseless};
     const stim=stimText(exp), encoding=exp.encoding;
     // Projection retains every shot. Its detector parities are not
     // verification bits and must never condition an acceptance estimate.
@@ -98,7 +100,7 @@ export async function prepareInputs(p,hw,noise,preparation,plan={}) {
   }));
   const projectionSchedule=preparation==="projected" && rounds.length?
     {protocol:id,strategy:plan.strategy,align:plan.alignment?.mode==="reset-measure"}:null;
-  return {preparation,noise:rates,probes,encoders,inputBoundary:boundary,
+  return {preparation,noise:rates,probes,encoders,inputBoundary:boundary,noiseless,
     ...(projectionSchedule?{projectionSchedule}:{})};
 }
 

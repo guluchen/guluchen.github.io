@@ -13,8 +13,8 @@
     }
   </script>
   <link rel="icon" href="./studio/mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./studio/studio.css?v=qasm1">
-  <script type="module" src="./studio/app.js?v=qasm1"></script>
+  <link rel="stylesheet" href="./studio/studio.css?v=refs1">
+  <script type="module" src="./studio/app.js?v=refs1"></script>
 </head>
 <body>
   <header class="mast"><div class="wrap top">
@@ -36,6 +36,7 @@
       <div class="popup" id="menu" hidden>
         <button id="save" disabled><span data-icon="download"></span>Export project</button>
         <button id="load"><span data-icon="upload"></span>Open placement</button>
+        <button id="methodCredits" aria-controls="citations" aria-haspopup="dialog"><span data-icon="book"></span>Methods &amp; references</button>
         <a href="?demo=boris" target="_blank" rel="noopener"><span data-icon="play"></span>Boris encoding demo ↗</a>
       <a id="menuLibrary" href="./pcm/" hidden><span data-icon="book"></span>PCM library</a>
         <a href="./classic.html"><span data-icon="tools"></span>Classic workspace</a>
@@ -63,7 +64,7 @@
               <div class="line"><label for="graph">Connectivity graph</label><button class="mini" type="button" id="editGraph"><span data-icon="edit"></span>Edit</button></div>
               <select id="graph" name="graph"><option>Loading graphs…</option></select>
             </div>
-            <div id="newCode" class="stack">
+            <div class="stack">
               <fieldset class="methods">
                 <legend>Measurement geometry</legend>
                 <div class="method-grid" id="methods"></div>
@@ -85,9 +86,14 @@
               </div>
               <small id="autoInfo" hidden>Auto tries compatible catalogue codes in descending kd²/n order.</small>
             </div>
-            <div class="fields">
+            <div class="fields" id="timeFields">
               <label class="synth-only"><span id="nLabel">Min. data</span> <var>n</var><input type="number" id="n" name="n" required inputmode="numeric" min="2" max="255" value="9" aria-describedby="sizeHint"></label>
               <label><span id="timeLabel">Seconds per n</span><input type="number" name="time" id="time" value="30" min="1" max="86400" inputmode="numeric" required></label>
+              <label id="bridgeField" hidden>Bridges / check
+                <select id="bridges" name="bridge_qubits" aria-label="Maximum bridges per check">
+                  <option value="1">Up to 1</option><option value="2">Up to 2</option>
+                </select>
+              </label>
               <label id="mField" hidden>Checks <var>m</var><input type="number" id="m" name="m" required inputmode="numeric" min="1" max="256" value="8" disabled></label>
             </div>
             <div class="fields" id="minima">
@@ -97,11 +103,6 @@
             <small id="sizeHint" hidden></small>
             <label id="treeField" hidden>Max. bridges per check
               <input id="extra" name="extra" type="number" min="1" max="255" value="1" required inputmode="numeric">
-            </label>
-            <label id="bridgeField" hidden>Max. bridges per check
-              <select id="bridges" name="bridge_qubits">
-                <option value="0">0 · Direct</option><option value="1">1 bridge</option><option value="2">2 bridges</option>
-              </select>
             </label>
             <div class="field">
               <div class="line">
@@ -151,12 +152,12 @@
             <div class="line"><h2>Input preparation</h2><span class="quiet" data-icon="chip"></span></div>
             <div id="preparationField">
               <label>Method<select id="preparation" name="preparation" aria-describedby="preparationInfo">
-                <option value="product">Product state · first round projects</option>
-                <option value="ideal">Ideal encoded state</option>
-                <option value="projected">Noisy projection</option>
-                <option value="hardware">Hardware-aware encoding</option>
+                <option value="hardware" selected>Hardware-aware encoding</option>
                 <option value="verified-once">Hardware + 1 verification pass</option>
                 <option value="verified">Hardware + 2 verification passes</option>
+                <option value="projected">Noisy projection</option>
+                <option value="ideal">Ideal encoded state</option>
+                <option value="product">Product state · local input only</option>
               </select></label>
               <small id="preparationInfo"></small>
             </div>
@@ -437,6 +438,10 @@
               <span id="encodingCaption" class="meta"></span>
             </div>
             <div id="encodingTarget"></div>
+            <details id="inputCheck" hidden>
+              <summary></summary>
+              <div id="inputCheckDetails"></div>
+            </details>
             <div id="encodingPasses" class="tabs" role="group" aria-label="Jump to stage" hidden></div>
             <div id="encodingScroll" class="circuit-scroll" tabindex="0" role="region" aria-label="Scrollable input circuit"></div>
             <div class="encoder-footer">
@@ -479,7 +484,7 @@
         </section>
         <section class="panel" id="preparationPanel" hidden>
           <div class="panel-head">
-            <h2>Logical inputs</h2>
+            <h2>Prepared inputs</h2>
             <button class="plain" id="saveEncoding" disabled><span data-icon="download"></span>Encoding JSON</button>
           </div>
           <div class="panel-body stack" id="preparationPreview" aria-live="polite"></div>
@@ -517,6 +522,15 @@
       <small class="qasm-note">The .qasm file preserves any measurements and feedback as circuit operations. Apply decoding and postselection separately. Use Stim for simulated noise.</small>
     </div>
   </dialog>
+  <dialog id="citations" aria-labelledby="referenceTitle">
+    <div class="panel-head"><h2 id="referenceTitle">Methods &amp; references</h2>
+      <button class="square close" aria-label="Close references"><span data-icon="close"></span></button></div>
+    <div class="tabs" role="group" aria-label="Reference scope">
+      <button id="refsStep" type="button" aria-pressed="true" aria-controls="referenceList" autofocus>Current step</button>
+      <button id="refsAll" type="button" aria-pressed="false" aria-controls="referenceList">All methods</button>
+    </div>
+    <div id="referenceList"></div>
+  </dialog>
   <dialog id="guide" aria-labelledby="guideTitle">
     <div class="panel-head"><h2 id="guideTitle">Working with EasyQECC</h2>
       <button class="square close" aria-label="Close guide"><span data-icon="close"></span></button></div>
@@ -526,13 +540,16 @@
       <p>The search skips sizes below the quantum Singleton bound, then increases <var>n</var> by one until a size succeeds or the graph runs out of room for data, ancillas and flags. Open the size history for individual outcomes. Earlier timeouts leave the smallest feasible size unknown. For a single size, enable <b>Use fixed n and m</b> in Search options.</p>
       <p>Direct uses one syndrome site. Bridge allows a connected group. Tangled allows a pair of sites sharing two data qubits. Mixed can choose independently for each row. All four allow direct checks.</p>
       <p><b>Max shared ancilla</b> counts extra checks per physical ancilla or flag. Set 0 to keep all checks separate. Set 1 to let a site serve up to two checks. A site used as a bridge in one row and as a syndrome ancilla in another counts twice. Repeating a measurement in later rounds counts once.</p>
-      <p>On the 5 × 5 grid, each method sets its own starting size and sharing limit. Direct uses 0, Bridge 4, Tangled 3 and Mixed 5. Once you edit a search setting, switching methods keeps the whole set of values. Use the button next to <b>Manual settings</b> to restore the selected method’s defaults.</p>
+      <p>For synthesis on the 5 × 5 grid, each method sets its own starting size and sharing limit. Direct uses 0, Bridge 4, Tangled 3 and Mixed 5. Once you edit a search setting, switching methods keeps the whole set of values. Use the button next to <b>Manual settings</b> to restore the selected method’s defaults.</p>
       <p>For longer runs, choose <b>Search options → Save search settings</b> and follow the <a href="https://github.com/guluchen/guluchen.github.io/tree/main/EasyQECC/studio#run-a-search-locally" target="_blank" rel="noopener noreferrer">GitHub instructions</a>. Use <b>Open placement</b> to bring a result back here.</p>
-      <p>Use Place PCM for a bundled matrix or your own Pauli strings. A placement alone does not establish its code distance. The workspace menu also opens a saved placement from this interface.</p>
+      <p><b>Place PCM</b> uses the same four geometries. Choose a bundled code or paste Pauli rows. The solver keeps the matrix fixed and finds physical sites and contacts. Bridge and Mixed allow one or two extra bridge sites per check. A placement alone does not establish code distance.</p>
+      <p>Open <b>⋯ → Methods &amp; references</b> to see which sources apply to your current step. The same menu opens a saved placement.</p>
       <h3>2 &nbsp; Encoding</h3>
       <p>The selected PCM fixes the number of data qubits <var>n</var>, logical qubits <var>k</var> and code distance <var>d</var>. Studio shows these values automatically. It checks imported and custom codes in the background. A question mark means the exact distance is unknown.</p>
       <p><a href="?demo=boris" target="_blank" rel="noopener">Open the Boris encoding demo ↗</a> to try two verification passes on a fixed nine-qubit code. Choose Extraction, then Plan circuit and Analysis. The browser recomputes every result.</p>
-      <p>X memory and Z memory test complementary logical bases in separate runs. Each measures all k logical qubits. X memory targets logical |+⟩ states and Z memory targets logical |0⟩ states. The physical readout may mix X, Y and Z. Matching logical indices anticommute. The Stim mapping shows how the raw outcomes combine for each logical observable. Product state uses the first extraction round to project the input. Noisy projection adds a separate copy of that round and a virtual Pauli frame. Ideal encoding prepares a reference state without routing, time or noise.</p>
+      <p>X memory and Z memory test complementary logical bases in separate runs. Each measures all k logical qubits. X memory targets logical |+⟩ states and Z memory targets logical |0⟩ states. The physical readout may mix X, Y and Z. Matching logical indices anticommute. The Stim mapping shows how the raw outcomes combine for each logical observable.</p>
+      <p><b>Noiseless output</b> checks the preparation gates with noise removed, including any Pauli frame. A logical input must have every stabilizer fixed at +1. The selected logical observables must also be +1 for the requested memory state. An expectation of 0 means the two measurement outcomes are equally likely. Noise can still corrupt an otherwise correct preparation.</p>
+      <p><b>Product state</b> initializes each data qubit separately. For example, resetting nine qubits to zero leaves the X checks of the rotated surface code random. The first extraction round supplies a syndrome reference. <b>Noisy projection</b> adds a separate copy of that round and a virtual Pauli frame. <b>Ideal encoded state</b> prepares a reference without routing, time or noise.</p>
       <p>After <b>Build input</b>, select either basis and scroll the circuit from left to right. A column shows operations in one layer. R resets a wire to |0⟩ and M measures it in Z. The q labels match the Stim wire indices. Tap a layer or use the slider to inspect its gates. <b>Map &amp; gates</b> shows hardware sites and optional noise. For a verified encoder, jump to a verification pass to see its readouts. The ideal reference shows gate order without physical timing.</p>
       <p>For <b>Noisy projection</b>, tap <b>View circuit</b> on a phone. Use <b>Prepare</b>, <b>Measure</b> and <b>Frame</b> to inspect the data resets, the extra measurement round and the virtual Pauli updates. The F column takes no physical time. Changing the extraction schedule rebuilds the projection. In Extraction or Analysis, choose <b>View gates</b> to see the scheduled circuit.</p>
       <p>Hardware-aware encoding routes the preparation gates on the selected graph and counts resets, interactions and waiting errors. A single fault can flip the logical value. Choose one or two verification passes to check each logical observable before starting extraction. For two passes, the compiler tries equivalent observables that detect ambiguous encoding faults without adding two-qubit gates. This test requires a known input. The fault screen cannot certify the full circuit.</p>
@@ -541,7 +558,7 @@
       <p><b>OpenQASM</b> next to Circuit JSON exports the displayed schedule for every round. Supply the prepared data before running this circuit. For a complete experiment, download X memory or Z memory from the same menu. The OpenQASM button in Encoding exports only the preparation.</p>
       <p>OpenQASM 3.0 supports the adaptive second sweep. Fixed schedules also support 2.0. Barriers mark layer boundaries. Frame updates appear as Pauli gates controlled by measurement bits. The file comments identify hardware sites, verification bits and output parities where applicable. Keep the Stim files for timing and noise analysis.</p>
       <p>After <b>Plan circuit</b>, choose <b>Compute circuit distance</b> to test both complementary readouts. Each distance counts the fewest physical faults that flip a logical result without triggering a detector. This includes noisy preparation, verification and final readout. Changing the input, circuit or noise clears these results.</p>
-      <p>For <b>Flag-Bridge · adaptive</b>, choose <b>Compute both metrics</b>. Circuit distance counts faults that cause an undetected logical error. Minimum decoder-failure weight counts faults that defeat the lookup table, even when an alarm triggers a second sweep. Both tests and adaptive LER use an ideal encoded input and ideal recovery. Choose Ideal encoded state or keep the default Product state to enable this protocol.</p>
+      <p>For <b>Flag-Bridge · adaptive</b>, choose <b>Ideal encoded state</b> in Encoding, then <b>Compute both metrics</b> in Extract. Circuit distance counts faults that cause an undetected logical error. Minimum decoder-failure weight counts faults that defeat the lookup table, even when an alarm triggers a second sweep. Both tests and adaptive LER use an ideal encoded input and ideal recovery. Older projects selecting Product state also use this ideal boundary for the adaptive protocol.</p>
       <p>The PCM, data sites and syndrome roots stay fixed. Plan a circuit, then scroll through the actual gate layers. Basic and Boris offer three-round schedules. The routed protocols follow the contacts selected by SAT. Only compatible choices are available.</p>
       <p><b>Group resets and measurements</b> tries several ways to line up independent operations within each round. It keeps the gate order on each wire and both Tangled readouts. For serial and adaptive plans, each check stays separate. The planner keeps the original schedule if none reduces the SI1000 waiting cost.</p>
       <p>To compare, run the same placement with the option off and on. Choose SI1000 in Analysis and keep the decoder, noise strength, shots and seed fixed. The circuit summary covers extraction after conversion to native CZ gates. Analysis also includes the experiment boundaries.</p>

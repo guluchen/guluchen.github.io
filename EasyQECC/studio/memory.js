@@ -5,6 +5,7 @@ import { idealPreparation, projectionFrame } from "./encoding.js";
 import { hardwarePreparation, routingGraph } from "./hardware-encoding.js?v=verify1";
 import { logicalVerification, routedInput, verificationCount } from "./verification.js";
 import { reverseClifford } from "./input-checks.js";
+import { noiselessInput } from "./input-state.js";
 import { indices, readout } from "./readout.js?v=verify1";
 import { fixedCustom, nativeGate, noiseLayers, timingStats, waits } from "./noise.js?v=enc1";
 
@@ -38,7 +39,7 @@ export function memory(p, plan, axes, noise, preparation="product", {inputOnly=f
     lines.push(op+"("+rate+") "+q+(t == null ? "" : " "+t));
   }
   function reset(q, axis) {
-    ops.push({op:"R",q});
+    ops.push({op:"R",q,axis});
     lines.push((axis === "Z" ? "R " : "R"+axis+" ") + q);
     fault(paperCZ ? "DEPOLARIZE1" : change[axis], "reset", q);
   }
@@ -150,7 +151,22 @@ export function memory(p, plan, axes, noise, preparation="product", {inputOnly=f
     rotate();
   }
   const projected=preparation==="projected";
-  if(inputOnly && !projected) return {ops,lines,locations,detectors,obs,count,ticks,axes,timing,encoding};
+  function checkInput() {
+    const noiseless=noiselessInput(p,axes,logicals,ops);
+    const row=noiseless.checks.findIndex(v=>v!==1);
+    const logical=noiseless.logicals.findIndex(v=>v!==1);
+    // Local initialization may deliberately leave some checks random.
+    // Every standalone encoder must prepare the requested positive signs.
+    if(row>=0 && preparation!=="product")
+      throw Error("Noiseless preparation failed. S"+(row+1)+" ("+p.pcm[row]+") is not fixed at +1.");
+    if(logical>=0)
+      throw Error("Noiseless preparation failed. Logical observable "+(logical+1)+" is not fixed at +1.");
+    return {ops,lines,locations,detectors,obs,count,ticks,axes,timing,encoding,noiseless};
+  }
+  if(!projected) {
+    if(inputOnly) return checkInput();
+    if(preparation!=="product") checkInput();
+  }
   if(projected && (!plan.rounds?.[0]?.length || !plan.probes?.axes || plan.id==="flag-bridge"))
     throw Error("Noisy projection needs a fixed first extraction round.");
   // Capture the actual prefix from the same stream as the memory experiment.
@@ -176,7 +192,7 @@ export function memory(p, plan, axes, noise, preparation="product", {inputOnly=f
           if(round<0 && projection) projection.frames.push({line:lines.length+1,size:ids.length+1,axis,q,row,whenEqual:true});
           lines.push(axis+" "+q);
           for (const i of ids) lines.push("C"+axis+" "+record([i])+" "+q);
-          ops.push({op:"FRAME",axis,ids,q});
+          ops.push({op:"FRAME",axis,ids,q,whenEqual:true});
           continue;
         }
         physical=true;
@@ -246,8 +262,9 @@ export function memory(p, plan, axes, noise, preparation="product", {inputOnly=f
           prefix_lines:lines.length,projection:{...projection,readouts:count,detectors:detectors.length}};
         // No TICK after the frame. The record-controlled Paulis take no
         // extra hardware time and must not add idle faults at the boundary.
-        if(inputOnly) return {ops,lines,locations,detectors,obs,count,ticks,axes,timing,encoding};
       }
+      if(inputOnly) return checkInput();
+      checkInput();
     }
   }
   rotate();

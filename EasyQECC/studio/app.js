@@ -3,23 +3,25 @@ import { setupNoiseForm, formNoise, updateNoiseForm, restoreNoise, resetCustom }
 import { scientific } from "./probability.js?v=curve1";
 import { sweepValues, atProbability, matchingEstimates, curveData, curveCSV } from "./ler-curve.js?v=curve1";
 import { lerPlot } from "./ler-plot.js?v=curve1";
-import { kinds, title, codeLabel, methods, candidates, graphInfo, noResult } from "./pcm.js?v=align2";
-import { makePlan, protocols, verifyAlignment } from "./planner.js?v=align1";
+import { kinds, title, codeLabel, methods, candidates, graphInfo, noResult } from "./pcm.js?v=place1";
+import { makePlan, protocols, verifyAlignment } from "./planner.js?v=refs1";
+import { openReferences } from "./references.js?v=refs1";
+import { catalogSource, extractionReferences } from "./papers.js?v=refs1";
 import { solverStim } from "./cc-stim.js";
-import { acceptDistance, hasFaults, encodingStim } from "./analysis.js?v=projection1";
+import { acceptDistance, hasFaults, encodingStim } from "./analysis.js?v=state1";
 import { pairMemories } from "./memory-bases.js?v=wires1";
-import { extractionQasm, inputQasm } from "./openqasm.js?v=qasm1";
-import { encoderView, inputSummary } from "./encoder-view.js?v=projection1";
+import { extractionQasm, inputQasm } from "./openqasm.js?v=state1";
+import { encoderView, inputSummary } from "./encoder-view.js?v=state1";
 import { routedInput, verificationCount } from "./verification.js";
 import { $, all, el, icon, icons, routeIcon, show, enableGroup, download, saveJSON, basename, pill, options, number } from "./ui.js";
 import { network } from "./graph.js?v=enc1";
-import { summary, matrix, references, circuitView, showAnalysis, codeParameters, showDistances, preparationLabels } from "./views.js?v=curve1";
-import { importPlacement } from "./project.js?v=verify1";
+import { summary, matrix, references, circuitView, showAnalysis, codeParameters, showDistances, preparationLabels } from "./views.js?v=refs1";
+import { importPlacement, savedPreparation } from "./project.js?v=place1";
 import { sizeRange, rangeProblem, searchSizes, attemptLabels, solverAttempt, searchDefaults } from "./size-search.js?v=presets1";
 
 const site=document.documentElement.dataset, catalogue=site.catalog==="true";
-const solveURL=new URL("../"+site.worker+"?v=sharing1",import.meta.url);
-const analysisURL=new URL("./analysis-worker.js?v=projection1",import.meta.url);
+const solveURL=new URL("../"+site.worker+"?v=place1",import.meta.url);
+const analysisURL=new URL("./analysis-worker.js?v=cc1984b74",import.meta.url);
 const forms=["","synthesis","encoding","extraction","analysis"];
 const titles=["","PCM & placement","Encoding","Syndrome extraction","Analysis"];
 const descriptions=["","Design a parity-check matrix for a hardware graph or place an existing code.",
@@ -41,7 +43,7 @@ const info={
 };
 const $n=id => $(id).valueAsNumber;
 const mobile=()=>matchMedia("(max-width: 800px)").matches;
-let graphs, hardware, graphName, step=1, busy=null, lastResult, lastRequest, lastSweep;
+let graphs, hardware, graphName, step=1, busy=null, lastResult, lastRequest, lastSweep, matrixSource;
 let list=[], index=0, check=null, siteIndex=null, plan=null, imported=false;
 let probes=null, memories=null, report=null, history=[], distances={}, files=null, silentStim=null;
 let prepared=null, inputChosen=false, inputBoundary="routed", projectionDraft=null;
@@ -83,6 +85,7 @@ function clearInput() {
 }
 function clearCode() {
   list=[]; index=0; imported=false; lastResult=lastRequest=lastSweep=null;
+  matrixSource=undefined;
   clearInput();
   $("sizeHistory").open=false;
   check=siteIndex=null;
@@ -148,8 +151,10 @@ function setStrategy(previous) {
   for (const blocked of entries.filter(p=>p.disabled)) {
     $("protocolInfo").append(el("span","reason",blocked.name+" · "+blocked.disabled));
   }
+  if(!adaptiveInput() && entries.some(p=>p.id==="flag-bridge" && !p.disabled))
+    $("protocolInfo").append(el("span","reason","To enable adaptive Flag-Bridge, edit Encoding and choose Ideal encoded state."));
   options("strategy",current.options,previous ?? current.options[0][0]);
-  references(current.sources);
+  references(extractionReferences(current,kinds(candidate().p)));
   scheduleHelp();
 }
 function scheduleHelp() {
@@ -232,6 +237,7 @@ function render() {
   const projected=step>=3 && !!plan && preparation()==="projected";
   encoder.render(inputReady || projected || step===4 && routedInput(preparation()),hardware,preview,report,
     {step,method:preparation(),data:p?.data,memories,provisional:!plan,
+      pcm:p?.pcm,noiseless:step===2?prepared?.noiseless:null,
       schedule:[(plan??projectionDraft)?.name?.replace(/ · (C[XZ])$/," ($1 schedule)"),$("strategy").selectedOptions[0]?.textContent,
         $("alignReadout").checked?"Grouped resets and measurements":""].filter(Boolean).join(" · ")});
   show("history",false);
@@ -339,13 +345,15 @@ function sharingHint() {
 function updateForm() {
   const synth=synthesizing(), method=selectedMethod();
   const auto=!synth && $("matrix").value===automatic;
-  enableGroup("newCode",synth); enableGroup("knownCode",!synth);
+  enableGroup("knownCode",!synth);
   enableGroup("paste",!synth && $("matrix").value==="custom");
   $("matrixText").required=!$("paste").hidden;
   enableGroup("minima",synth || auto);
   show("autoInfo",auto); show("searchHint",synth);
-  enableGroup("treeField",synth && ["mixed","bridge"].includes(method));
-  enableGroup("bridgeField",!synth);
+  const bridges=method==="bridge" || method==="mixed";
+  enableGroup("treeField",synth && bridges);
+  enableGroup("bridgeField",!synth && bridges);
+  $("timeFields").classList.toggle("time-only",!synth && !bridges);
   enableGroup("fixedField",synth);
   enableGroup("localSearch",synth);
   enableGroup("mField",synth && !increasing());
@@ -353,11 +361,11 @@ function updateForm() {
   $("timeLabel").textContent=increasing() ? "Seconds per n" : "Time limit (s)";
   const cap=$("weight").value;
   const details=[];
-  if($("css").checked) details.push("CSS checks only");
+  if((synth || auto) && $("css").checked) details.push("CSS checks only");
   sharingHint();
   if($n("maxSharedAncilla")>0 && $("maxSharedAncilla").validity.valid)
     details.push("Sharing limit "+$n("maxSharedAncilla"));
-  if(cap) details.push("Max. weight "+cap);
+  if(synth && cap) details.push("Max. weight "+cap);
   $("methodInfo").textContent=info[method]+(details.length ? " "+details.join(" · ")+".":"");
   show("manualSearch",synth && editedInputs.size>0);
   $("resetSearchLabel").textContent=gridSynthesis() ? "Restore "+title(method)+" defaults" : "Restore defaults";
@@ -410,7 +418,8 @@ function searchRequest() {
   const synth=synthesizing();
   const req={mode:synth?"synth":"place", graph:hardware.graph.id,el:hardware.el,
     css:!$("css").disabled && $("css").checked, max_shared_ancilla:$n("maxSharedAncilla"),
-    flags_per_ancilla:$n("flags"),bridge_qubits:synth ? ($("treeField").hidden ? 0 : $n("extra")) : Number($("bridges").value),
+    flags_per_ancilla:$n("flags"),bridge_qubits:!$("treeField").hidden ? $n("extra") :
+      !$("bridgeField").hidden ? Number($("bridges").value) : 0,
     timeout_secs:$n("time")};
   if(synth) {
     Object.assign(req,{n:$n("n"),k_min:$n("kMin"),synth:{method:selectedMethod(),
@@ -423,6 +432,7 @@ function searchRequest() {
       }
     }
   } else {
+    req.place_method=selectedMethod();
     req.matrix=$("matrix").value;
     if(req.matrix==="custom") {
       req.matrix_text=$("matrixText").value.trim();
@@ -462,6 +472,9 @@ function solve() {
     if(!hits.length) throw Error(noResult(result));
     clearCode();
     list=hits; lastRequest=request; lastResult=result;
+    if(request.matrix===automatic || request.matrix==="9-3-3")
+      matrixSource=catalogSource(result.params?.matrix,result.params?.attribution);
+    $("preparation").value="hardware";
     if(sweep) { lastResult.sweep=sweep; showSweep(sweep); }
     protocolsForPoint();
     if(result.synth?.timed_out) notice("Time limit reached. Showing the placements completed before it expired.",false);
@@ -480,7 +493,7 @@ $("exportSearch").onclick=()=>{
 };
 
 function buildInput(reveal=true) {
-  return job("Preparing logical inputs",async (signal,update)=>{
+  return job("Preparing inputs",async (signal,update)=>{
     const p=candidate().p, method=preparation(), noise=formNoise();
     let boundary={inputBoundary,rounds:plan?.id==="flag-bridge"?[]:plan?.rounds??[]};
     if(method==="projected") {
@@ -574,10 +587,10 @@ function noiseInputs() {
   $("decoder").disabled=adaptive;
   show("verificationRule",verificationCount(preparation())>0);
   $("preparationInfo").textContent={
-    product:"Prepare each data qubit separately. The first scheduled round projects the state. Only predictable initial parities are checked.",
+    product:"Initialize individual qubits only. Some stabilizers can still be random. The first extraction round supplies a syndrome reference.",
     ideal:"Start with all checks and the chosen logical observables at +1. The ideal encoder has no noise, time or connectivity cost.",
     projected:"Prepare each data qubit and repeat the first extraction round once before the experiment. Its noisy readouts set a virtual Pauli frame. Keep every shot.",
-    hardware:"Route each encoder on this chip before extraction. Include its resets, gates and idle noise. One fault can corrupt the input.",
+    hardware:"Prepare the logical state using this chip’s connections. Encoding resets, gates and idle errors count toward LER and circuit distance.",
     "verified-once":"Prepare the encoded state on this chip and measure each known logical observable once. Include faults during verification.",
     verified:"Check each known logical observable twice after hardware encoding. The second pass favors different data sites. Both passes include noise.",
   }[preparation()];
@@ -679,7 +692,7 @@ $("saveSVG").onclick=()=>download(fileStem()+"-ler.svg",curve.exportSVG(),"image
 function project(full) {
   const proof=codeRecord(candidate().p);
   return {schema:"EasyQECC-project-v1",hardware:{id:hardware.graph.id,label:graphName,el:hardware.el,vertices:hardware.ids},
-    request:lastRequest,pcmMethod:candidate().pcmMethod,point:candidate().p,search:lastResult?.synth ?
+    request:lastRequest,catalogSource:matrixSource,pcmMethod:candidate().pcmMethod,point:candidate().p,search:lastResult?.synth ?
       {stats:lastResult.synth.stats,counts:lastResult.synth.counts,elapsed_ms:lastResult.synth.elapsed_ms,
         sweep:lastResult.sweep} : null,
     ...(proof && !proof.error?{verifiedCode:proof}:{}),
@@ -857,8 +870,11 @@ function openQasm(encoding) {
     };
   }
   if(!adaptive) {
-    $("qasmScope").textContent=encoding?"Input preparation only":"Full memory circuit";
-    $("qasmScopeInfo").textContent=encoding?
+    const local=preparation()==="product";
+    $("qasmScope").textContent=encoding?(local?"Local initialization only":"Input preparation only"):"Full memory circuit";
+    $("qasmScopeInfo").textContent=local?
+      (encoding?"No encoder or stabilizer measurements. The data may still be outside the code space.":
+        "Local initialization, extraction and readout. Round 1 establishes the syndrome reference."):encoding?
       (preparation()==="ideal"?"This ideal reference can use nonlocal gates.":"Stops at the prepared input, before extraction."):
       "Includes preparation, extraction and final data readout in the selected basis.";
     for(const [i,m] of memories.entries()) $("qasm"+m.pauli).onclick=()=>{
@@ -871,7 +887,7 @@ function openQasm(encoding) {
           file=encoding?{...scheduled,stim:encodingStim(scheduled)}:scheduled;
         }
         const text=inputQasm(candidate().p,hardware,file,m,{version,full:!encoding,preparation:preparation()});
-        download(fileStem()+"-"+m.pauli+(encoding?"-encoding":"-memory")+".qasm",text);
+        download(fileStem()+"-"+m.pauli+(encoding?(local?"-product":"-encoding"):"-memory")+".qasm",text);
       });
     };
   }
@@ -1013,6 +1029,19 @@ $("help").onclick=()=>$("guide").showModal();
 for(const b of all(".close")) b.onclick=()=>b.closest("dialog").close();
 const menu=open=>{ $("menu").hidden=!open; $("more").setAttribute("aria-expanded",open); };
 $("more").onclick=()=>menu($("menu").hidden);
+$("methodCredits").onclick=()=>{
+  menu(false);
+  $("more").focus({preventScroll:true});
+  const active=candidate();
+  const protocol=active && protocols(active).find(p=>p.id===$("protocol").value);
+  openReferences({step,imported,hasPoint:!!active,method:active?.pcmMethod || selectedMethod() || "direct",
+    types:active ? kinds(active.p) : [],routes:active?.p.routes,place:!synthesizing(),source:matrixSource,
+    catalog:!imported && !synthesizing() && [automatic,"9-3-3"].includes($("matrix").value),
+    preparation:preparation(),protocolName:protocol?.name,
+    sources:protocol ? extractionReferences(protocol,kinds(active.p)) : [],
+    strategy:$("strategy").value,decoder:$("decoder").value,noise:$("noiseModel").value,
+    autoIdle:$("autoIdle").checked});
+};
 document.addEventListener("click",e=>{ if(!e.target.closest("#more, #menu")) menu(false); });
 document.addEventListener("keydown",e=>{ if(e.key==="Escape") menu(false); });
 $("editGraph").onclick=()=>{
@@ -1062,6 +1091,7 @@ function openPlacement(text) {
     clearCode();
     installGraph(restored.hw,restored.label);
     list=restored.list; imported=true;
+    matrixSource=catalogSource(data.catalogSource?.id,data.catalogSource?.attribution);
     step=1; protocolsForPoint();
     let message="Placement loaded and checked.";
     // Restore compatible choices, then rebuild from the validated placement.
@@ -1079,7 +1109,7 @@ function openPlacement(text) {
       if($("alignReadout").checked) message+=" Reset and measurement grouping enabled.";
     }
     // A saved report can prefill probabilities, never a result or a gate list.
-    const start=data.report?.preparation ?? data.analysisPreparation;
+    const start=savedPreparation(data)??"hardware";
     $("preparation").value=Object.hasOwn(preparationLabels,start)?start:"product";
     inputBoundary=(data.plan?.inputBoundary??data.inputBoundary??protocolId)==="geher"?"geher":"routed";
     const noise=data.report?.noise ?? data.analysisNoise;

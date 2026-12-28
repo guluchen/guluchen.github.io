@@ -1,9 +1,9 @@
 import { $, button, el, icon, metric, note, number, pill, rate, show } from "./ui.js?v=shots1";
 import { flippedLogicals, targetState } from "./memory-bases.js?v=wires1";
 import { drawTrace } from "./circuit-trace.js?v=wires1";
-import { codeLabel, kinds, title, sharingUsage } from "./pcm.js?v=sharing1";
+import { codeLabel, kinds, title, sharingUsage } from "./pcm.js?v=place1";
 import { decoders } from "./decode.js?v=shots1";
-import { papers } from "./planner.js?v=align1";
+import { papers } from "./papers.js?v=refs1";
 import { labels, nativeGate } from "./noise.js?v=enc1";
 import { verificationCount } from "./verification.js";
 import { scientific, intervalText } from "./probability.js?v=curve1";
@@ -37,8 +37,9 @@ export function summary(candidates,index,report,select) {
   info.append(usage);
   $("result").replaceChildren(row,m,info);
   if (p.distance_check==="imported") $("result").append(note("The file reports this distance. Encoding will check it automatically."));
-  if (s && s.method !== "direct" && kinds(p).every(k => k === "direct")) {
-    $("result").append(note(title(s.method)+" allows Direct. This placement uses no additional helpers."));
+  const method=candidates[index].pcmMethod;
+  if (method && method !== "direct" && kinds(p).every(k => k === "direct")) {
+    $("result").append(note(title(method)+" allows Direct. All checks use Direct in this placement."));
   }
 }
 
@@ -84,7 +85,7 @@ export function references(sources) {
     const p=papers[k];
     const link=el("a","text-link",p.title," ",icon("arrow"));
     link.href=p.url; link.target="_blank"; link.rel="noopener";
-    return el("div","source",el("small","",p.author),link);
+    return el("div","source",el("small","",p.author),link,el("small","",p.use));
   }));
 }
 
