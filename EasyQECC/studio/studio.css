@@ -397,11 +397,15 @@ footer svg{width:14px}
 #distances.adaptive .distance-line small{line-height:1.45}
 #distances.adaptive + #computeDistance{flex:0 1 auto}
 #adaptiveVersion{display:block;margin-bottom:8px}
+.distance-values{display:grid;gap:4px;min-width:0}
+.distance-value{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.distance-value small:first-child{flex:1}
+.distance-value small:last-child{font-size:12px}
 #faultLocations code{overflow-wrap:anywhere;white-space:normal}
 @media(max-width:550px){
   #distances.adaptive{flex-direction:column;gap:8px}
   #distances.adaptive .distance-line{grid-template-columns:1fr auto;grid-template-rows:auto auto;align-items:center;gap:4px 10px}
-  #distances.adaptive .distance-line small{grid-column:1/-1}
+  #distances.adaptive .distance-line>small,#distances.adaptive .distance-values,#distances.adaptive .distance-line>span{grid-column:1/-1}
   #distances.adaptive + #computeDistance{flex:1}
 }
 .history-list{overflow-y:auto;max-height:370px}

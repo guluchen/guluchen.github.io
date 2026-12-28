@@ -13,8 +13,8 @@
     }
   </script>
   <link rel="icon" href="./studio/mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./studio/studio.css?v=refs1">
-  <script type="module" src="./studio/app.js?v=resume1"></script>
+  <link rel="stylesheet" href="./studio/studio.css?v=shared1">
+  <script type="module" src="./studio/app.js?v=shared1"></script>
 </head>
 <body>
   <header class="mast"><div class="wrap top">
@@ -180,7 +180,13 @@
             </div>
             <label>Protocol<select id="protocol" name="protocol"></select></label>
             <div class="meta" id="protocolInfo"></div>
-            <label>Schedule<select id="strategy" name="strategy"></select></label>
+            <label id="scheduleField">Schedule<select id="strategy" name="strategy"></select></label>
+            <label id="exitField" hidden>Final readout
+              <select id="adaptiveExit" name="adaptiveExit">
+                <option value="final_data_readout">Data readout · use noise model</option>
+                <option value="ideal_recovery">Ideal recovery · legacy comparison</option>
+              </select>
+            </label>
             <small id="strategyInfo"></small>
             <div class="group-option">
               <label><input id="alignReadout" type="checkbox" aria-describedby="alignInfo">Group resets and measurements</label>
@@ -267,7 +273,7 @@
               </label>
               <label>Seed<input name="seed" id="seed" type="number" min="0" max="4294967294" inputmode="numeric" required value="0"></label>
             </div>
-            <small id="trialHelp" hidden>Each trial runs the full protocol. A nonzero check or flag stops the first sweep and starts a full second sweep.</small>
+            <small id="trialHelp" hidden>A nonzero check or flag starts a full second sweep. Each accepted input is scored once, after the protocol ends.</small>
             <div class="border" id="sweepOptions" hidden>
               <label for="sweepCount">Sweep p</label>
               <select id="sweepCount" aria-describedby="sweepRange">
@@ -317,15 +323,17 @@
             <details id="faultDetails" hidden><summary id="faultHeading">Undetected faults</summary>
               <div class="inset" id="faultLocations"></div>
             </details>
-            <details id="adaptiveFormat" hidden><summary>Adaptive test &amp; Stim file</summary>
+            <details id="adaptiveFormat" hidden><summary>Adaptive tests &amp; Stim files</summary>
               <div class="inset">
-                <p>Each trial starts with an ideal encoded state and ends with ideal recovery for scoring. Only faults in the extraction gates, resets, measurements and waits count. One faulty two-qubit gate counts once.</p>
-                <p>Any nonzero syndrome or flag triggers the second sweep. An undetected fault must stay on the first sweep, with every readout and final check zero. DistQLDPC2 tests this path with ideal Bell references for all logical qubits.</p>
+                <p id="adaptiveBoundary"></p>
+                <p>Any nonzero syndrome or flag triggers a second sweep. DistQLDPC2 tests the path with no trigger and all detector parities zero. A faulty two-qubit gate counts once.</p>
                 <p>The decoder search follows both paths. After a trigger, the lookup table uses the first flag pattern and the full second syndrome. Missing entries give no correction. The second sweep runs only after a trigger.</p>
-                <p>The Stim file covers the no-trigger path. Download Results for both tests and the fault traces.</p>
+                <p>Stim covers the no-trigger path only. Download OpenQASM 3 for conditional gates, or Results for both tests and fault traces.</p>
                 <small id="adaptiveVersion"></small>
                 <div class="button-row">
                   <button class="mini" id="silentStim" disabled><span data-icon="download"></span>no-trigger.cc.stim</button>
+                  <button class="mini" id="silentA" hidden><span data-icon="download"></span>A.no-trigger.cc.stim</button>
+                  <button class="mini" id="silentB" hidden><span data-icon="download"></span>B.no-trigger.cc.stim</button>
                 </div>
               </div>
             </details>
@@ -562,12 +570,13 @@
       <p><b>OpenQASM</b> next to Circuit JSON exports the displayed schedule for every round. Supply the prepared data before running this circuit. For a complete experiment, download X memory or Z memory from the same menu. The OpenQASM button in Encoding exports only the preparation.</p>
       <p>OpenQASM 3.0 supports the adaptive second sweep. Fixed schedules also support 2.0. Barriers mark layer boundaries. Frame updates appear as Pauli gates controlled by measurement bits. The file comments identify hardware sites, verification bits and output parities where applicable. Keep the Stim files for timing and noise analysis.</p>
       <p>After <b>Plan circuit</b>, choose <b>Compute circuit distance</b> to test both complementary readouts. Each distance counts the fewest physical faults that flip a logical result without triggering a detector. This includes noisy preparation, verification and final readout. Changing the input, circuit or noise clears these results.</p>
-      <p>For <b>Flag-Bridge · adaptive</b>, choose <b>Ideal encoded state</b> in Encoding, then <b>Compute both metrics</b> in Extract. Circuit distance counts faults that cause an undetected logical error. Minimum decoder-failure weight counts faults that defeat the lookup table, even when an alarm triggers a second sweep. Both tests and adaptive LER use an ideal encoded input and ideal recovery. Older projects selecting Product state also use this ideal boundary for the adaptive protocol.</p>
+      <p>For an eligible distance-three Bridge placement, prepare the input once in <b>Encoding</b>. Choose <b>QECC-Synth</b> for three fixed rounds or <b>Flag-Bridge</b> for a conditional second sweep in <b>Extract</b>. Both use the selected encoding, optional verification and final data readout. The adaptive decoder needs a known encoded state. Product input and noisy projection are available for fixed protocols.</p>
+      <p>For Flag-Bridge, <b>Compute both metrics</b> tests each memory. Circuit distance counts the fewest faults causing an undetected logical flip. Minimum decoder-failure weight also considers triggered paths and the actual decoder. Both require acceptance. Select <b>Ideal encoded state</b> in Encoding and <b>Ideal recovery</b> in Extract to reproduce the legacy Bell comparison.</p>
       <p>The PCM, data sites and syndrome roots stay fixed. Plan a circuit, then scroll through the actual gate layers. Basic and Boris offer three-round schedules. The routed protocols follow the contacts selected by SAT. Only compatible choices are available.</p>
       <p><b>Group resets and measurements</b> tries several ways to line up independent operations within each round. It keeps the gate order on each wire and both Tangled readouts. For serial and adaptive plans, each check stays separate. The planner keeps the original schedule if none reduces the SI1000 waiting cost.</p>
       <p>To compare, run the same placement with the option off and on. Choose SI1000 in Analysis and keep the decoder, noise strength, shots and seed fixed. The circuit summary covers extraction after conversion to native CZ gates. Analysis also includes the experiment boundaries.</p>
       <h3>4 &nbsp; Analysis</h3>
-      <p>LER measures the probability of a logical failure at the end of the protocol. Fixed circuits use decoded final data readout. Adaptive Flag-Bridge scores each complete trial once after any second sweep, lookup correction and ideal recovery. Triggering a second sweep alone does not count as a failure.</p>
+      <p>LER measures the probability of a logical failure at the end of the protocol. Both methods score X and Z memory separately after final data readout. Flag-Bridge uses the triggering flags and repeat syndrome for lookup. EasyQECC then corrects the fewest data readout flips consistent with the measurable checks. Triggering a second sweep alone does not count as a failure.</p>
       <p>For SD6 and SI1000, the left arrow divides <var>p</var> by 10 and the right arrow multiplies it by 10. Tap the number to enter a decimal. <b>Estimate LER</b> runs one value. <b>Sweep p</b> samples 3, 5 or 9 values with the same shot budget and seed at each point. Cancel keeps completed points. Run the sweep again to finish the rest.</p>
       <p>The log plot combines estimates from the same plan, input, model, decoder, shot count and seed. Use the pointer or arrow keys to inspect a point. Export raw values as CSV or save the plot as SVG. Changing decoder, shots or seed preserves circuit distance.</p>
       <p>With verification enabled, shots count attempts. LER is the fraction of accepted attempts with at least one logical error. A rejected preparation costs time but does not enter the LER denominator. Circuit distance includes the noisy preparation and requires all verification and memory detectors to stay silent.</p>

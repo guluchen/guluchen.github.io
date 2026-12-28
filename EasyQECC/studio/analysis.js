@@ -1,9 +1,10 @@
 import { validateRates } from "./noise.js?v=enc1";
 export { physicalRates, validateRates } from "./noise.js?v=enc1";
 import { score } from "./decode.js?v=shots1";
-import { errorModel, memory, stimText } from "./memory.js?v=state1";
-export { encodingStim } from "./memory.js?v=state1";
-import { runFlagCycle } from "./flag-bridge.js?v=adaptive1";
+import { errorModel, memory, stimText } from "./memory.js?v=shared1";
+export { encodingStim } from "./memory.js?v=shared1";
+import { adaptiveIO, checkAdaptiveInput, DATA_EXIT, IDEAL_EXIT } from "./adaptive-io.js?v=shared1";
+import { runFlagCycle } from "./flag-bridge.js?v=shared1";
 import { bit, chooseReadout, readout } from "./readout.js?v=verify1";
 
 // Only the verifier's readouts matter for acceptance. For a parity w,
@@ -108,9 +109,20 @@ export function runMemory(p, plan, setting, progress) {
   const { decoder, shots, seed, preparation="product" } = setting;
   const noise = validateRates(setting.noise);
   if (plan.id === "flag-bridge") {
-    if (!["product","ideal"].includes(preparation)) throw Error("Flag-Bridge uses its own ideal input and exit.");
-    const cycle = runFlagCycle(p,plan,{shots,seed,noise},progress);
-    return {noise,decoder:"flag",shots,seed,runs:[cycle],adaptive:true};
+    // Legacy exports had no exit field and used a single, ideal Bell score.
+    const exit=plan.exit??IDEAL_EXIT;
+    checkAdaptiveInput(!plan.exit && preparation==="product"?"ideal":preparation,exit);
+    if(exit===IDEAL_EXIT) {
+      const cycle=runFlagCycle(p,plan,{shots,seed,noise},progress);
+      return {noise,decoder:"flag",shots,seed,runs:[cycle],adaptive:true};
+    }
+    const runs=(plan.probes??chooseReadout(p)).axes.map((axes,i)=>{
+      const io=adaptiveIO(p,plan,noise,preparation,axes);
+      return runFlagCycle(p,plan,{shots,seed:(seed+i)>>>0,noise,io},(_,done)=>progress?.(i,done));
+    });
+    return {noise,decoder:"flag",shots,seed,runs,adaptive:true,preparation,boundary:DATA_EXIT,
+      terminal_decoder:"minimum_data_flips",timing_basis:"per_attempt"};
+
   }
   const runs = plan.probes.axes.map((axes,i) => {
     const experiment = memory(p,plan,axes,noise,preparation);

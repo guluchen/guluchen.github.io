@@ -3,6 +3,7 @@ import { parseArgs } from "node:util";
 import { preparePlan, json } from "./cli-plan.mjs";
 import { noiseSettings } from "./cli-noise.mjs";
 import { prepareInputs } from "./analysis.js";
+import { checkAdaptiveInput, DATA_EXIT, IDEAL_EXIT } from "./adaptive-io.js";
 import { savedPreparation } from "./project.js";
 
 const usage = [
@@ -11,9 +12,9 @@ const usage = [
   "node schedule.mjs circuit.json --align > aligned.json",
   "  basic        joint | repeat | serial",
   "  boris        joint | repeat",
-  "  routed       parallel | serial",
+  "  qecc-synth   parallel | serial (also routed)",
   "  geher        parallel | serial",
-  "  flag-bridge  adaptive",
+  "  flag-bridge  adaptive [--exit data|ideal] (ideal comparison needs ideal encoding)",
   "Default to the selected placement's first compatible plan. A Circuit JSON or Report",
   "keeps its exact schedule unless you request a new protocol, strategy or solution.",
   "--align groups resets and measurements under the SI1000 waiting cost.",
@@ -23,7 +24,7 @@ const usage = [
 async function run() {
   const string={type:"string"};
   const {values,positionals}=parseArgs({allowPositionals:true,options:{
-    help:{type:"boolean"},align:{type:"boolean"},protocol:string,strategy:string,solution:string,
+    help:{type:"boolean"},align:{type:"boolean"},exit:string,protocol:string,strategy:string,solution:string,
   }});
   if(values.help) return console.log(usage);
   if(positionals.length!==1) throw Error(usage);
@@ -31,18 +32,22 @@ async function run() {
   const previous=savedPreparation(record);
   const fromInput=record.schema==="EasyQECC-encoding-v1";
   const projection=!record.plan && previous==="projected"?record.projectionSchedule:null;
-  const protocol=values.protocol??projection?.protocol;
+  const protocol=values.protocol==="qecc-synth"?"routed":values.protocol??projection?.protocol;
   const strategy=values.strategy??(protocol===projection?.protocol?projection?.strategy:undefined);
   const {hw,...circuit}=await preparePlan(record,{protocol,strategy,solution:values.solution,
     align:values.align??projection?.align,withHardware:true});
-  const prep=previous??(circuit.plan.id==="flag-bridge"?"ideal":"hardware");
-  if(circuit.plan.id==="flag-bridge" && !["product","ideal"].includes(prep))
-    throw Error("Adaptive Flag-Bridge has its own ideal input. Select a fixed schedule for this encoder.");
+  const prep=previous??"hardware";
+  if(circuit.plan.id==="flag-bridge") {
+    if(values.exit!=null && !["data","ideal"].includes(values.exit)) throw Error("Choose --exit data or ideal.");
+    const exit=values.exit==null ? circuit.plan.exit??IDEAL_EXIT : values.exit==="data"?DATA_EXIT:IDEAL_EXIT;
+    checkAdaptiveInput(prep,exit);
+    if(values.exit!=null || circuit.plan.exit) circuit.plan.exit=exit;
+  } else if(values.exit!=null) throw Error("--exit is only for Flag-Bridge.");
   const rates=noiseSettings({},record);
-  if(circuit.plan.id!=="flag-bridge") {
-    if(fromInput && prep!=="projected" && record.inputBoundary &&
-       record.inputBoundary!==(circuit.plan.id==="geher"?"geher":"routed"))
-      circuit.plan.inputBoundary=record.inputBoundary;
+  {
+    const boundary=fromInput?record.inputBoundary:record.plan?.inputBoundary;
+    if(prep!=="projected" && boundary && boundary!==(circuit.plan.id==="geher"?"geher":"routed"))
+      circuit.plan.inputBoundary=boundary;
     const preview=await prepareInputs(circuit.point,hw,rates,prep,circuit.plan);
     // Deferred legacy inputs have no prefix to compare. A new choice of
     // protocol, order or grouping regenerates its dependent projection.
@@ -52,7 +57,7 @@ async function run() {
         e.stim_sha256!==record.encoders?.[i]?.stim_sha256))
       throw Error("The preparation changed. Regenerate the encoding for this placement and native gate set.");
   }
-  circuit.analysisPreparation=circuit.plan.id==="flag-bridge"?"ideal":prep;
+  circuit.analysisPreparation=prep;
   circuit.analysisNoise=rates;
   const a=circuit.plan.alignment;
   if(a) {

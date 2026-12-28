@@ -18,7 +18,7 @@ export const papers = {
     name:"Adaptive Flag-Bridge",author:"Lingling Lao & Carmen G. Almudever",role:"Adapted method",
     title:"Fault-tolerant quantum error correction on near-term quantum processors using flag and bridge qubits",
     url:arxiv("1909.07628"),
-    use:"Appendix A guides the conditional second sweep and the syndrome-and-flag lookup table. EasyQECC builds the table for the selected circuit.",
+    use:"Appendix A guides the conditional second sweep and the syndrome-and-flag lookup table. EasyQECC builds that table and adds optional input verification and correction of final data readout errors.",
   },
   boris: {
     name:"Boris FT",author:"Boris · flag-lookup",role:"Software",

@@ -43,12 +43,11 @@ async function run() {
   const {point,plan,hw,hardware,request,pcmMethod}=await preparePlan(record,
     {protocol:choice?.protocol,strategy:choice?.strategy,align:choice?.align,
       withHardware:true,placementOnly:!saved && !preview,solution:o.solution});
-  if(plan?.id==="flag-bridge") throw Error("Adaptive Flag-Bridge uses its own ideal input and exit.");
   const noise=noiseSettings(o,record);
   const boundary=plan??{id:o.geher?"geher":record.inputBoundary??"routed"};
   const inputs=await prepareInputs(point,hw,noise,preparation,boundary);
   const {encoders,probes}=inputs;
-  if(plan && encoders[0].encoding) {
+  if(plan && plan.id!=="flag-bridge" && encoders[0].encoding) {
     const files=await circuitFiles(point,{...plan,hw,probes},noise,preparation);
     files.forEach((file,i)=>{
       if(encodingStim(file)!==encoders[i].stim) throw Error("The planned preparation prefix changed.");
