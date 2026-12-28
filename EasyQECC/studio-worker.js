@@ -195,7 +195,7 @@ self.onmessage = async (ev) => {
           }
           req.distinct_ancilla=limit===0;
         }
-        const { findBestPcm } = await import("./auto-pcm.js?v=range1");
+        const { findBestPcm } = await import("./auto-pcm.js?v=grid20");
         const graph = JSON.parse(parseGraphEl(req.graph, req.el));
         const result = await findBestPcm(graph, req, {
           assetVersion: ASSET_V,

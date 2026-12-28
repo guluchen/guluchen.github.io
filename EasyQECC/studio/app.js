@@ -18,10 +18,10 @@ import { $, all, el, icon, icons, routeIcon, show, enableGroup, download, saveJS
 import { network } from "./graph.js?v=enc1";
 import { summary, matrix, references, circuitView, showAnalysis, codeParameters, showDistances, preparationLabels } from "./views.js?v=refs1";
 import { importPlacement, savedPreparation } from "./project.js?v=place1";
-import { sizeRange, rangeProblem, searchSizes, attemptLabels, solverAttempt, searchDefaults } from "./size-search.js?v=presets1";
+import { sizeRange, rangeProblem, searchSizes, attemptLabels, solverAttempt, searchDefaults } from "./size-search.js?v=grid20";
 
 const site=document.documentElement.dataset, catalogue=site.catalog==="true";
-const solveURL=new URL("../"+site.worker+"?v=range1",import.meta.url);
+const solveURL=new URL("../"+site.worker+"?v=grid20",import.meta.url);
 const analysisURL=new URL("./analysis-worker.js?v=cc1984b74",import.meta.url);
 const forms=["","synthesis","encoding","extraction","analysis"];
 const titles=["","PCM & placement","Encoding","Syndrome extraction","Analysis"];
@@ -985,7 +985,6 @@ for(const [i,fn] of [solve,buildInput,schedule,analyze].entries()) $(forms[i+1])
 
 async function parseGraph(id,el,signal) {
   const graph=await workerTask(solveURL,{type:"parseGraph",id,el},{label:"Graph reader",signal,budget:10000});
-  if(!graph.vertices.length || graph.vertices.length>256) throw Error("Use a graph with 1–256 qubits.");
   return graphInfo(graph,el);
 }
 function installGraph(hw,label) {
@@ -1154,16 +1153,18 @@ upload("load","openProject",16000000,openPlacement);
 
 function graphMenu() {
   const featured=["grid-5x5","ibm-heavyhex-27","google-sycamore-23"];
-  const groups=["Featured","Hardware","Grids","Triangular & Trihex","Other graphs"].map(label=>{
-    const g=el("optgroup");g.label=label;return g;
-  });
+  const groups=new Map(["Featured","Hardware","Square grids","Other grids","Triangular & Trihex","Other graphs"]
+    .map(label=>{const group=el("optgroup");group.label=label;return [label,group];}));
   const ordered=featured.map(id=>graphs.find(g=>g.id===id)).concat(graphs.filter(g=>!featured.includes(g.id)));
   for(const {id,label} of ordered) {
-    const i=featured.includes(id) ? 0 : /^(ibm|iqm|rigetti|google)-/.test(id) ? 1 :
-      id.startsWith("grid") ? 2 : id.startsWith("tri") ? 3 : 4;
-    groups[i].append(new Option(label,id));
+    const group=featured.includes(id) ? "Featured" : /^(ibm|iqm|rigetti|google)-/.test(id) ? "Hardware" :
+      /^grid-(\d+)x\1$/.test(id) ? "Square grids" : id.startsWith("grid") ? "Other grids" :
+      id.startsWith("tri") ? "Triangular & Trihex" : "Other graphs";
+    groups.get(group).append(new Option(label,id));
   }
-  $("graph").replaceChildren(...groups);
+  const grids=groups.get("Square grids");
+  grids.replaceChildren(...[...grids.children].sort((a,b)=>a.value.localeCompare(b.value,"en",{numeric:true})));
+  $("graph").replaceChildren(...groups.values());
 }
 async function init() {
   icons(); setupNoiseForm(); noiseInputs();
@@ -1178,7 +1179,7 @@ async function init() {
     ...builtins.map(([id,label])=>[id,label]),["custom","Paste or open a PCM…"],
   ],catalogue ? automatic : builtins[0][0]);
   updateForm();
-  const response=await fetch(new URL("./graphs.json?v=studio1",import.meta.url));
+  const response=await fetch(new URL("./graphs.json?v=grid20",import.meta.url));
   if(!response.ok) throw Error("Could not load the hardware graph collection. Reload to retry.");
   graphs=await response.json();
   graphMenu();

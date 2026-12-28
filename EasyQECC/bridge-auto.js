@@ -2,7 +2,7 @@ import {
   hardware, readMatrix, bridgeBounds, fitsBridgeBudget, solveBridge, compactLayout, searchGroups, bridgeTimeout,
 } from "./bridge-placement.js?v=range1";
 import { bridgeProgram, profileLayout } from "./bridge-profile.js?v=sharing1";
-import { extendedIndexes, matrixReader } from "./extended-pcm.js?v=range1";
+import { extendedIndexes, matrixReader, placementIndexRows } from "./extended-pcm.js?v=grid20";
 
 const score = code => (code.k * code.d ** 2 / code.n).toFixed(3);
 const rank = (a, b) => b.k * b.d ** 2 * a.n - a.k * a.d ** 2 * b.n || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
@@ -82,8 +82,8 @@ export async function findBridgePcm(graph, req, { assetVersion, createSolver, re
       if (cap < 4) return done("none", "No PCM fits the selected limits. The catalogue starts at weight 4.");
       const names = cap === 4 ? ["4"] : cap === 5 ? ["4-5"] : ["4-6", "4-5"];
       const [original, high] = await Promise.all([
-        Promise.all(names.map(async part =>
-          (await pcmAsset("place-weight-" + part + (planar ? "-planar" : "") + ".json")).json())),
+        Promise.all(names.map(part =>
+          placementIndexRows(pcmAsset, "weight-" + part + (planar ? "-planar" : "")))),
         extendedIndexes(pcmAsset, maxN, cap, planar),
       ]);
       const indexes = [...original, ...high];

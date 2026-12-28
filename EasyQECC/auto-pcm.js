@@ -1,6 +1,6 @@
 /** Best-first placement of exact-distance QEC Challenge matrices. */
-import { PLANAR_HARDWARE } from "./planar-hardware.js?v=20261215-planar";
-import { extendedIndexes, matrixReader } from "./extended-pcm.js?v=range1";
+import { PLANAR_HARDWARE } from "./planar-hardware.js?v=grid20";
+import { extendedIndexes, matrixReader, placementIndexRows } from "./extended-pcm.js?v=grid20";
 export const AUTO_PCM = "qecchallenge:auto";
 
 export function placementIndex(maxCheckWeight) {
@@ -97,7 +97,7 @@ export function filterBySharedNeighbors(candidates, graph, request) {
   ));
 }
 
-async function hasPrecomputedPlanarity(request) {
+export async function hasPrecomputedPlanarity(request) {
   if (!request.distinct_ancilla || !globalThis.crypto?.subtle) return false;
   if (!Object.hasOwn(PLANAR_HARDWARE, request.graph)) return false;
   // A graph with edited couplers must not inherit a preset's certificate.
@@ -120,7 +120,7 @@ export async function findBestPcm(graph, request, { assetVersion, solve, report,
   if (request.bridge_qubits && !routed) {
     // A shared connected group need not satisfy the direct-center degree,
     // Tanner planarity, or pairwise common-neighbor bounds.
-    const { findBridgePcm } = await import("./bridge-auto.js?v=range1");
+    const { findBridgePcm } = await import("./bridge-auto.js?v=grid20");
     return findBridgePcm(graph, request, {
       assetVersion, report, createSolver, auto: request.matrix === AUTO_PCM,
       planar: await hasPrecomputedPlanarity(request),
@@ -166,7 +166,7 @@ export async function findBestPcm(graph, request, { assetVersion, solve, report,
   try {
     const planar = !routed && await hasPrecomputedPlanarity(request);
     const variant = planar ? `${indexName}-planar` : indexName;
-    const loadIndex = async name => (await asset(`place-${name}.json`)).json();
+    const loadIndex = name => placementIndexRows(asset, name);
     let candidates, skipped = 0;
     if (routed) {
       const [index, extra, high] = await Promise.all([

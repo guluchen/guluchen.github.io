@@ -31,7 +31,8 @@ export function sizeRange(hw, req) {
   const contacts=[0];
   for (const degree of degrees) contacts.push(contacts.at(-1)+degree);
   let max=0;
-  for (let n=k+1;n<degrees.length;n++) {
+  // A larger hardware graph does not expand the synthesis PCM format.
+  for (let n=k+1;n<degrees.length && n<=255;n++) {
     const rows=n-k, roots=Math.ceil(rows/capacity);
     // A row needs distinct flags, but different rows can share subsets.
     const flagSites=Math.max(flags,Math.ceil(rows*flags/capacity));

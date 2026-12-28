@@ -1,3 +1,10 @@
+// The legacy download library includes matrices larger than Studio's
+// analysis and route formats. A larger chip does not raise their limits.
+export async function placementIndexRows(asset, name) {
+  const index = await (await asset("place-" + name + ".json")).json();
+  return index.filter(code => code.n <= 255 && code.m <= 256);
+}
+
 // The normal 4–6 searches need no extra data. Higher-weight catalogue files
 // are partitioned by both n and maximum check weight. The last band selected
 // can straddle either limit, so always enforce the exact request afterwards.
