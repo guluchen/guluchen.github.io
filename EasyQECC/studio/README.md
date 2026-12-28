@@ -25,9 +25,24 @@ Editing any search field activates **Manual settings**. Switching methods now pr
 
 For Direct with CSS checks and distinct ancillas, small-chip searches at d ≥ 3 can reject some short logical errors during SAT. The solver looks for a pair of anticommuting logical operators. Single-qubit errors with equal syndromes must have the same commutation signs with that pair. It permits degenerate stabilizers and does not require a check to use every neighbor. The full distance check still runs on candidates.
 
+## Place a fixed PCM
+
+Select **Place PCM**, choose the graph and pick **Direct**, **Bridge**, **Tangled** or **Mixed**. A bundled matrix, pasted rows or a loaded `.pcm` file keeps its original Pauli entries and column order. The solver chooses distinct data sites and per-row measurement contacts. Auto PCM also uses the selected geometry for each catalogue candidate on the public site.
+
+| Geometry | Allowed on each row |
+| --- | --- |
+| Direct | One ancilla adjacent to every nonidentity column |
+| Bridge | Direct or a connected group with up to one or two additional bridge qubits |
+| Tangled | Direct or two ancillas sharing two data sites on that check |
+| Mixed | Any of the three choices, independently per check |
+
+**Max shared ancilla** initially allows zero additional checks per helper. To compare the geometries on the same code, choose **5 × 5 grid → Rotated surface [[9,1,3]]**. Keep this limit at zero and switch the geometry. The result shows the actual counts. All four choices permit an all-Direct placement.
+
+**⋯ → Methods & references** opens the sources for the current step. Before solving, the list reflects allowed geometries. After solving it follows the actual checks. The catalogue entry links to the submitted code. **All methods** includes software, file formats and related papers. The Bridge geometry uses [Yin et al.](https://arxiv.org/abs/2308.06428). The Tangled construction follows [Gehér, Crawford and Campbell](https://arxiv.org/abs/2307.10147). The optional [adaptive Flag-Bridge protocol](https://arxiv.org/abs/1909.07628) belongs to Extraction.
+
 ## From PCM through Encoding to Extraction
 
-Open **Encoding** with the selected PCM and placement. The product input is selected for compatibility with existing memory experiments. To test a physical encoder, select **Hardware-aware encoding** or a verified variant, adjust the shared noise settings, then choose **Build input**. Inspect **X memory** and **Z memory** separately or export **Encoding JSON**. The first preview includes the sites required by the placement. Additional flags allocated by the later schedule may increase the combined footprint. In **Analysis**, choose **Edit** next to Encoding to change the input while keeping a compatible schedule. A new noise setting or preparation clears the current LER and circuit distances.
+Open **Encoding** with the selected PCM and placement. New experiments use **Hardware-aware encoding**. Encoding gates, resets and idle errors count toward circuit distance and LER. Existing experiments keep their saved preparation. To change it, select a method and choose **Build input**. Inspect **X memory** and **Z memory** separately or export **Encoding JSON**. The first preview includes the sites required by the placement. Additional flags allocated by the later schedule may increase the combined footprint. In **Analysis**, choose **Edit** next to Encoding to change the input while keeping a compatible schedule. A new noise setting or preparation clears the current LER and circuit distances.
 
 Extraction starts with the method selected in PCM. Direct starts with Basic syndrome extraction and a joint three-round schedule. Bridge, Tangled and Mixed start with their respective CX schedules. You can still choose a compatible alternative.
 
@@ -86,7 +101,7 @@ node EasyQECC/studio/qasm.mjs circuit.json --memory Z --version 2 > memory-Z.qas
 
 ## Local distance
 
-**Encoding** displays `[[n, k, d]]` as soon as the PCM is available. The data count is n, the logical count is k = n − rank(H), and d is the code distance. A synthesized code reuses its exact Pauli search result. Built-in codes and the PCM library supply known distances. A custom PCM or saved placement gets a background check with [DistQLDPC2 at 2d3b2ac](./cc/NOTICE) when you enter Encoding. The UI keeps working during this check. A reported distance in an imported file or a requested minimum is never sufficient evidence.
+**Encoding** displays `[[n, k, d]]` as soon as the PCM is available. The data count is n, the logical count is k = n − rank(H), and d is the code distance. A synthesized code reuses its exact Pauli search result. Built-in codes and the PCM library supply known distances. A custom PCM or saved placement gets a background check with [DistQLDPC2 at 1984b74](./cc/NOTICE) when you enter Encoding. The UI keeps working during this check. A reported distance in an imported file or a requested minimum is never sufficient evidence.
 
 **Extraction → Plan circuit → Compute circuit distance** checks X memory and Z memory in separate WebAssembly workers. The circuit includes the input and final readout. Choose a noise model with positive fault rates in Encoding or Analysis. Expand **Stim files & solver details** to download both experiments or import results. **Analysis** shows a summary and a shortcut back to Extraction. You can estimate LER independently.
 
@@ -98,7 +113,7 @@ node EasyQECC/studio/qasm.mjs circuit.json --memory Z --version 2 > memory-Z.qas
 
 ### Adaptive Flag-Bridge
 
-On the 5 × 5 grid, select **Bridge** and synthesize the PCM. In Encoding, choose **Ideal encoded state** or keep the default. In Extraction, select **Flag-Bridge · adaptive → Plan circuit → Compute both metrics**. Both tests use the same noisy operations as a complete run of this protocol. This protocol always starts from an ideal encoded input and ends with ideal recovery for scoring. Older projects using the default Product state selection follow this same convention. Noisy preparation options are incompatible with the adaptive protocol.
+On the 5 × 5 grid, select **Bridge** and synthesize the PCM. In Encoding, choose **Ideal encoded state** and rebuild the input. In Extraction, select **Flag-Bridge · adaptive → Plan circuit → Compute both metrics**. Both tests use the same noisy operations as a complete run of this protocol. This protocol always starts from an ideal encoded input and ends with ideal recovery for scoring. Older projects using the Product state selection follow this same convention. Noisy preparation options are incompatible with the adaptive protocol.
 
 | Metric | What counts as failure | How Studio checks it |
 |---|---|---|
@@ -144,6 +159,10 @@ The display respects pure X and Z logical representatives. With two mixed sets a
 ### Hardware-aware encoding
 
 In **Encoding → Method**, choose **Hardware-aware encoding**, then **Build input**. The circuit appears automatically. On a phone, **View circuit** jumps past the settings. Select **X memory** or **Z memory** and scroll across the wires. Select a layer or move the slider. **Map & gates** shows the active sites and the matching operations, with optional noise. **Verify 1** and **Verify 2** jump to the enabled passes. Wire numbers match the zero-based Stim indices. R resets a wire to |0⟩ and M reads it in the Z basis.
+
+Open **Noiseless output** above the circuit to inspect the signed stabilizer and logical expectations. EasyQECC checks the Clifford gates, measurements and frame updates of each compiled preparation with noise removed. Each encoded input must give +1 on every check and on the selected logical observables. A zero expectation means +1 and −1 occur with equal probability. For example, nine data resets alone fix the four Z checks of the rotated surface code while leaving the four X checks random. Product state intentionally allows this boundary. Its first extraction round establishes a syndrome reference.
+
+Encoding JSON includes `noiseless` in file order. The `checks` array follows PCM rows and `logicals` follows raw Stim observable order. Deferred projection has no such results until its first round is available. The separate `input_state` estimate incorporates preparation errors and any verification acceptance condition.
 
 The product option shows its local preparation gates. The ideal reference shows gate order without routing or timing. **A.encoding.stim** and **B.encoding.stim** stop before the scheduled memory rounds. Use the full memory circuits for distance or logical error analysis.
 

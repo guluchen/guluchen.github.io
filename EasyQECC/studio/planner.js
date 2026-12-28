@@ -2,24 +2,17 @@ import { alignPlan } from "./align.js?v=align1";
 import { extractionCircuit } from "../basic-circuit.js?v=20261223-placement1";
 import { borisGraph, borisUnavailable, request } from "../boris-protocol.js?v=20261223-placement1";
 import { defaults } from "../memory-noise.js?v=20261223-placement1";
-import { kinds, pcmMethod, title } from "./pcm.js?v=mixed1";
+import { kinds, pcmMethod, title } from "./pcm.js?v=place1";
 import { flagEligibility, flagOrder } from "./flag-bridge.js?v=timing1";
 import { edgeKey } from "../hardware.js?v=20261223-placement1";
 
-export const papers = {
-  tree: { title:"QECC-Synth · A Layout Synthesizer for Quantum Error Correction Codes on Sparse Hardware Architectures",
-    author:"Yin et al.", url:"https://arxiv.org/abs/2308.06428" },
-  tangled: { title:"Tangling schedules eases hardware connectivity requirements for quantum error correction",
-    author:"Gehér, Crawford & Campbell", url:"https://arxiv.org/abs/2307.10147" },
-  bridge: { title:"Fault-tolerant quantum error correction on near-term quantum processors using flag and bridge qubits",
-    author:"Lao & Almudever", url:"https://arxiv.org/abs/1909.07628" },
-  bp: { title:"Decoding Across the Quantum LDPC Code Landscape", author:"Roffe et al.",
-    url:"https://arxiv.org/abs/2005.07016" },
-};
+export { papers } from "./papers.js?v=refs1";
 
 export function protocols({p, layout, pcmMethod:requested}) {
   const types = kinds(p);
   const tangled = types.includes("tangled");
+  // Keep the extraction plan format stable for exact replay of saved jobs.
+  // Displayed credits are selected by extractionReferences in papers.js.
   const tree = types.some(k => k !== "tangled");
   const method = pcmMethod(p,requested);
   const label = title(method);

@@ -100,6 +100,16 @@ export function assertPlacement(p, hw, request) {
     }
   }
   const limit=request?.max_shared_ancilla ?? (request?.distinct_ancilla ? 0 : null);
+  if (request?.place_method && (pcmMethod(p,request.place_method)!==request.place_method ||
+      routes.some(r => r.tree.length > (request.bridge_qubits ?? 0) || r.flags.length !== (request.flags_per_ancilla ?? 0)))) {
+    throw Error("Placement does not match the selected geometry, bridge budget or flag count.");
+  }
+  if (request?.mode==="place" && request.matrix==="custom" && typeof request.matrix_text==="string") {
+    const rows=request.matrix_text.split("\n").map(line=>line.split("#")[0].trim().toUpperCase().replace(/[_.]/g,"I")).filter(Boolean);
+    if (rows.length!==pcm.length || rows.some((row,i)=>row!==pcm[i])) {
+      throw Error("The placement changed the supplied Pauli matrix or its column order.");
+    }
+  }
   if (limit!=null && (!Number.isInteger(limit) || limit<0 || limit>255 || sharingUsage(p).peak>limit+1)) {
     throw Error("Placement exceeds the requested ancilla sharing limit.");
   }
@@ -159,9 +169,16 @@ export function assertPlacement(p, hw, request) {
 export function candidates(event, hw, knownDistance, request) {
   if (event.type === "error") throw Error(event.message);
   const list = event.synth?.witnesses ?? (event.layout ? [pointFromLayout(event.layout, knownDistance)] : []);
+  if (event.placement) {
+    const {n,k,d:catalog}=event.placement;
+    const d=catalog ?? knownDistance ?? null;
+    const t=d==null ? null : Math.floor((d-1)/2);
+    list.push({...event.placement,d,t,score:t==null ? null : k*t*t/n,
+      distance_check:catalog ? "catalog" : d ? "bundled" : "unknown"});
+  }
   return list.map(p => {
     assertPlacement(p, hw, request);
-    return { p, layout:event.layout ?? layoutFromPoint(p, hw), pcmMethod:pcmMethod(p,event.synth?.method) };
+    return { p, layout:event.layout ?? layoutFromPoint(p, hw), pcmMethod:pcmMethod(p,event.synth?.method ?? request?.place_method) };
   }).sort((a,b) => b.p.score-a.p.score || a.p.total_sites-b.p.total_sites);
 }
 

@@ -94,6 +94,9 @@ export function inputQasm(p,hw,file,memory,{version=3,full=false,preparation}={}
   const feedback=/^C[XYZ] rec\[/m.test(stim);
   const out=new Program(hw,p.data,version,feedback);
   const notes=[memory.name+" - file "+file.axis+", preparation "+preparation+"."];
+  if(preparation==="product") notes.push(full?
+    "Local initialization only. The first extraction round establishes the syndrome reference.":
+    "Local initialization only. No encoding or stabilizer projection. The output may be outside the code space.");
   if(preparation==="ideal") notes.push("Ideal reference preparation may use nonlocal gates.");
   const record=token=>{
     const m=/^rec\[-([1-9]\d*)\]$/.exec(token);
@@ -132,7 +135,7 @@ export function inputQasm(p,hw,file,memory,{version=3,full=false,preparation}={}
       notes.push("Logical "+(i+1)+" = "+terms.map(j=>"OBSERVABLE_INCLUDE("+j+")").join(" ^ "));
     }
   }
-  return out.finish(full?"Full memory circuit":"Input preparation only",notes);
+  return out.finish(full?"Full memory circuit":preparation==="product"?"Product state preparation":"Input preparation only",notes);
 }
 
 // Emit the layers as displayed, before the memory experiment translates

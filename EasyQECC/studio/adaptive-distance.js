@@ -5,7 +5,7 @@ import { buildFlagDecoder, flagOrder, idealExit } from "./flag-bridge.js?v=adapt
 import { fingerprint } from "./analysis.js?v=adaptive1";
 import { bit, parity } from "./readout.js";
 import { validateRates } from "./noise.js?v=timing1";
-import { circuitDistance } from "./distance.js?v=verify1";
+import { circuitDistance } from "./distance.js?v=cc1984b74";
 
 const axes="IXZY";
 const word=(x,n)=>Array.from({length:n},(_,j)=>axes[Number((x>>BigInt(2*j))&3n)]).join("");

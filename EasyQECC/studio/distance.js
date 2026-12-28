@@ -2,10 +2,10 @@
 import init,{ConnectedCluster} from "./cc/distqldpc2.js";
 import {bellProbe,cssMatrices,verifyCodeWord} from "./encoding.js";
 import {solverStim,faultLocations} from "./cc-stim.js";
-import {fingerprint} from "./analysis.js?v=verify1";
+import {fingerprint} from "./analysis.js?v=state1";
 
-export const build="2d3b2ac7391de98524fffe853da8e532555f7a0c";
-export const loadDistance=bytes=>bytes?init({module_or_path:bytes}):init();
+export const build="1984b74e6899ef722bfc06238e66b42207507143";
+export const loadDistance=bytes=>init({module_or_path:bytes ?? new URL("./cc/distqldpc2_bg.wasm?v=1984b74",import.meta.url)});
 const tool="DistQLDPC2 "+build.slice(0,7);
 function run(factory,{limitMs=600000,progress}={}) {
   if(!Number.isFinite(limitMs) || limitMs<0 || limitMs>600000) throw Error("Invalid CC time budget.");

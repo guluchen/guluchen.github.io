@@ -3,6 +3,7 @@ import { parseArgs } from "node:util";
 import { preparePlan, json } from "./cli-plan.mjs";
 import { noiseSettings } from "./cli-noise.mjs";
 import { prepareInputs } from "./analysis.js";
+import { savedPreparation } from "./project.js";
 
 const usage = [
   "node schedule.mjs placement.json [--align] [--solution 1] [--protocol ID] [--strategy ID]",
@@ -27,33 +28,32 @@ async function run() {
   if(values.help) return console.log(usage);
   if(positionals.length!==1) throw Error(usage);
   const record=json(positionals[0]);
-  const prep=record.report?.preparation??record.analysisPreparation;
+  const previous=savedPreparation(record);
   const fromInput=record.schema==="EasyQECC-encoding-v1";
-  const projection=!record.plan && prep==="projected"?record.projectionSchedule:null;
+  const projection=!record.plan && previous==="projected"?record.projectionSchedule:null;
   const protocol=values.protocol??projection?.protocol;
   const strategy=values.strategy??(protocol===projection?.protocol?projection?.strategy:undefined);
   const {hw,...circuit}=await preparePlan(record,{protocol,strategy,solution:values.solution,
     align:values.align??projection?.align,withHardware:true});
-  if(prep!=null) {
-    if(circuit.plan.id==="flag-bridge" && !["product","ideal"].includes(prep))
-      throw Error("Adaptive Flag-Bridge has its own ideal input. Select a fixed schedule for this encoder.");
-    const rates=noiseSettings({},record);
-    if(circuit.plan.id!=="flag-bridge") {
-      if(fromInput && prep!=="projected" && record.inputBoundary &&
-         record.inputBoundary!==(circuit.plan.id==="geher"?"geher":"routed"))
-        circuit.plan.inputBoundary=record.inputBoundary;
-      const preview=await prepareInputs(circuit.point,hw,rates,prep,circuit.plan);
-      // Deferred legacy inputs have no prefix to compare. A new choice of
-      // protocol, order or grouping regenerates its dependent projection.
-      const samePlan=projection && protocol===projection.protocol && strategy===projection.strategy &&
-        preview.projectionSchedule.align===projection.align;
-      if(fromInput && (prep!=="projected" || samePlan) && preview.encoders.some((e,i)=>
-          e.stim_sha256!==record.encoders?.[i]?.stim_sha256))
-        throw Error("The preparation changed. Regenerate the encoding for this placement and native gate set.");
-    }
-    circuit.analysisPreparation=circuit.plan.id==="flag-bridge"?"ideal":prep;
-    circuit.analysisNoise=rates;
+  const prep=previous??(circuit.plan.id==="flag-bridge"?"ideal":"hardware");
+  if(circuit.plan.id==="flag-bridge" && !["product","ideal"].includes(prep))
+    throw Error("Adaptive Flag-Bridge has its own ideal input. Select a fixed schedule for this encoder.");
+  const rates=noiseSettings({},record);
+  if(circuit.plan.id!=="flag-bridge") {
+    if(fromInput && prep!=="projected" && record.inputBoundary &&
+       record.inputBoundary!==(circuit.plan.id==="geher"?"geher":"routed"))
+      circuit.plan.inputBoundary=record.inputBoundary;
+    const preview=await prepareInputs(circuit.point,hw,rates,prep,circuit.plan);
+    // Deferred legacy inputs have no prefix to compare. A new choice of
+    // protocol, order or grouping regenerates its dependent projection.
+    const samePlan=projection && protocol===projection.protocol && strategy===projection.strategy &&
+      preview.projectionSchedule.align===projection.align;
+    if(fromInput && (prep!=="projected" || samePlan) && preview.encoders.some((e,i)=>
+        e.stim_sha256!==record.encoders?.[i]?.stim_sha256))
+      throw Error("The preparation changed. Regenerate the encoding for this placement and native gate set.");
   }
+  circuit.analysisPreparation=circuit.plan.id==="flag-bridge"?"ideal":prep;
+  circuit.analysisNoise=rates;
   const a=circuit.plan.alignment;
   if(a) {
     const b=a.before,c=a.after;

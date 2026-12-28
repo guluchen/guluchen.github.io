@@ -1,4 +1,14 @@
-import { assertPlacement, layoutFromPoint, pcmMethod, routeSites } from "./pcm.js?v=align2";
+import { assertPlacement, layoutFromPoint, pcmMethod, routeSites } from "./pcm.js?v=place1";
+
+// A bare placement starts a new experiment. Legacy memory reports omitted
+// the product method, and adaptive Flag-Bridge has its own ideal boundary.
+export function savedPreparation(record) {
+  const explicit=record.report?.preparation??record.analysisPreparation??
+    (record.schema==="EasyQECC-encoding-v1"?record.preparation:null);
+  if(explicit!=null) return explicit;
+  if(record.plan?.id==="flag-bridge") return "ideal";
+  return record.plan || record.report || record.history ? "product" : null;
+}
 
 // A saved experiment can be read as a *placement*. Never treat imported
 // gates, LER samples, distances or decoder output as fresh measurements.
@@ -40,7 +50,7 @@ export async function importPlacement(data, graphs, parse, signal) {
   const hw=await parse(source.id,source.el,signal);
   const vertices=data.hardware?.vertices ?? data.vertices;
   if (JSON.stringify(vertices)!==JSON.stringify(hw.ids)) throw Error("The vertex order differs from the saved graph.");
-  const method=data.request?.synth?.method ?? data.pcmMethod ?? data.method;
+  const method=data.request?.synth?.method ?? data.request?.place_method ?? data.pcmMethod ?? data.method;
   const methods=Array.isArray(data.methods) && data.methods.length===raw.length ? data.methods : [];
   const list=raw.map((p,i)=>checked(p,hw,methods[i] ?? method,data.request ?? data.options)).sort((a,b)=>b.p.score-a.p.score);
   return {hw,label:source.label,list};

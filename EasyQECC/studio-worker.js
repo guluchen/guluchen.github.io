@@ -7,7 +7,7 @@ import init, {
   runSolve,
   cancelSolve,
   parseGraphEl,
-} from "./studio/pkg/easyqecc_wasm.js?v=sharing1";
+} from "./studio/pkg/easyqecc_wasm.js?v=place1";
 
 /** From `worker.js?v=…` so the wasm binary URL can be cache-busted with the page. */
 const ASSET_V = new URL(import.meta.url).searchParams.get("v") || "0";
@@ -186,7 +186,7 @@ self.onmessage = async (ev) => {
       // The full QEC Challenge catalogue is distributed with the Pages site.
       // Bundled IDs and pasted matrices always use the Rust placement path.
       if (req.mode === "place" && (req.matrix === "qecchallenge:auto" ||
-          (req.bridge_qubits && req.matrix === "9-3-3" && !req.matrix_text))) {
+          (req.bridge_qubits && req.place_method !== "mixed" && req.matrix === "9-3-3" && !req.matrix_text))) {
         if (req.max_shared_ancilla!=null) {
           const limit=req.max_shared_ancilla;
           if (!Number.isInteger(limit) || limit<0 || limit>255 ||
@@ -195,7 +195,7 @@ self.onmessage = async (ev) => {
           }
           req.distinct_ancilla=limit===0;
         }
-        const { findBestPcm } = await import("./auto-pcm.js?v=sharing1");
+        const { findBestPcm } = await import("./auto-pcm.js?v=place1");
         const graph = JSON.parse(parseGraphEl(req.graph, req.el));
         const result = await findBestPcm(graph, req, {
           assetVersion: ASSET_V,
@@ -226,7 +226,13 @@ self.onmessage = async (ev) => {
           if (!pcm.ok) throw new Error("Could not load the [[9,3,3]] PCM.");
           req.matrix_text = await pcm.text();
         }
-        runBrowserSolve(req, report);
+        runBrowserSolve(req, event => {
+          if(req.mode==="place" && req.matrix==="9-3-3" && event.status==="found") {
+            event.params={...event.params,matrix:req.matrix,
+              attribution:req.matrix_text?.match(/^# QEC Challenge attribution (.+)$/m)?.[1]};
+          }
+          report(event);
+        });
       }
       self.postMessage({ type: "solveDone" });
       return;

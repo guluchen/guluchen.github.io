@@ -1,7 +1,8 @@
 DistQLDPC2, Copyright (C) 2026 Yu-Fang Chen.
-Rust solver revision 2d3b2ac7391de98524fffe853da8e532555f7a0c.
-https://github.com/guluchen/DistQLDPC2/tree/2d3b2ac7391de98524fffe853da8e532555f7a0c
+Rust solver revision 1984b74e6899ef722bfc06238e66b42207507143.
+https://github.com/guluchen/DistQLDPC2/tree/1984b74e6899ef722bfc06238e66b42207507143
 The standalone distance module, including its EasyQECC Rust bindings,
 is distributed under GPL-3.0-or-later without warranty. See COPYING.
 Rebuild with scripts/build_studio_cc.sh and crates/easyqecc-distance-wasm.
+Matching source https://guluchen.github.io/EasyQECC/studio/cc/source-1984b74.zip
 The main SAT solver is a separate WebAssembly module.

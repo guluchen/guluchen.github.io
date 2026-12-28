@@ -50,13 +50,16 @@ export async function findBridgePcm(graph, req, { assetVersion, createSolver, re
       " · Higher-ranked candidates remain undecided. Optimality is not proven.");
     return { ...done("found", message), layout, params: {
       matrix: code.id, auto_pcm: auto, bridge_qubits: extra, proven_best: auto && proven,
+      attribution: cache.get(code.id)?.attribution,
     } };
   }
 
   async function load(code) {
     if (!cache.has(code.id)) {
       const text = await (await asset("pcm/matrices/" + encodeURIComponent(code.id) + ".pcm")).text();
-      cache.set(code.id, readMatrix(text, auto ? code : null));
+      const pcm = readMatrix(text, auto ? code : null);
+      pcm.attribution = text.match(/^# QEC Challenge attribution (.+)$/m)?.[1];
+      cache.set(code.id, pcm);
     }
     return cache.get(code.id);
   }

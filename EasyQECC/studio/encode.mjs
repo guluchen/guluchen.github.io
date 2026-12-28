@@ -6,17 +6,20 @@ import { parseArgs } from "node:util";
 import { preparePlan, json } from "./cli-plan.mjs";
 import { noiseSettings } from "./cli-noise.mjs";
 import { circuitFiles, encodingStim, prepareInputs } from "./analysis.js";
+import { savedPreparation } from "./project.js";
 
 const usage=[
   "node encode.mjs placement.json [--solution 1] [--model sd6|si1000|custom|noiseless] [--p 0.001]",
   "  [--preparation product|ideal|projected|hardware|verified-once|verified] [--geher]",
   "  [--noise settings.json] [--preview] [--export-dir DIR] > encoding.json",
-  "The default is hardware. Feed encoding.json to schedule.mjs. --geher selects the",
+  "New placements default to hardware. Saved inputs retain their method unless overridden.",
+  "Feed encoding.json to schedule.mjs. --geher selects the",
   "paper CZ boundary for Custom or Noiseless before the Gehér extraction schedule.",
   "Verified inputs check known +1 logical values once or twice and accept all-zero",
   "verifier readouts. Estimates are per attempt.",
   "Projected uses the saved first round. With a placement, --preview or --export-dir",
   "builds a provisional round. Without either option the round is deferred to scheduling.",
+  "noiseless lists the signed stabilizer and raw logical expectations for each compiled input.",
   "input_state estimates the state before correction, conditioned on acceptance.",
   "This diagnostic is null above 18 combined verification, check and logical bits.",
   "--export-dir writes A.encoding.stim and B.encoding.stim for compiled inputs.",
@@ -32,8 +35,7 @@ async function run() {
   if(o.help) return console.log(usage);
   if(positionals.length!==1) throw Error(usage);
   const record=json(positionals[0]);
-  const previous=record.report?.preparation??record.analysisPreparation;
-  const preparation=o.preparation??(record.schema==="EasyQECC-encoding-v1" || previous==="projected"?previous:"hardware");
+  const preparation=o.preparation??savedPreparation(record)??"hardware";
   if(o.preview && preparation!=="projected") throw Error("--preview applies to projected preparation only.");
   const saved=record.plan && o.solution==null && !o.geher;
   const preview=!saved && preparation==="projected" && (o.preview || o["export-dir"] || record.projectionSchedule);

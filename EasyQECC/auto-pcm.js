@@ -113,10 +113,11 @@ export async function findBestPcm(graph, request, { assetVersion, solve, report,
       || graph.placement_degrees.length !== graph.n_vertices) {
     throw new Error("The browser solver did not supply placement degrees. Reload the demo.");
   }
-  if (request.bridge_qubits) {
+  const routed = request.place_method === "tangled" || request.place_method === "mixed";
+  if (request.bridge_qubits && !routed) {
     // A shared connected group need not satisfy the direct-center degree,
     // Tanner planarity, or pairwise common-neighbor bounds.
-    const { findBridgePcm } = await import("./bridge-auto.js?v=sharing1");
+    const { findBridgePcm } = await import("./bridge-auto.js?v=place1");
     return findBridgePcm(graph, request, {
       assetVersion, report, createSolver, auto: request.matrix === AUTO_PCM,
       planar: await hasPrecomputedPlanarity(request),
@@ -124,10 +125,12 @@ export async function findBestPcm(graph, request, { assetVersion, solve, report,
   }
   const maximum = Math.max(0, ...graph.placement_degrees);
   const flags = request.flags_per_ancilla || 0;
-  const maxCheckWeight = Math.max(0, maximum - flags);
+  const routes = routed ? await import("./studio/place-index.js?v=place1") : null;
+  const limits = routes?.routeLimits(graph, request);
+  const maxCheckWeight = routed ? Math.max(...limits) : Math.max(0, maximum - flags);
   const indexName = placementIndex(maxCheckWeight);
   if (!indexName) {
-    return done("none", `Maximum degree ${maximum} with ${flags} flags per ancilla allows check weight at most ${maxCheckWeight}. The catalog starts at weight 4.`);
+    return done("none", `Maximum degree ${maximum} with ${flags} flags per ancilla allows check weight at most ${maxCheckWeight} with this geometry. The catalog starts at weight 4.`);
   }
 
   const controller = new AbortController();
@@ -137,7 +140,7 @@ export async function findBestPcm(graph, request, { assetVersion, solve, report,
   const pool = {
     "weight-4": "weight 4",
     "weight-4-5": "weights 4 and 5",
-    "weight-4-6": "weights 4 and 6",
+    "weight-4-6": routed ? "weights 4 to 6" : "weights 4 and 6",
   }[indexName];
   let pending = null;
 
@@ -156,12 +159,19 @@ export async function findBestPcm(graph, request, { assetVersion, solve, report,
   }
 
   try {
-    const planar = await hasPrecomputedPlanarity(request);
+    const planar = !routed && await hasPrecomputedPlanarity(request);
     const variant = planar ? `${indexName}-planar` : indexName;
     const index = await (await asset(`place-${variant}.json`)).json();
-    const degreeEligible = eligibleMatrices(index, graph, request);
-    const candidates = filterBySharedNeighbors(degreeEligible, graph, request);
-    const skipped = degreeEligible.length - candidates.length;
+    let candidates, skipped = 0;
+    if (routed) {
+      const indexes = [index];
+      if (maxCheckWeight >= 6) indexes.push(await (await asset("place-weight-4-5.json")).json());
+      candidates = routes.rankedRoutes(indexes, graph, request, limits);
+    } else {
+      const degreeEligible = eligibleMatrices(index, graph, request);
+      candidates = filterBySharedNeighbors(degreeEligible, graph, request);
+      skipped = degreeEligible.length - candidates.length;
+    }
     const minimums = `k ≥ ${request.auto_k_min ?? 1}, d ≥ ${request.auto_d_min ?? 1}`;
     report({ type: "status", message: `Auto PCM · max degree ${maximum} · ${pool} · ${minimums} · ${candidates.length} eligible` });
     if (planar) report({ type: "status", message: "Planar hardware · using the precomputed planar PCM index." });
@@ -195,9 +205,11 @@ export async function findBestPcm(graph, request, { assetVersion, solve, report,
       if (result?.type === "done" && result.status === "found") {
         return {
           ...result,
-          layout: { ...result.layout, catalog_distance: code.d },
+          ...(routed ? { placement: { ...result.placement, d: code.d } }
+                     : { layout: { ...result.layout, catalog_distance: code.d } }),
           message: `Best placeable PCM · ${code.id} [[${code.n},${code.k},${code.d}]] · weight ${code.weight} · kd²/n ${score}`,
-          params: { ...result.params, matrix: code.id, auto_pcm: true },
+          params: { ...result.params, matrix: code.id, auto_pcm: true,
+            attribution: matrixText.match(/^# QEC Challenge attribution (.+)$/m)?.[1] },
         };
       }
       return result || { type: "error", message: `Placement status unavailable for ${code.id}.` };

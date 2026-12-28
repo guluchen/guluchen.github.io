@@ -1,6 +1,6 @@
 import { alignPlan } from "./align.js?v=align1";
 import { chooseReadout } from "./readout.js?v=verify1";
-import { runMemory, circuitFiles, prepareInputs } from "./analysis.js?v=projection1";
+import { runMemory, circuitFiles, prepareInputs } from "./analysis.js?v=state1";
 
 self.onmessage = async ({data}) => {
   const {type,p,plan,settings} = data;
@@ -12,12 +12,12 @@ self.onmessage = async ({data}) => {
       p,data.hw,settings.noise,settings.preparation,plan)});
     if (type === "files") return self.postMessage({report:await circuitFiles(p,plan,settings.noise,settings.preparation)});
     if (type === "cc-code" || type === "cc-circuit" || type === "cc-adaptive") {
-      const {loadDistance,codeDistance,circuitDistance}=await import("./distance.js?v=verify1");
+      const {loadDistance,codeDistance,circuitDistance}=await import("./distance.js?v=cc1984b74");
       await loadDistance();
       const progress=({lower_bound,upper_bound,metric})=>
         self.postMessage({type:"event",event:{type:"bounds",metric,lower_bound,upper_bound}});
       if(type==="cc-adaptive") {
-        const {adaptiveExperiment,adaptiveDistances}=await import("./adaptive-distance.js?v=adaptive1");
+        const {adaptiveExperiment,adaptiveDistances}=await import("./adaptive-distance.js?v=cc1984b74");
         const exp=await adaptiveExperiment(p,plan,settings.noise,data.hw);
         const result=await adaptiveDistances(exp,{progress});
         return self.postMessage({report:{result,stim:exp.file.stim}});
