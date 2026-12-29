@@ -1,7 +1,7 @@
 import { workerTask } from "../worker-task.js?v=20261223-placement1";
 import { setupNoiseForm, formNoise, updateNoiseForm, restoreNoise, resetCustom } from "./noise-form.js?v=curve1";
 import { scientific } from "./probability.js?v=curve1";
-import { sweepValues, atProbability, matchingEstimates, curveData, curveCSV } from "./ler-curve.js?v=rate1";
+import { sweepValues, atProbability, matchingEstimates, curveData, curveCSV } from "./ler-curve.js?v=near1";
 import { lerPlot } from "./ler-plot.js?v=rate1";
 import { kinds, title, codeLabel, methods, candidates, graphInfo, noResult } from "./pcm.js?v=place1";
 import { routeLimits } from "./place-index.js?v=range1";
@@ -667,7 +667,8 @@ function restore(row) {
   $("lerPanel").scrollIntoView({block:"nearest"});
 }
 function sweepGrid(noise) {
-  return sweepValues(noise,Number($("sweepCount").value));
+  const selected=$("sweepCount").value;
+  return sweepValues(noise,selected==="near" ? selected : Number(selected));
 }
 function refreshCurve() {
   const preset=["sd6","si1000"].includes($("noiseModel").value);
@@ -685,9 +686,14 @@ function refreshCurve() {
   $("runSweep").disabled=!grid;
   const rows=matchingEstimates(history,s);
   if(grid) {
+    const near=$("sweepCount").value==="near";
+    // Keep the full history for resuming and for the wider view. Distant
+    // points would put multiple 1% steps on the same pixel of the plot.
+    if(near) for(const p of rows.keys()) if(!grid.includes(p)) rows.delete(p);
     const cached=grid.filter(p=>rows.has(p)).length;
     $("sweepRange").textContent=scientific(grid[0])+" – "+scientific(grid.at(-1))+
-      ". Same budget per point."+(cached?" "+cached+" of "+grid.length+" saved.":"");
+      (near?". Showing this grid only. Each step is 1% of the selected p.":".")+
+      " Same budget per point."+(cached?" "+cached+" of "+grid.length+" saved.":"");
   }
   curve.render(curveData(rows,memories,plan),s?.noise.p,plan.name);
 }
@@ -739,7 +745,8 @@ function project(full) {
     ...(proof && !proof.error?{verifiedCode:proof}:{}),
     ...(full ? {plan,probes,history,distances,analysisPreparation:preparation()} : {}),
     ...(full && !plan && prepared?.projectionSchedule?{projectionSchedule:prepared.projectionSchedule}:{}),
-    ...(full && step===4 && !$("curvePanel").hidden && curve.data()?{curve:curve.data()}:{})};
+    ...(full && step===4 && !$("curvePanel").hidden?{
+      sweepGrid:$("sweepCount").value,...(curve.data()?{curve:curve.data()}:{})}:{})};
 }
 function fileStem() { return "easyqecc-"+basename(hardware.graph.id); }
 function saveProject() {
@@ -1180,6 +1187,7 @@ function openPlacement(text) {
       catch { message+=" Invalid noise settings were ignored."; }
     }
     const sampling=data.report??data.sampling;
+    if(["3","5","9","near"].includes(data.sweepGrid)) $("sweepCount").value=data.sweepGrid;
     if(sampling) {
       // A fresh tab otherwise replaces the chosen decoder with BP and the
       // sampling budget with 10k. Importing a file never starts sampling.
