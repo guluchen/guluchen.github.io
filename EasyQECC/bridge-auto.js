@@ -1,6 +1,7 @@
 import {
   hardware, readMatrix, bridgeBounds, fitsBridgeBudget, bridgeSatSearch, compactLayout, searchGroups, bridgeTimeout,
 } from "./bridge-placement.js?v=resume1";
+import { capacityProblem } from "./studio/place-index.js?v=budget1";
 import { bridgeProgram, profileLayout } from "./bridge-profile.js?v=sharing1";
 import { extendedIndexes, matrixReader, placementIndexRows } from "./extended-pcm.js?v=grid20";
 
@@ -29,6 +30,7 @@ export async function findBridgePcm(graph, req, { assetVersion, createSolver, re
   const duration = (req.timeout_secs > 0 ? req.timeout_secs : 90) * 1000;
   const deadline = performance.now() + duration;
   const hw = hardware(graph, req.el);
+  const capacity = { N:hw.N, degree:Math.max(0,...hw.adj.map(row=>row.length)) };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), duration);
   const cache = new Map();
@@ -164,6 +166,13 @@ export async function findBridgePcm(graph, req, { assetVersion, createSolver, re
           : "Trying " + code.id) });
         const pcm = await load(code);
         if (performance.now() >= deadline) return result(false);
+        if (auto && req.place_method) {
+          const problem = capacityProblem(pcm.rows.join("\n"), capacity);
+          if (problem) {
+            status(code.id+" skipped · "+problem);
+            continue;
+          }
+        }
         const quick = await shortcut(code, pcm);
         const until = pending.length === 1 ? deadline : Math.min(deadline, performance.now() + slice);
         // Sparse chips have few possible groups, often much faster to
