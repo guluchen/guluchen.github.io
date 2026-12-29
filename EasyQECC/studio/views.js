@@ -2,7 +2,7 @@ import { $, button, el, icon, metric, note, number, pill, rate, show } from "./u
 import { flippedLogicals, targetState } from "./memory-bases.js?v=wires1";
 import { drawTrace } from "./circuit-trace.js?v=wires1";
 import { codeLabel, kinds, title, sharingUsage } from "./pcm.js?v=place1";
-import { decoders, zeroFailureSamples } from "./decode.js?v=rate1";
+import { decoders, zeroFailureSamples } from "./decode.js?v=wide1";
 import { papers } from "./papers.js?v=shared1";
 import { labels, nativeGate } from "./noise.js?v=enc1";
 import { DATA_EXIT } from "./adaptive-io.js?v=shared1";
