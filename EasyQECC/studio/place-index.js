@@ -3,6 +3,48 @@
 // be applied to this catalogue. These are necessary conditions only.
 import { hardware } from "../hardware.js?v=20261223-placement1";
 
+// Necessary for a fixed placement, even with unlimited reuse between checks.
+// A connected component of h helpers spends at least 2(h-1) contacts on its
+// internal edges. It can touch at most 2+(degree-2)h different data qubits.
+// Merge components that touch two common data: subtracting those two keeps
+// the bound additive. Thus a Tangled pair, and then any checks linked by
+// two shared data, lie in one merged component. Give it ALL non-data sites
+// and count every optional coupler, so flags and routing cannot make us
+// reject a valid placement. Single shared data do not justify a merge.
+export function capacityProblem(text, {N, degree}) {
+  if (degree < 2 || !Number.isSafeInteger(degree) || !Number.isSafeInteger(N)) return null;
+  const rows=text.split("\n").map(s=>s.split("#")[0].trim().toUpperCase().replace(/[_.]/g,"I")).filter(Boolean);
+  const n=rows[0]?.length;
+  const free=N-n, limit=2+(degree-2)*free;
+  if (!n || free<1 || n<=limit || n>256 || rows.length>256 ||
+      rows.some(s=>s.length!==n || !/^[IXYZ]+$/.test(s) || !/[XYZ]/.test(s))) return null;
+  const remaining=new Set(rows.map(s=>BigInt("0b"+s.replace(/I/g,"0").replace(/[XYZ]/g,"1"))));
+  while (remaining.size) {
+    const first=remaining.values().next().value;
+    remaining.delete(first);
+    const queue=[first];
+    let data=0n;
+    while (queue.length) {
+      const row=queue.pop();
+      data|=row;
+      for (const next of remaining) {
+        const shared=row & next;
+        if (shared & (shared-1n)) {
+          queue.push(next);
+          remaining.delete(next);
+        }
+      }
+    }
+    const count=data.toString(2).replace(/0/g,"").length;
+    if (count>limit) {
+      const need=degree>2 ? " At least "+Math.ceil((count-2)/(degree-2))+" helper sites are needed." : "";
+      return "No placement fits. These checks cover "+count+" data qubits. On this degree-"+degree+
+        " graph, the "+free+" remaining sites can reach at most "+limit+" of them, even with reuse."+need;
+    }
+  }
+  return null;
+}
+
 // Entry i bounds one row using i helper sites. The union includes optional
 // couplers. SAT must still choose a compatible activation for the whole PCM.
 export function routeLimits(graph, request, stopAt = Infinity) {

@@ -4,7 +4,7 @@ import { scientific } from "./probability.js?v=curve1";
 import { sweepValues, atProbability, matchingEstimates, curveData, curveCSV } from "./ler-curve.js?v=near1";
 import { lerPlot } from "./ler-plot.js?v=rate1";
 import { kinds, title, codeLabel, methods, candidates, graphInfo, noResult } from "./pcm.js?v=place1";
-import { routeLimits } from "./place-index.js?v=range1";
+import { capacityProblem, routeLimits } from "./place-index.js?v=budget1";
 import { makePlan, protocols, verifyAlignment } from "./planner.js?v=shared1";
 import { openReferences } from "./references.js?v=refs1";
 import { catalogSource, extractionReferences } from "./papers.js?v=shared1";
@@ -22,7 +22,7 @@ import { importPlacement, savedPreparation } from "./project.js?v=shared1";
 import { sizeRange, rangeProblem, searchSizes, attemptLabels, solverAttempt, searchDefaults } from "./size-search.js?v=grid20";
 
 const site=document.documentElement.dataset, catalogue=site.catalog==="true";
-const solveURL=new URL("../"+site.worker+"?v=resume1",import.meta.url);
+const solveURL=new URL("../"+site.worker+"?v=budget1",import.meta.url);
 const analysisURL=new URL("./analysis-worker.js?v=wide1",import.meta.url);
 const forms=["","synthesis","encoding","extraction","analysis"];
 const titles=["","PCM & placement","Encoding","Syndrome extraction","Analysis"];
@@ -486,6 +486,10 @@ function searchRequest() {
 function solve() {
   let request;
   try {request=searchRequest();} catch(e){error(e);return;}
+  if(request.matrix_text) {
+    const problem=capacityProblem(request.matrix_text,hardware);
+    if(problem) {error(Error(problem));return;}
+  }
   return job(request.mode==="synth" ? "Solving PCM and placement" : "Placing checks",async(signal,update) => {
     const sweepMode=increasing();
     const attempt=solverAttempt(solveURL,{sweepMode,signal,update});

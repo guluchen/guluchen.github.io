@@ -120,7 +120,7 @@ export async function findBestPcm(graph, request, { assetVersion, solve, report,
   if (request.bridge_qubits && !routed) {
     // A shared connected group need not satisfy the direct-center degree,
     // Tanner planarity, or pairwise common-neighbor bounds.
-    const { findBridgePcm } = await import("./bridge-auto.js?v=resume1");
+    const { findBridgePcm } = await import("./bridge-auto.js?v=budget1");
     return findBridgePcm(graph, request, {
       assetVersion, report, createSolver, auto: request.matrix === AUTO_PCM,
       planar: await hasPrecomputedPlanarity(request),
@@ -128,8 +128,8 @@ export async function findBestPcm(graph, request, { assetVersion, solve, report,
   }
   const maximum = Math.max(0, ...graph.placement_degrees);
   const flags = request.flags_per_ancilla || 0;
-  const routes = routed ? await import("./studio/place-index.js?v=range1") : null;
-  const limits = routes?.routeLimits(graph, request, 32);
+  const routes = request.place_method ? await import("./studio/place-index.js?v=budget1") : null;
+  const limits = routed ? routes.routeLimits(graph, request, 32) : null;
   const maxN = Math.min(graph.n_vertices - 1 - flags, request.auto_n_max ?? Infinity);
   const maxCheckWeight = Math.max(0, Math.min(routed ? Math.max(...limits) : maximum - flags,
     request.auto_weight_max ?? Infinity, maxN, routed ? 32 : 6));
@@ -191,6 +191,11 @@ export async function findBestPcm(graph, request, { assetVersion, solve, report,
       const score = (code.k * code.d ** 2 / code.n).toFixed(3);
       report({ type: "attempt", message: `Trying ${i + 1}/${candidates.length} · ${code.id} [[${code.n},${code.k},${code.d}]] · kd²/n ${score}` });
       const matrixText = await readText(code);
+      const problem = routes?.capacityProblem(matrixText, {N:graph.n_vertices,degree:maximum});
+      if (problem) {
+        report({ type: "status", message: code.id+" skipped · "+problem });
+        continue;
+      }
       const remaining = deadline - performance.now();
       if (remaining <= 0) return timedOut();
       const result = solve({
