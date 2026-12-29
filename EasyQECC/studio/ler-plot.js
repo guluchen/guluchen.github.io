@@ -1,12 +1,24 @@
 import { $, el, svg, show, number } from "./ui.js";
-import { scientific, powerOfTen, intervalText } from "./probability.js?v=curve1";
+import { scientific, powerOfTen } from "./probability.js?v=curve1";
+import { gateLabel, gateSummary, intervalLabel } from "./ler-curve.js?v=rate1";
+import { physicalRates } from "./noise.js?v=curve1";
+
+const referenceColor="#cab5ff";
+const reference=(x1,y1,x2,y2)=>svg("line",{x1,y1,x2,y2,stroke:referenceColor,"stroke-width":1.8,
+  "stroke-dasharray":"6 4","data-reference":"single-qubit"});
 
 const color=series=>series==="Z" ? "#ffbb78" : "#58dbcb";
 const hasLimit=curve=>curve.points.some(p=>p.runs.some(r=>r.rate===0));
 const hasGap=curve=>curve.points.some(p=>p.runs.some(r=>!r.scored));
 const axisLabel=v=>v===0?"1":powerOfTen(v);
-const xLabel=p=>p.toExponential().startsWith("1e")?axisLabel(Math.round(Math.log10(p))):scientific(p,3);
+const xLabel=p=>p.toExponential().startsWith("1e")?axisLabel(Math.round(Math.log10(p))):scientific(p,6);
 const pointValue=r=>r.rate===0?r.interval?.[1]:r.rate;
+
+function referenceIcon() {
+  const glyph=svg("svg",{width:24,height:18,"aria-hidden":"true"});
+  glyph.append(reference(0,9,24,9));
+  return glyph;
+}
 
 function mark(series,x,y,upper=false,overlap=false) {
   // Nested outlines keep coincident X and Z observations visible without
@@ -40,6 +52,7 @@ function draw(curve,width,metadata) {
       root.append(mark(r.series,x,79),label(x+13,84,r.name,{fill:color(r.series)}));
       x+=130;
     }
+    root.append(reference(x-6,79,x+22,79),label(x+30,84,gateLabel(curve.model),{fill:referenceColor}));
     root.append(label(24,height-16,"End of protocol · 95% Wilson intervals"+
       (hasLimit(curve)?" · ▽ Zero failures at the 95% upper limit":"")+
       (hasGap(curve)?" · Gaps where no inputs passed":"")));
@@ -47,13 +60,16 @@ function draw(curve,width,metadata) {
   const low=Math.log10(points[0].p), high=Math.log10(points.at(-1).p);
   const xValues=points.map(({p})=>low===high?(left+right)/2:left+(right-left)*(Math.log10(p)-low)/(high-low));
   const positive=points.flatMap(p=>p.runs.flatMap(r=>[r.rate,...(r.interval??[])])).filter(v=>v>0);
-  const hi=positive.length?Math.ceil(Math.log10(Math.max(...positive))):0;
-  const lo=positive.length?Math.min(hi-1,Math.floor(Math.log10(Math.min(...positive)))):-2;
+  const rates=points.map(({p})=>physicalRates(curve.model,p).single_qubit);
+  const domain=positive.concat(rates.filter(r=>r>0));
+  const hi=domain.length?Math.ceil(Math.log10(Math.max(...domain))):0;
+  const lo=domain.length?Math.min(hi-1,Math.floor(Math.log10(Math.min(...domain)))):-2;
   const y=v=>bottom-(Math.log10(v)-lo)*(bottom-top)/(hi-lo);
   root.append(svg("rect",{x:left,y:top,width:right-left,height:bottom-top,fill:"#101a22"}),
     label(left,top-12,"LER",{"font-weight":600,fill:"#e8eef2"}),
     label((right+left)/2,bottom+49,"Physical error probability p",{"text-anchor":"middle",fill:"#e8eef2"}));
-  for(let i=lo;i<=hi;i++) {
+  const spacing=Math.max(1,Math.ceil((hi-lo)*19/(bottom-top)));
+  for(let i=lo;i<=hi;i+=spacing) {
     const yi=y(10**i);
     root.append(line(left,yi,right,yi),label(left-10,yi+4,axisLabel(i),{"text-anchor":"end"}));
   }
@@ -62,12 +78,16 @@ function draw(curve,width,metadata) {
   for(const [i,x] of xValues.entries()) {
     const first=i===0, last=i===points.length-1;
     root.append(line(x,top,x,bottom,"#31434f",{"stroke-dasharray":"3 4"}));
-    if(first || last || x-previous>(small?60:74) && right-x>(small?60:74)) {
+    if(first || last || x-previous>(small?91:111) && right-x>(small?91:111)) {
       const text=xLabel(points[i].p);
       const pad=text.length*(small?3.3:4);
       root.append(label(Math.max(pad,Math.min(width-pad,x)),bottom+21,text,{"text-anchor":"middle"}));
       previous=x;
     }
+  }
+  if(positive.length && rates.every(r=>r>0)) {
+    const x=xValues[0], single=points.length===1;
+    root.append(reference(single?x-25:x,y(rates[0]),single?x+25:xValues.at(-1),y(rates.at(-1))));
   }
   const guide=line(0,top,0,bottom,"#a4c0d2",{"stroke-dasharray":"4 3","stroke-width":1.5});
   if(!exporting) root.append(guide);
@@ -112,7 +132,8 @@ export function lerPlot() {
     chart.guide.setAttribute("x2",x);
     const title="p = "+scientific(p,8);
     plot.setAttribute("aria-valuenow",i+1);
-    plot.setAttribute("aria-valuetext",[title,...runs.map(r=>r.name+" "+(r.scored?scientific(r.rate):"no accepted shots"))].join(", "));
+    const comparison=gateSummary(runs,physicalRates(curve.model,p));
+    plot.setAttribute("aria-valuetext",[title,...runs.map(r=>r.name+" "+(r.scored?scientific(r.rate):"no accepted shots")),comparison].join(", "));
     const parts=runs.map(r=>{
       const name=el("span","",r.name);
       name.style.color=color(r.series);
@@ -120,7 +141,7 @@ export function lerPlot() {
       const unit=curve.boundary==="ideal_recovery"?"trial":curve.preparation.startsWith("verified")?"accepted input":"shot";
       if(r.scored) row.append(el("small","",number(r.failures)+(r.failures===1?" failure / ":" failures / ")+
         number(r.scored)+" "+unit+(r.scored===1?"":"s")),
-        el("small","","95% CI  "+intervalText({...r,shots:r.scored})));
+        el("small","",intervalLabel({...r,shots:r.scored})));
       else row.append(el("small","","No accepted inputs"));
       if(curve.adaptive) {
         row.append(el("small","","Second sweep in "+number(r.triggered)+" of "+number(r.scored)+" trials"));
@@ -128,7 +149,7 @@ export function lerPlot() {
       }
       return row;
     });
-    $("curveReadout").replaceChildren(el("strong","",title),...parts);
+    $("curveReadout").replaceChildren(el("strong","",title),...parts,el("div","gate-comparison",comparison));
   }
   function paint() {
     if(!curve || !plot.clientWidth) return;
@@ -188,12 +209,12 @@ export function lerPlot() {
       const glyph=svg("svg",{width:18,height:18,"aria-hidden":"true"});
       glyph.append(mark(r.series,9,9));
       return el("span","",glyph,r.name);
-    }),el("span","",points.length===1?"1 point":points.length+" points"));
+    }),el("span","",referenceIcon(),gateLabel(model)),el("span","",points.length===1?"1 point":points.length+" points"));
     plot.setAttribute("aria-valuemin",1);
     plot.setAttribute("aria-valuemax",points.length);
     selected=Math.max(0,points.findIndex(point=>point.p===p));
     $("curveHint").textContent=(points.length===1?"Use Sweep p to add points. ":"Tap the plot or use ← → to inspect points. ")+
-      "Log scales · 95% Wilson intervals. "+
+      "Log scales · Pointwise 95% Wilson intervals. The dashed line shows the error rate of one single-qubit gate. "+
       (hasLimit(curve)?"▽ marks the 95% upper limit for zero failures. ":"")+
       (hasGap(curve)?"Gaps indicate no accepted inputs. ":"")+
       (legacy?"One LER decision per complete protocol, with ideal recovery.":

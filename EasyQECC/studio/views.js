@@ -2,12 +2,13 @@ import { $, button, el, icon, metric, note, number, pill, rate, show } from "./u
 import { flippedLogicals, targetState } from "./memory-bases.js?v=wires1";
 import { drawTrace } from "./circuit-trace.js?v=wires1";
 import { codeLabel, kinds, title, sharingUsage } from "./pcm.js?v=place1";
-import { decoders } from "./decode.js?v=shots1";
+import { decoders, zeroFailureSamples } from "./decode.js?v=rate1";
 import { papers } from "./papers.js?v=shared1";
 import { labels, nativeGate } from "./noise.js?v=enc1";
 import { DATA_EXIT } from "./adaptive-io.js?v=shared1";
 import { verificationCount } from "./verification.js";
-import { scientific, intervalText } from "./probability.js?v=curve1";
+import { scientific } from "./probability.js?v=curve1";
+import { gateSummary, intervalLabel } from "./ler-curve.js?v=rate1";
 
 export function summary(candidates,index,report,select) {
   const {p}=candidates[index];
@@ -179,7 +180,7 @@ function adaptiveResults(analysis) {
     results.append(el("div","probes",
       el("div","probe",el("span","meta","LER after protocol"),el("strong","value",scientific(run.rate)),
         el("small","",number(run.failures)+" failures / "+number(run.shots)+" trials"),
-        el("small","","95% CI  "+intervalText(run))),
+        el("small","",intervalLabel(run))),
       el("div","probe",el("span","meta","Second sweep triggered"),el("strong","value",rate(run.triggered/run.shots)),
         el("small","",number(run.triggered)+" triggers / "+number(run.shots)+" trials"),
         el("small","",number(run.flags)+" flagged · "+number(run.misses)+" LUT misses"))));
@@ -240,7 +241,7 @@ function memoryResults(plan,analysis) {
     if (run) {
       const post=run.postselection, scored=post?.accepted??run.shots;
       if(scored) panel.append(el("small","",number(run.failures)+" failures / "+number(scored)+(post?" accepted":" shots")),
-        el("small","","95% CI  "+intervalText(run)));
+        el("small","",intervalLabel(run)));
       else panel.append(el("small","","No accepted inputs. LER unavailable."));
       if(post) {
         const acceptance=el("div","observed-acceptance",el("strong","","Accepted "+rate(post.rate)),
@@ -437,6 +438,17 @@ export function showAnalysis(plan,analysis,history,restoreSettings) {
   if(plan.alignment) $("lerResults").prepend(el("p","group-plan",
     plan.alignment.changed?"Grouped resets and measurements · SI1000 scheduling":"Grouping tried · Original schedule kept"));
   if (analysis) {
+    const comparison=gateSummary(analysis.runs,analysis.noise);
+    if(comparison) {
+      const line=el("div","gate-comparison",comparison);
+      const n=zeroFailureSamples(analysis.noise.single_qubit);
+      if(n && analysis.runs.some(r=>r.rate===0 && (r.postselection?.accepted??r.shots)<n)) {
+        const unit=analysis.runs[0].postselection?"accepted inputs":"trials";
+        line.append(el("small","","With zero failures, the 95% upper limit falls below the gate rate at "+
+          number(n)+" "+unit+(analysis.runs.length>1?" per basis.":".")));
+      }
+      $("lerResults").querySelector(".probes").after(line);
+    }
     const info=el("div","experiment-noise",el("strong","",noiseDescription(analysis.noise)));
     if (analysis.runs[0].timing) info.append(el("small","",timingLine(analysis,plan.memories)));
     $("lerResults").append(info);

@@ -322,6 +322,10 @@ footer svg{width:14px}
 #sweepOptions{display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:7px}
 #sweepRange{grid-column:1/-1;font-variant-numeric:tabular-nums}
 #curvePanel{scroll-margin-top:12px}
+.gate-comparison{font-size:14px;font-weight:550;line-height:1.5;overflow-wrap:anywhere}
+#lerResults .gate-comparison{padding:10px 13px;background:var(--tint);border-radius:9px;margin-top:12px}
+#lerResults .gate-comparison small{margin-top:4px;font-weight:400}
+#curveReadout .gate-comparison{flex-basis:100%;color:var(--muted);font-size:13px}
 #curveActions{gap:12px}
 #curveMeta{line-height:1.55}
 #curveLegend,#curveLegend span{display:flex;align-items:center}
@@ -707,7 +711,9 @@ dialog .panel-head{background:var(--surface);position:sticky;top:0;z-index:2}
 }
 
 /* Analysis controls use the same column order as the exported probabilities. */
-.probability-input{position:relative;display:grid;grid-template-columns:minmax(0,1fr);align-items:center;min-width:0;container-type:inline-size}
+/* Inline size containment can collapse the actual number input after
+   switching verification passes or moving the form between steps. */
+.probability-input{position:relative;display:grid;grid-template-columns:minmax(0,1fr);align-items:center;min-width:0}
 .probability-input input,.probability-input .probability-number{grid-area:1/1}
 .probability-input input[type=number]{margin:0;min-width:0;appearance:textfield}
 .probability-input input::-webkit-inner-spin-button,.probability-input input::-webkit-outer-spin-button{appearance:none}
@@ -723,10 +729,8 @@ dialog .panel-head{background:var(--surface);position:sticky;top:0;z-index:2}
 #pControl .probability-number{font-size:clamp(16px,1.5vw,19px);font-weight:620;color:var(--deep)}
 #pHelp{margin-top:6px;font-size:12px}
 #operations .probability-number,#fixedIdle .probability-number{color:var(--text);font-size:14px;font-weight:500}
-.probability-number.long{font-size:clamp(11px,9cqi,15px)!important;letter-spacing:-.03em;white-space:normal;line-height:1.15}
-/* Chromium can drop the numeric inputs when their grid changes from
-   three columns to two while the cells have inline size containment. */
-#operations .probability-input{align-self:stretch;container-type:normal}
+.probability-number.long{font-size:clamp(11px,3.1vw,15px)!important;letter-spacing:-.03em;white-space:normal;line-height:1.15}
+#operations .probability-input{align-self:stretch}
 #operations .probability-number.long{font-size:12px!important}
 #lerResults .probe .value{font-size:clamp(24px,2.25vw,32px);letter-spacing:-.025em;overflow-wrap:anywhere}
 #lerResults .probe{min-width:0}

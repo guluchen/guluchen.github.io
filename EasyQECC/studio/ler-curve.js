@@ -1,5 +1,40 @@
 import {pLimits, physicalRates} from "./noise.js?v=curve1";
-import {errorInterval, shiftDecade} from "./probability.js?v=curve1";
+import {errorInterval, intervalText, scientific, shiftDecade} from "./probability.js?v=curve1";
+
+// Compare the end-of-protocol result to one physical gate. Use each
+// memory's own interval, including its accepted-shot denominator. Never
+// promote a zero count, missing data or a failed audit to a passing result.
+export function compareGate(runs,rate) {
+  if(!(rate>0) || !runs.length ||
+     runs.some(r=>r.rate==null || !r.interval || (r.scored??r.postselection?.accepted??r.shots)===0 ||
+       r.audit?.passed===false || r.single_fault_audit_passed===false)) return null;
+  if(runs.every(r=>r.interval[1]<rate)) return "below";
+  if(runs.some(r=>r.interval[0]>=rate)) return "above";
+  return "uncertain";
+}
+
+export function gateLabel(model) {
+  return "1Q gate"+(model==="si1000"?" (p/10)":model==="sd6"?" (p)":"");
+}
+
+export function gateSummary(runs,noise) {
+  const rate=noise.single_qubit;
+  if(!(rate>0)) return "";
+  const comparison=compareGate(runs,rate);
+  const label=gateLabel(noise.model)+" = "+scientific(rate,8);
+  if(!comparison) return label+" · Comparison unavailable";
+  const message={
+    below:runs.length===2?"Both 95% intervals are below the gate rate":"95% interval below the gate rate",
+    above:runs.length===2 && runs.every(r=>r.interval[0]>=rate)?"Both 95% intervals are at or above the gate rate":
+      runs.length===2?"One 95% interval is at or above the gate rate":"95% interval at or above the gate rate",
+    uncertain:"Inconclusive at this shot count"
+  };
+  return label+" · "+message[comparison];
+}
+
+export function intervalLabel(run) {
+  return "95% CI  "+intervalText(run)+(run.rate===0 && run.interval?" (upper limit)":"");
+}
 
 // Three points use whole decades. Denser grids also sample 3 times each
 // decade. Slide the window at model limits without changing the chosen p.

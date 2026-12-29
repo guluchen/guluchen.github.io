@@ -1,10 +1,10 @@
 import { validateRates } from "./noise.js?v=enc1";
 export { physicalRates, validateRates } from "./noise.js?v=enc1";
-import { score } from "./decode.js?v=shots1";
+import { score } from "./decode.js?v=rate1";
 import { errorModel, memory, stimText } from "./memory.js?v=shared1";
 export { encodingStim } from "./memory.js?v=shared1";
 import { adaptiveIO, checkAdaptiveInput, DATA_EXIT, IDEAL_EXIT } from "./adaptive-io.js?v=shared1";
-import { runFlagCycle } from "./flag-bridge.js?v=shared1";
+import { runFlagCycle } from "./flag-bridge.js?v=rate1";
 import { bit, chooseReadout, readout } from "./readout.js?v=verify1";
 
 // Only the verifier's readouts matter for acceptance. For a parity w,
