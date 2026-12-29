@@ -45,7 +45,7 @@ const info={
 };
 const $n=id => $(id).valueAsNumber;
 const mobile=()=>matchMedia("(max-width: 800px)").matches;
-let graphs, hardware, graphName, step=1, busy=null, lastResult, lastRequest, lastSweep, matrixSource;
+let graphs, hardware, graphName, step=1, busy=null, lastResult, lastRequest, lastSweep, matrixSource, importedSearch;
 let list=[], index=0, check=null, siteIndex=null, plan=null, imported=false;
 let probes=null, memories=null, report=null, history=[], distances={}, files=null, silentStim=null;
 let prepared=null, inputChosen=false, inputBoundary="routed", projectionDraft=null;
@@ -87,6 +87,7 @@ function clearInput() {
 }
 function clearCode() {
   list=[]; index=0; imported=false; lastResult=lastRequest=lastSweep=null;
+  importedSearch=null;
   matrixSource=undefined;
   clearInput();
   $("sizeHistory").open=false;
@@ -745,7 +746,7 @@ function project(full) {
   return {schema:"EasyQECC-project-v1",hardware:{id:hardware.graph.id,label:graphName,el:hardware.el,vertices:hardware.ids},
     request:lastRequest,catalogSource:matrixSource,pcmMethod:candidate().pcmMethod,point:candidate().p,search:lastResult?.synth ?
       {stats:lastResult.synth.stats,counts:lastResult.synth.counts,elapsed_ms:lastResult.synth.elapsed_ms,
-        sweep:lastResult.sweep} : null,
+        sweep:lastResult.sweep} : importedSearch ?? null,
     ...(proof && !proof.error?{verifiedCode:proof}:{}),
     ...(full ? {plan,probes,history,distances,analysisPreparation:preparation()} : {}),
     ...(full && !plan && prepared?.projectionSchedule?{projectionSchedule:prepared.projectionSchedule}:{}),
@@ -1157,6 +1158,17 @@ function openPlacement(text) {
     clearCode();
     installGraph(restored.hw,restored.label);
     list=restored.list; imported=true;
+    // Round-trip the source of a checked, single-placement browser project.
+    // This is export metadata only. Do not populate a new solve, attach a
+    // different graph's search, or display imported counts as a live run.
+    if(data.schema==="EasyQECC-project-v1" && !data.witnesses &&
+       ["place","synth"].includes(data.request?.mode) && data.request.el===restored.hw.el) {
+      lastRequest=data.request;
+      if(lastRequest.mode==="synth" && data.search && typeof data.search==="object") {
+        const {stats,counts,elapsed_ms,sweep}=data.search;
+        importedSearch={stats,counts,elapsed_ms,sweep};
+      }
+    }
     matrixSource=catalogSource(data.catalogSource?.id,data.catalogSource?.attribution);
     step=1; protocolsForPoint();
     let message="Placement loaded and checked.";
