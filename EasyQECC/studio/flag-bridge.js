@@ -2,7 +2,7 @@
 // Neither the residual data error nor the second flag string is given to
 // the physical decoder. The original ideal score remains a separate option.
 import { bit, high, parity, pauliWord } from "./readout.js";
-import { acceptance, checkShots, random, wilson } from "./decode.js?v=shots1";
+import { acceptance, checkShots, random, wilson } from "./decode.js?v=rate1";
 import { noiseLayers, timingStats, waits } from "./noise.js?v=timing1";
 
 export function flagEligibility(p) {

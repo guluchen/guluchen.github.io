@@ -1,15 +1,15 @@
 import { workerTask } from "../worker-task.js?v=20261223-placement1";
 import { setupNoiseForm, formNoise, updateNoiseForm, restoreNoise, resetCustom } from "./noise-form.js?v=curve1";
 import { scientific } from "./probability.js?v=curve1";
-import { sweepValues, atProbability, matchingEstimates, curveData, curveCSV } from "./ler-curve.js?v=shared1";
-import { lerPlot } from "./ler-plot.js?v=shared1";
+import { sweepValues, atProbability, matchingEstimates, curveData, curveCSV } from "./ler-curve.js?v=rate1";
+import { lerPlot } from "./ler-plot.js?v=rate1";
 import { kinds, title, codeLabel, methods, candidates, graphInfo, noResult } from "./pcm.js?v=place1";
 import { routeLimits } from "./place-index.js?v=range1";
 import { makePlan, protocols, verifyAlignment } from "./planner.js?v=shared1";
 import { openReferences } from "./references.js?v=refs1";
 import { catalogSource, extractionReferences } from "./papers.js?v=shared1";
 import { solverStim } from "./cc-stim.js";
-import { acceptDistance, hasFaults, encodingStim } from "./analysis.js?v=shared1";
+import { acceptDistance, hasFaults, encodingStim } from "./analysis.js?v=rate1";
 import { pairMemories } from "./memory-bases.js?v=wires1";
 import { DATA_EXIT, IDEAL_EXIT, checkAdaptiveInput } from "./adaptive-io.js?v=shared1";
 import { adaptiveMemoryQasm, extractionQasm, inputQasm } from "./openqasm.js?v=shared1";
@@ -17,13 +17,13 @@ import { encoderView, inputSummary } from "./encoder-view.js?v=state1";
 import { routedInput, verificationCount } from "./verification.js";
 import { $, all, el, icon, icons, routeIcon, show, enableGroup, download, saveJSON, basename, pill, options, number } from "./ui.js";
 import { network } from "./graph.js?v=enc1";
-import { summary, matrix, references, circuitView, showAnalysis, codeParameters, showDistances, preparationLabels } from "./views.js?v=shared1";
+import { summary, matrix, references, circuitView, showAnalysis, codeParameters, showDistances, preparationLabels } from "./views.js?v=rate1";
 import { importPlacement, savedPreparation } from "./project.js?v=shared1";
 import { sizeRange, rangeProblem, searchSizes, attemptLabels, solverAttempt, searchDefaults } from "./size-search.js?v=grid20";
 
 const site=document.documentElement.dataset, catalogue=site.catalog==="true";
 const solveURL=new URL("../"+site.worker+"?v=resume1",import.meta.url);
-const analysisURL=new URL("./analysis-worker.js?v=shared1",import.meta.url);
+const analysisURL=new URL("./analysis-worker.js?v=rate1",import.meta.url);
 const forms=["","synthesis","encoding","extraction","analysis"];
 const titles=["","PCM & placement","Encoding","Syndrome extraction","Analysis"];
 const descriptions=["","Design a parity-check matrix for a hardware graph or place an existing code.",
@@ -744,6 +744,9 @@ function project(full) {
 function fileStem() { return "easyqecc-"+basename(hardware.graph.id); }
 function saveProject() {
   const data=project(true);
+  if (step===4 && $("seed").checkValidity() && $("shots").checkValidity()) {
+    data.sampling={decoder:$("decoder").value,shots:$n("shots"),seed:$n("seed")};
+  }
   if (step>1 || inputChosen) {
     try { data.analysisNoise=formNoise(); }
     catch(e) { menu(false); error(e); return; }
@@ -1161,7 +1164,7 @@ function openPlacement(text) {
       }
       if($("alignReadout").checked) message+=" Reset and measurement grouping enabled.";
     }
-    // A saved report can prefill probabilities, never a result or a gate list.
+    // Restore validated experiment settings only. Never import past results or a gate list.
     const start=savedPreparation(data)??"hardware";
     $("preparation").value=Object.hasOwn(preparationLabels,start)?start:"product";
     inputBoundary=(data.plan?.inputBoundary??data.inputBoundary??protocolId)==="geher"?"geher":"routed";
@@ -1175,6 +1178,23 @@ function openPlacement(text) {
     if (noise) {
       try { restoreNoise(noise); noiseInputs(); message+=" Noise settings restored."; }
       catch { message+=" Invalid noise settings were ignored."; }
+    }
+    const sampling=data.report??data.sampling;
+    if(sampling) {
+      // A fresh tab otherwise replaces the chosen decoder with BP and the
+      // sampling budget with 10k. Importing a file never starts sampling.
+      const {decoder,shots,seed}=sampling;
+      const flag=$("protocol").value==="flag-bridge";
+      const supported=Array.from($("decoder").options).some(o=>o.value===decoder) &&
+        (flag ? decoder==="flag" : decoder!=="flag");
+      const valid=(id,v)=>Number.isSafeInteger(v) && v>=Number($(id).min) && v<=Number($(id).max);
+      if(supported && valid("shots",shots) && valid("seed",seed)) {
+        if(!flag) $("decoder").value=decoder;
+        $("shots").value=shots;
+        $("seed").value=seed;
+        noiseInputs();
+        message+=" Decoder, shot count and seed restored.";
+      } else message+=" Check the decoder, shot count and seed before estimating LER.";
     }
     notice(message+" Continue to Encoding to prepare the input.",false); scrollTo(0,0);
   });

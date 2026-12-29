@@ -119,11 +119,22 @@ export function random(seed) {
   };
 }
 
+const z95=1.959963984540054;
+
+// At zero failures the Wilson upper endpoint is z²/(n+z²). Use a strict
+// inequality because equality does not establish a rate below the guide.
+export function zeroFailureSamples(rate) {
+  if(!(rate>0 && rate<=1)) return null;
+  const n=Math.floor(z95*z95*(1-rate)/rate)+1;
+  return Number.isSafeInteger(n)?n:null;
+}
+
 export function wilson(failed,n) {
   if(!n) return null;
-  const z = 1.959963984540054, p = failed/n;
+  const z = z95, p = failed/n;
   const mid = p + z*z/(2*n), delta = z*Math.sqrt((p*(1-p)+z*z/(4*n))/n);
-  return [Math.max(0,(mid-delta)/(1+z*z/n)), Math.min(1,(mid+delta)/(1+z*z/n))];
+  // Keep exact boundary counts exact in the report as well as on the plot.
+  return [failed===0?0:Math.max(0,(mid-delta)/(1+z*z/n)), failed===n?1:Math.min(1,(mid+delta)/(1+z*z/n))];
 }
 
 // A shot is one attempted preparation. Reject only on the verifier
