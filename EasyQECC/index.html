@@ -14,7 +14,7 @@
   </script>
   <link rel="icon" href="./studio/mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./studio/studio.css?v=rate1">
-  <script type="module" src="./studio/app.js?v=wide1"></script>
+  <script type="module" src="./studio/app.js?v=near1"></script>
 </head>
 <body>
   <header class="mast"><div class="wrap top">
@@ -280,6 +280,7 @@
                 <option value="3">3 points</option>
                 <option value="5" selected>5 points</option>
                 <option value="9">9 points</option>
+                <option value="near">9 points · 1% steps</option>
               </select>
               <small id="sweepRange"></small>
             </div>
@@ -578,6 +579,7 @@
       <h3>4 &nbsp; Analysis</h3>
       <p>LER measures the probability of a logical failure at the end of the protocol. Both methods score X and Z memory separately after final data readout. Flag-Bridge uses the triggering flags and repeat syndrome for lookup. EasyQECC then corrects the fewest data readout flips consistent with the measurable checks. Triggering a second sweep alone does not count as a failure.</p>
       <p>For SD6 and SI1000, the left arrow divides <var>p</var> by 10 and the right arrow multiplies it by 10. Tap the number to enter a decimal. <b>Estimate LER</b> runs one value. <b>Sweep p</b> samples 3, 5 or 9 values with the same shot budget and seed at each point. Cancel keeps completed points. Run the sweep again to finish the rest.</p>
+      <p>To inspect a possible crossing with the 1Q gate line, select <b>9 points · 1% steps</b>. Each step is 1% of the selected <var>p</var>. The range normally extends 4% in each direction and shifts down near the model limit. The chart, CSV and SVG focus on these nine values. Choose a wider sweep to show all matching estimates again. Each interval describes one memory at one point.</p>
       <p>The dashed line shows the error probability of one single-qubit gate. It is p/10 for SI1000 and p for SD6. The comparison uses each memory’s 95% Wilson interval at the selected point. Both upper endpoints must fall below the line. Zero observed failures can still be inconclusive. These intervals apply separately to each estimate. A full protocol takes longer than one gate.</p>
       <p>The log plot combines estimates from the same plan, input, model, decoder, shot count and seed. Use the pointer or arrow keys to inspect a point. Export raw values as CSV or save the plot as SVG. Changing decoder, shots or seed preserves circuit distance.</p>
       <p>With verification enabled, shots count attempts. LER is the fraction of accepted attempts with at least one logical error. A rejected preparation costs time but does not enter the LER denominator. Circuit distance includes the noisy preparation and requires all verification and memory detectors to stay silent.</p>

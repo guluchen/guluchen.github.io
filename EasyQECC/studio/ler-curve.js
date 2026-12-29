@@ -41,6 +41,21 @@ export function intervalLabel(run) {
 export function sweepValues({model,p},count) {
   if(!Object.hasOwn(pLimits,model)) throw Error("A p sweep requires SD6 or SI1000.");
   if(!Number.isFinite(p) || p<=0 || p>pLimits[model]) throw Error("Choose a positive p within the model limits.");
+  if(count==="near") {
+    // Constant steps of 1% of the selected p. Retain the original number
+    // exactly so it always reuses the anchor's report and cache entry.
+    const grid=[p];
+    for(let i=1;i<=4;i++) {
+      const v=Number((p*(100+i)/100).toPrecision(15));
+      if(v>pLimits[model]) break;
+      grid.push(v);
+    }
+    for(let i=1;grid.length<9;i++) grid.unshift(Number((p*(100-i)/100).toPrecision(15)));
+    if(grid.some((v,i)=>!(v>0) || (i && v<=grid[i-1]))) {
+      throw Error("Choose a larger p for distinct 1% steps.");
+    }
+    return grid;
+  }
   if(![3,5,9].includes(count)) throw Error("Choose 3, 5 or 9 points.");
   const values=new Set([p]);
   for(let i=-count;i<=count;i++) {

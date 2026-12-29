@@ -16,7 +16,8 @@ const usage = [
   "node analyze.mjs circuit.json [--model sd6|si1000|custom|noiseless] [--p 0.001]",
   "  [--align] [--noise settings.json] [--shots 10000] [--seed 0] [--decoder bp|osd|lut|lut-bp]",
   "  [--preparation product|ideal|projected|hardware|verified-once|verified]",
-  "  [--sweep 3|5|9] varies p in SD6 or SI1000 and saves the measured points with the report at p.",
+  "  [--sweep 3|5|9|near] varies p in SD6 or SI1000 and saves the measured points with the report at p.",
+  "  Use near for nine values spaced by 1% of the selected p.",
   `  --shots accepts integers from 1 to ${MAX_SHOTS} per memory and p value, or total trials for legacy ideal recovery.`,
   "Verified inputs attempt one or two logical checks per observable. Shots count attempts, LER uses accepted runs.",
   "Use --align to group resets and readouts before sampling the saved plan.",
@@ -49,7 +50,7 @@ async function run() {
   const sample=s=>runMemory(p,{...plan,probes,hw},s);
   if(opts.sweep!=null) {
     const rows=new Map();
-    for(const value of sweepValues(noise,Number(opts.sweep))) {
+    for(const value of sweepValues(noise,opts.sweep==="near" ? opts.sweep : Number(opts.sweep))) {
       const s=atProbability(settings,value);
       rows.set(value,{settings:s,report:sample(s)});
     }
@@ -58,7 +59,7 @@ async function run() {
         [...axes].map((a,j)=>m&bit(j)?a:"I").join("")),
     })));
     console.log(JSON.stringify({...circuit,probes,history:[...rows.values()],distances:{},
-      report:rows.get(noise.p).report,curve:curveData(rows,memories,plan)},null,2));
+      report:rows.get(noise.p).report,sweepGrid:opts.sweep,curve:curveData(rows,memories,plan)},null,2));
     return;
   }
   const report=sample(settings);
