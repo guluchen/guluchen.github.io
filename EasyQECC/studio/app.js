@@ -9,7 +9,7 @@ import { makePlan, protocols, verifyAlignment } from "./planner.js?v=shared1";
 import { openReferences } from "./references.js?v=refs1";
 import { catalogSource, extractionReferences } from "./papers.js?v=shared1";
 import { solverStim } from "./cc-stim.js";
-import { acceptDistance, hasFaults, encodingStim } from "./analysis.js?v=rate1";
+import { acceptDistance, hasFaults, encodingStim } from "./analysis.js?v=wide1";
 import { pairMemories } from "./memory-bases.js?v=wires1";
 import { DATA_EXIT, IDEAL_EXIT, checkAdaptiveInput } from "./adaptive-io.js?v=shared1";
 import { adaptiveMemoryQasm, extractionQasm, inputQasm } from "./openqasm.js?v=shared1";
@@ -17,13 +17,13 @@ import { encoderView, inputSummary } from "./encoder-view.js?v=state1";
 import { routedInput, verificationCount } from "./verification.js";
 import { $, all, el, icon, icons, routeIcon, show, enableGroup, download, saveJSON, basename, pill, options, number } from "./ui.js";
 import { network } from "./graph.js?v=enc1";
-import { summary, matrix, references, circuitView, showAnalysis, codeParameters, showDistances, preparationLabels } from "./views.js?v=rate1";
+import { summary, matrix, references, circuitView, showAnalysis, codeParameters, showDistances, preparationLabels } from "./views.js?v=wide1";
 import { importPlacement, savedPreparation } from "./project.js?v=shared1";
 import { sizeRange, rangeProblem, searchSizes, attemptLabels, solverAttempt, searchDefaults } from "./size-search.js?v=grid20";
 
 const site=document.documentElement.dataset, catalogue=site.catalog==="true";
 const solveURL=new URL("../"+site.worker+"?v=resume1",import.meta.url);
-const analysisURL=new URL("./analysis-worker.js?v=rate1",import.meta.url);
+const analysisURL=new URL("./analysis-worker.js?v=wide1",import.meta.url);
 const forms=["","synthesis","encoding","extraction","analysis"];
 const titles=["","PCM & placement","Encoding","Syndrome extraction","Analysis"];
 const descriptions=["","Design a parity-check matrix for a hardware graph or place an existing code.",

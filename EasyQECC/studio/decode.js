@@ -1,7 +1,7 @@
 // Detector-only decoding. The logical part of the sampled word is read
 // solely by score(), after the decoder has returned a prediction.
 import { high, indices } from "./readout.js?v=verify1";
-import { buildLookup } from "./lut.js";
+import { buildLookup } from "./lut.js?v=wide1";
 
 export const MAX_SHOTS = 100_000_000;
 
@@ -148,7 +148,7 @@ export function score(model, {decoder, shots, seed}, progress = () => {}) {
   checkShots(shots);
   if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) throw Error("Invalid seed.");
   const rng = random(seed), decode = decoderWithStatus(model,decoder);
-  const cache = new Map();
+  const cache = new Map(), wide=model.shift>64n;
   let failures = 0, misses = 0, missFailures = 0, accepted=0;
   const select=model.postselect??0n;
   if((select&model.mask)!==select) throw Error("Postselection must use detector bits only.");
@@ -170,11 +170,16 @@ export function score(model, {decoder, shots, seed}, progress = () => {}) {
       const syn = samples[j] & model.mask;
       if(select && (syn&select)) continue;
       accepted++;
-      if (!cache.has(syn)) {
+      // Include high detector bits in the cache key even on engines that
+      // hash only the lowest word of a BigInt. Zero needs no allocation.
+      const key=wide && syn!==0n ? syn.toString(16) : syn;
+      let prediction=cache.get(key);
+      if (!prediction) {
         if (cache.size > 50000) cache.clear();
-        cache.set(syn, decode(syn));
+        prediction=decode(syn);
+        cache.set(key,prediction);
       }
-      const {mask,missed} = cache.get(syn);
+      const {mask,missed} = prediction;
       const actual = samples[j] >> model.shift;
       const failed = (mask ?? 0n) !== actual;
       if (failed) failures++;

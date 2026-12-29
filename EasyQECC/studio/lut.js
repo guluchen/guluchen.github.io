@@ -17,9 +17,12 @@ function winner(votes) {
 // probabilities because the probability of no event is common to every term.
 function precompute(terms) {
   const table=new Map();
+  const wide=terms.some(t=>t.syndrome>0xffffffffffffffffn);
+  const key=v=>wide?v.toString(16):v;
   function vote(address, logical, weight) {
-    if (!table.has(address)) table.set(address,new Map());
-    add(table.get(address),logical,weight);
+    const k=key(address);
+    if (!table.has(k)) table.set(k,new Map());
+    add(table.get(k),logical,weight);
   }
   vote(0n,0n,1);
   for (let i=0;i<terms.length;i++) {
@@ -31,28 +34,40 @@ function precompute(terms) {
     }
   }
   for (const [address,votes] of table) table.set(address,winner(votes));
-  return address=>table.get(address) ?? null;
+  return address=>table.get(key(address)) ?? null;
 }
 
 // For larger circuits index the single terms once. The second term must
 // have address S xor first. Build only queried rows, with the same votes as
 // the precomputed LUT. score() caches the result, including misses.
+// Wide syndrome masks can share their low 64 bits. Use a small XOR-linear
+// index to find possible partners, then compare the entire mask. Collisions
+// affect only the number of comparisons. Keep the original vote order.
+function bucket(syndrome) {
+  let key=0;
+  for(let v=syndrome;v>0n;v>>=32n) key^=Number(v & 0xffffffffn);
+  return key;
+}
+
 function indexed(terms) {
   const singles=new Map();
   for (const t of terms) {
-    if (!singles.has(t.syndrome)) singles.set(t.syndrome,[]);
-    singles.get(t.syndrome).push(t);
+    t.key=bucket(t.syndrome);
+    if (!singles.has(t.key)) singles.set(t.key,[]);
+    singles.get(t.key).push(t);
   }
   return address=>{
-    const votes=new Map();
+    const votes=new Map(), key=bucket(address);
     if (!address) add(votes,0n,1);
-    for (const t of singles.get(address) ?? []) add(votes,t.logical,t.odds);
+    for (const t of singles.get(key) ?? []) {
+      if(t.syndrome===address) add(votes,t.logical,t.odds);
+    }
     for (const a of terms) {
-      const others=singles.get(address^a.syndrome);
+      const others=singles.get(key^a.key);
       if (!others) continue;
       for (const b of others) {
         if (b.index>=a.index) break;
-        add(votes,a.logical^b.logical,a.odds*b.odds);
+        if ((a.syndrome^b.syndrome)===address) add(votes,a.logical^b.logical,a.odds*b.odds);
       }
     }
     return winner(votes);
