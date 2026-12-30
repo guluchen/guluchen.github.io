@@ -1,10 +1,11 @@
 import { defaults } from "../memory-noise.js?v=20261223-placement1";
+import { deviceNames, deviceRates, idleEvents, isDevice } from "./device-noise.js?v=device1";
 
 // Gate sets and noise channels follow Tables 1 and 2 of Gidney et al.
 // https://arxiv.org/pdf/2108.10457#page=4
 // Custom timing follows the single-time-constant estimate in Surf-Stitch §5.1.
 export const labels = Object.freeze({
-  sd6:"SD6", si1000:"SI1000", custom:"Custom", noiseless:"Noiseless",
+  sd6:"SD6", si1000:"SI1000", custom:"Custom", noiseless:"Noiseless",...deviceNames,
 });
 export const durations = Object.freeze({single_qubit:20, two_qubit:40, reset:500, measurement:500});
 export const coherenceUs = 100;
@@ -53,6 +54,10 @@ function perOperation(input) {
 // A timed model deliberately has no scalar idle probability. Its per-location
 // probabilities depend on the layer's other operations and on each wire's use.
 export function physicalRates(model,p,custom={}) {
+  if (isDevice(model)) {
+    if(p!=null) throw Error("Device models use location-specific rates. Remove the global p value.");
+    return deviceRates(model,custom);
+  }
   if (model==="custom") {
     const idle=custom.timing ? {timing:checkTime(custom.timing)} : {idle:probability(custom.idle,"fixed idle")};
     return {model,...perOperation(custom),...idle};
@@ -88,7 +93,7 @@ export function fixedCustom(noise) {
 }
 
 export function nativeGate(noise) {
-  return noise.model==="sd6" ? "CX" : noise.model==="si1000" ? "CZ" : null;
+  return noise.model==="sd6" ? "CX" : noise.model==="si1000" || isDevice(noise.model) ? "CZ" : null;
 }
 
 // Only expand gates on their original wires. Keep all the measurement
@@ -124,7 +129,9 @@ export function* noiseLayers(layers,noise) {
 export function timingStats(noise) {
   return {
     layers:0, measurement_reset_layers:0, idle_locations:0, resonator_idle_locations:0,
-    ...(noise.timing ? {elapsed_ns:0, idle_qubit_ns:0} : {}),
+    ...(noise.timing?.partial ? {known_ns:0,unknown_layers:0,idle_qubit_ns:0} :
+       noise.timing ? {elapsed_ns:0, idle_qubit_ns:0} : {}),
+    ...(noise.device ? {imputed_gates:0}:{}),
   };
 }
 
@@ -140,27 +147,35 @@ function duration(timing,g) {
 export function waits(layer,live,noise,stats) {
   const occupied=new Map(), measuredOrReset=new Set(), events=[];
   const t=noise.timing;
-  let length=0;
+  let length=0, unknown=false;
   for (const g of layer) {
     if (g.op.startsWith("IF_")) continue; // virtual Pauli frame
     const ns=t ? duration(t,g) : 0;
-    length=Math.max(length,ns);
+    if (ns==null) unknown=true;
+    else length=Math.max(length,ns);
     if (g.op[0]==="M" || g.op[0]==="R") measuredOrReset.add(g.q);
     occupied.set(g.q,ns);
     if (g.target!=null) occupied.set(g.target,ns);
   }
   if (!occupied.size && !fixedCustom(noise)) return events;
   stats.layers++;
-  if (t) stats.elapsed_ns+=length;
+  if (t?.partial) {
+    stats.known_ns+=length;
+    if (unknown) stats.unknown_layers++;
+  } else if (t) stats.elapsed_ns+=length;
   if (measuredOrReset.size) stats.measurement_reset_layers++;
   // Boundary rotations retain the data order of existing Stim exports.
   const order=Array.isArray(live)?live:[...live].sort((a,b)=>a-b);
   for (const q of order) {
+    // A wire with an unknown gate duration cannot be charged for the
+    // remainder of this layer. Untouched wires still wait for known gates.
+    if(occupied.get(q)===null) continue;
     const ns=length-(occupied.get(q) ?? 0);
     if (t ? ns>0 : !occupied.has(q)) {
       if (t) stats.idle_qubit_ns+=ns;
       stats.idle_locations++;
-      events.push({q,key:"idle",rate:t ? idleProbability(ns,t.coherence_us) : noise.idle});
+      if(noise.device) events.push(...idleEvents(noise.device.sites[q],q,ns));
+      else events.push({q,key:"idle",rate:t ? idleProbability(ns,t.coherence_us) : noise.idle});
     }
     // This channel stacks with ordinary idle and even applies to a wire
     // doing a gate. Multiple parallel readouts still incur it just once.

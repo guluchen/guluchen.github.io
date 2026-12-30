@@ -66,6 +66,37 @@ export const papers = {
     url:"https://doi.org/10.1145/3470496.3527381",
     use:"The automatic idle setting uses the single-time-constant approximation in §5.1. Durations and coherence time come from the user.",
   },
+  avgFidelity: {
+    name:"Gate error conversion",author:"Michael A. Nielsen",role:"Formula",
+    title:"A simple formula for the average gate fidelity of a quantum dynamical operation",
+    url:arxiv("quant-ph/0205035"),
+    use:"EasyQECC treats the benchmark value as an average gate fidelity. The depolarizing approximation gives total Pauli error (D+1)(1−F)/D for dimension D.",
+  },
+  idleTwirl: {
+    name:"Device idle noise",author:"Michael R. Geller & Zhongyuan Zhou",role:"Approximation",
+    title:"Efficient error models for fault-tolerant architectures and the Pauli twirling approximation",
+    url:arxiv("1305.2021"),
+    use:"Waiting qubits use a Pauli approximation to relaxation and dephasing with site-specific coherence times. This discards the preference of amplitude damping for the ground state.",
+  },
+  garnetTime: {
+    name:"Garnet timing",author:"Rylan Malarchick",role:"Literature estimate",
+    title:"End-to-End Fidelity Analysis of Quantum Circuit Optimization: From Gate-Level Transformations to Pulse-Level Control",
+    url:"https://arxiv.org/html/2601.20871v3#S3.T1",
+    use:"Table 1 supplies PRX 20 ns and CZ 40 ns for Garnet. IQM's 2024 report gives a typical CZ range of 20–40 ns.",
+    extra:["IQM · Technology and Performance Benchmarks, p. 5","https://arxiv.org/pdf/2408.12433#page=5"],
+  },
+  emeraldFit: {
+    name:"Emerald timing",author:"Duc-Kha Vu et al.",role:"Optional estimate",
+    title:"Data and code for collision-model Dicke-state preparation: depth-fidelity frontiers, circuit costs, and superconducting-processor measurements",
+    url:"https://arxiv.org/html/2608.30176v1#S4.SS4",
+    use:"Section IV.4 fits 100 ns with fixed gate errors for a Dicke-state depth series. EasyQECC optionally applies this estimate to waits during CZ and excludes the alternative fit.",
+  },
+  iqmTopology: {
+    name:"IQM hardware",author:"Munich Quantum Toolkit",role:"Historical reference",
+    title:"Superconducting QDMI device · MQT Core 4.1.0",
+    url:"https://mqt.readthedocs.io/projects/core/v4.1.0/qdmi/sc_device.html",
+    use:"The 2 August 2026 snapshot separates static couplings, dynamic operation sites and calibration data. EasyQECC uses the December Braket CZ pairs for Emerald and Garnet.",
+  },
   cc: {
     name:"Code and circuit distance",author:"Yu-Fang Chen",role:"Software",
     title:"DistQLDPC2 · Rust connected-cluster solver",

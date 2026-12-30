@@ -762,6 +762,22 @@ dialog .panel-head{background:var(--surface);position:sticky;top:0;z-index:2}
 .probabilities strong {color:var(--deep);font-weight:600;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 #noisePreview small {margin-top:8px;font-size:12px}
 #noisePreview.invalid {color:var(--warn);background:var(--warn-panel)}
+#deviceGraphNotes,#deviceNoise {font-size:14px;min-width:0;overflow-wrap:anywhere}
+#deviceGraphNotes {margin-top:8px;font-size:13px}
+#deviceNoise {display:grid;gap:10px}
+#devicePreview {padding:12px 14px;border-radius:10px;background:var(--tint)}
+#devicePreview .probabilities div {display:grid;gap:1px}
+#devicePreview .probabilities {grid-template-columns:repeat(auto-fit,minmax(112px,1fr))}
+#deviceNoise .check input {flex:none;width:17px;height:17px;margin-top:1px;accent-color:var(--deep)}
+#deviceGraphNotes small,#devicePreview small,#deviceSources small {display:block;margin-top:7px}
+#deviceSources a {display:block;color:var(--deep);margin-top:7px}
+#deviceAssumptions {border-top:1px solid var(--soft);padding-top:12px}
+#deviceAssumptions button {margin-top:10px}
+#deviceNoise .device-times {display:grid;grid-template-columns:repeat(auto-fit,minmax(88px,1fr));gap:8px;margin:10px 0}
+#deviceNoise .device-times label {font-size:13px;min-width:0}
+#deviceNoise .device-times input {padding-inline:8px}
+#deviceNoise .check {display:flex;align-items:flex-start;gap:8px;line-height:1.45;font-size:14px}
+#calibrationNote {color:var(--warn)}
 .experiment-noise {margin-top:16px;overflow-wrap:anywhere}
 .experiment-noise small {margin-top:4px}
 @media (max-width:800px) {

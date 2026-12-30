@@ -1,7 +1,7 @@
 // Group reset and measurement gates without changing the circuit on any wire.
 // Every entangling layer remains intact. Edges also preserve all classical
 // dependencies, round boundaries, and adaptive stop points.
-import { noiseLayers, physicalRates } from "./noise.js?v=timing1";
+import { noiseLayers, physicalRates } from "./noise.js?v=device1";
 
 const basis=physicalRates("si1000",.001); // only the gate set and ratios matter
 const io=g=>g.op[0]==="R" || g.op[0]==="M";

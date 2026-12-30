@@ -1,4 +1,4 @@
-import {pLimits, physicalRates} from "./noise.js?v=curve1";
+import {pLimits, physicalRates} from "./noise.js?v=device1";
 import {errorInterval, intervalText, scientific, shiftDecade} from "./probability.js?v=curve1";
 
 // Compare the end-of-protocol result to one physical gate. Use each

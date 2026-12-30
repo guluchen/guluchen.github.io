@@ -1,7 +1,7 @@
 import { $, el, svg, show, number } from "./ui.js";
 import { scientific, powerOfTen } from "./probability.js?v=curve1";
-import { gateLabel, gateSummary, intervalLabel } from "./ler-curve.js?v=rate1";
-import { physicalRates } from "./noise.js?v=curve1";
+import { gateLabel, gateSummary, intervalLabel } from "./ler-curve.js?v=device1";
+import { physicalRates } from "./noise.js?v=device1";
 
 const referenceColor="#cab5ff";
 const reference=(x1,y1,x2,y2)=>svg("line",{x1,y1,x2,y2,stroke:referenceColor,"stroke-width":1.8,

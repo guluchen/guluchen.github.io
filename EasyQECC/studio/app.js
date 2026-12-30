@@ -1,29 +1,31 @@
 import { workerTask } from "../worker-task.js?v=20261223-placement1";
-import { setupNoiseForm, formNoise, updateNoiseForm, restoreNoise, resetCustom } from "./noise-form.js?v=curve1";
+import { setupNoiseForm, formNoise, updateNoiseForm, restoreNoise, resetCustom } from "./noise-form.js?v=device1";
+import { installDevice } from "./device-form.js?v=device1";
+import { isDevice } from "./device-noise.js?v=device1";
 import { scientific } from "./probability.js?v=curve1";
-import { sweepValues, atProbability, matchingEstimates, curveData, curveCSV } from "./ler-curve.js?v=near1";
-import { lerPlot } from "./ler-plot.js?v=rate1";
+import { sweepValues, atProbability, matchingEstimates, curveData, curveCSV } from "./ler-curve.js?v=device1";
+import { lerPlot } from "./ler-plot.js?v=device1";
 import { kinds, title, codeLabel, methods, candidates, graphInfo, noResult } from "./pcm.js?v=place1";
 import { capacityProblem, routeLimits } from "./place-index.js?v=budget1";
-import { makePlan, protocols, verifyAlignment } from "./planner.js?v=shared1";
-import { openReferences } from "./references.js?v=refs1";
-import { catalogSource, extractionReferences } from "./papers.js?v=shared1";
+import { makePlan, protocols, verifyAlignment } from "./planner.js?v=device1";
+import { openReferences } from "./references.js?v=device1";
+import { catalogSource, extractionReferences } from "./papers.js?v=device1";
 import { solverStim } from "./cc-stim.js";
-import { acceptDistance, hasFaults, encodingStim } from "./analysis.js?v=wide1";
+import { acceptDistance, hasFaults, encodingStim } from "./analysis.js?v=device1";
 import { pairMemories } from "./memory-bases.js?v=wires1";
-import { DATA_EXIT, IDEAL_EXIT, checkAdaptiveInput } from "./adaptive-io.js?v=shared1";
-import { adaptiveMemoryQasm, extractionQasm, inputQasm } from "./openqasm.js?v=shared1";
-import { encoderView, inputSummary } from "./encoder-view.js?v=state1";
-import { routedInput, verificationCount } from "./verification.js";
+import { DATA_EXIT, IDEAL_EXIT, checkAdaptiveInput } from "./adaptive-io.js?v=device1";
+import { adaptiveMemoryQasm, extractionQasm, inputQasm } from "./openqasm.js?v=device1";
+import { encoderView, inputSummary } from "./encoder-view.js?v=device1";
+import { routedInput, verificationCount } from "./verification.js?v=device1";
 import { $, all, el, icon, icons, routeIcon, show, enableGroup, download, saveJSON, basename, pill, options, number } from "./ui.js";
 import { network } from "./graph.js?v=enc1";
-import { summary, matrix, references, circuitView, showAnalysis, codeParameters, showDistances, preparationLabels } from "./views.js?v=wide1";
+import { summary, matrix, references, circuitView, showAnalysis, codeParameters, showDistances, preparationLabels } from "./views.js?v=device1";
 import { importPlacement, savedPreparation } from "./project.js?v=shared1";
 import { sizeRange, rangeProblem, searchSizes, attemptLabels, solverAttempt, searchDefaults } from "./size-search.js?v=grid20";
 
 const site=document.documentElement.dataset, catalogue=site.catalog==="true";
 const solveURL=new URL("../"+site.worker+"?v=budget1",import.meta.url);
-const analysisURL=new URL("./analysis-worker.js?v=wide1",import.meta.url);
+const analysisURL=new URL("./analysis-worker.js?v=device1",import.meta.url);
 const forms=["","synthesis","encoding","extraction","analysis"];
 const titles=["","PCM & placement","Encoding","Syndrome extraction","Analysis"];
 const descriptions=["","Design a parity-check matrix for a hardware graph or place an existing code.",
@@ -55,7 +57,7 @@ const preparation=()=>$("preparation").value;
 const adaptiveInput=()=>preparation()==="ideal" || routedInput(preparation());
 const legacyScore=()=>plan?.id==="flag-bridge" && plan.exit===IDEAL_EXIT;
 const memoryPlan=()=>({...plan,probes,preparation:preparation(),
-  ...(routedInput(preparation())?{hw:hardware}:{})});
+  ...(routedInput(preparation()) || isDevice($("noiseModel").value)?{hw:hardware}:{})});
 const candidate=()=>list[index];
 const synthesizing=()=>$("synthesis").elements.task.value==="synth";
 const increasing=()=>synthesizing() && !$("fixedSize").checked;
@@ -853,6 +855,7 @@ function distanceNoise() {
 }
 function canTestDistance(noise=distanceNoise()) {
   if(!noise) return false;
+  if(noise.device) return true;
   return [noise.single_qubit,noise.two_qubit,noise.measurement,noise.reset,noise.idle,
     ...Object.values(noise.timing?.idle_for_full_wait??{})].some(x=>x>0);
 }
@@ -1024,6 +1027,8 @@ async function parseGraph(id,el,signal) {
 }
 function installGraph(hw,label) {
   hardware=hw; graphName=label;
+  installDevice(hw);
+  noiseInputs();
   const sel=$("graph");
   if(hw.graph.id==="custom") {
     if(!sel.querySelector('option[value="custom"]')) sel.add(new Option("Custom graph","custom"));
@@ -1231,7 +1236,9 @@ function graphMenu() {
     .map(label=>{const group=el("optgroup");group.label=label;return [label,group];}));
   const ordered=featured.map(id=>graphs.find(g=>g.id===id)).concat(graphs.filter(g=>!featured.includes(g.id)));
   for(const {id,label} of ordered) {
-    const group=featured.includes(id) ? "Featured" : /^(ibm|iqm|rigetti|google)-/.test(id) ? "Hardware" :
+    // Keep the old rectangular preset's ID for previously exported projects.
+    const group=id==="iqm-garnet-20" ? "Other grids" :
+      featured.includes(id) ? "Featured" : /^(ibm|iqm|rigetti|google)-/.test(id) ? "Hardware" :
       /^grid-(\d+)x\1$/.test(id) ? "Square grids" : id.startsWith("grid") ? "Other grids" :
       id.startsWith("tri") ? "Triangular & Trihex" : "Other graphs";
     groups.get(group).append(new Option(label,id));
@@ -1253,7 +1260,7 @@ async function init() {
     ...builtins.map(([id,label])=>[id,label]),["custom","Paste or open a PCM…"],
   ],catalogue ? automatic : builtins[0][0]);
   updateForm();
-  const response=await fetch(new URL("./graphs.json?v=grid20",import.meta.url));
+  const response=await fetch(new URL("./graphs.json?v=braket1",import.meta.url));
   if(!response.ok) throw Error("Could not load the hardware graph collection. Reload to retry.");
   graphs=await response.json();
   graphMenu();

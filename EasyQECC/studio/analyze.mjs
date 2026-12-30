@@ -13,7 +13,7 @@ import { pairMemories } from "./memory-bases.js";
 import { atProbability, curveData, sweepValues } from "./ler-curve.js";
 
 const usage = [
-  "node analyze.mjs circuit.json [--model sd6|si1000|custom|noiseless] [--p 0.001]",
+  "node analyze.mjs circuit.json [--model sd6|si1000|custom|noiseless|garnet-20261230|emerald-20261230|cepheus-20261230|cepheus-202604] [--p 0.001]",
   "  [--align] [--noise settings.json] [--shots 10000] [--seed 0] [--decoder bp|osd|lut|lut-bp]",
   "  [--preparation product|ideal|projected|hardware|verified-once|verified]",
   "  [--sweep 3|5|9|near] varies p in SD6 or SI1000 and saves the measured points with the report at p.",

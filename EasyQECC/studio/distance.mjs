@@ -14,7 +14,7 @@ import {bellProbe} from "./encoding.js";
 import {routedInput} from "./verification.js";
 
 const usage="node distance.mjs circuit.json [--code-only] [--preparation product|ideal|projected|hardware|verified-once|verified]\n"+
-  "  [--model sd6|si1000|custom|noiseless] [--p 0.001] [--noise settings.json] [--limit 600] [--export-dir DIR]\n"+
+  "  [--model sd6|si1000|custom|noiseless|garnet-20261230|emerald-20261230|cepheus-20261230|cepheus-202604] [--p 0.001] [--noise settings.json] [--limit 600] [--export-dir DIR]\n"+
   "  Adaptive Flag-Bridge returns silent circuit distance and minimum LUT failure weight.\n"+
   "node distance.mjs code.pcm   # One Pauli string per row, code distance only.";
 function readCode(path) {

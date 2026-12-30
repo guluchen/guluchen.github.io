@@ -3,7 +3,7 @@
 import { edgeKey } from "../hardware.js?v=20261223-placement1";
 import { routeEdges } from "./pcm.js";
 import { idealPreparation } from "./encoding.js";
-import { nativeGate } from "./noise.js?v=enc1";
+import { nativeGate } from "./noise.js?v=device1";
 
 // Retain the optional couplers selected for this placement and schedule.
 // An optional edge cannot be freely switched between preparation and readout.

@@ -1,7 +1,9 @@
 import { $, el, enableGroup, show } from "./ui.js";
 import { defaults } from "../memory-noise.js?v=20261223-placement1";
-import { durations, defaultCustom, gateNames, physicalRates, validateRates, pLimits } from "./noise.js?v=curve1";
+import { durations, defaultCustom, gateNames, physicalRates, validateRates, pLimits } from "./noise.js?v=device1";
 import { scientific, shiftDecade } from "./probability.js?v=curve1";
+import { isDevice } from "./device-noise.js?v=device1";
+import { formDevice, restoreDevice, setupDeviceForm, updateDevice } from "./device-form.js?v=device1";
 
 const operations=Object.keys(durations);
 const names={single_qubit:"1Q gate",two_qubit:"2Q gate",reset:"Reset",measurement:"Readout",
@@ -34,6 +36,7 @@ function refreshNumbers() {
 }
 
 export function setupNoiseForm() {
+  setupDeviceForm();
   // Keep the actual numeric controls for decimal entry, validation and
   // project restore. Only the resting label is typeset and rounded.
   for(const id of fields) {
@@ -62,6 +65,7 @@ export function setupNoiseForm() {
 
 export function formNoise() {
   const model=$("noiseModel").value;
+  if (isDevice(model)) return formDevice();
   if (model!=="custom") return physicalRates(model,n("p"));
   const custom=Object.fromEntries(operations.map(k=>[k,n(k)]));
   if (customTiming()) {
@@ -78,6 +82,7 @@ export function formNoise() {
 
 export function restoreNoise(raw) {
   const noise=validateRates(raw);
+  if (isDevice(noise.model)) return restoreDevice(noise);
   $("noiseModel").value=noise.model ?? "custom";
   if (noise.p!=null) $("p").value=noise.p;
   if ($("noiseModel").value!=="custom") return;
@@ -153,7 +158,8 @@ export function updateNoiseForm(plan) {
       "Set a fixed idle probability for each unused live qubit per layer.")+
       (plan?.id==="geher" ? " The planned CZ circuit uses the Gehér reset and readout channels." : ""),
     noiseless:"All physical error probabilities are zero. This gives an ideal baseline.",
-  }[model];
+  }[model]??"";
+  updateDevice();
   const box=$("noisePreview");
   show("noisePreview",preset || timed);
   box.classList.remove("invalid");

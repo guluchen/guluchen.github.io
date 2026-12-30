@@ -37,7 +37,7 @@ export function noiselessInput({pcm,data},axes,logicals,ops) {
     if(t!=null) {x[t]??=0n; z[t]??=0n;}
     const anti=axis==="X"?z[q]:axis==="Z"?x[q]:x[q]^z[q];
     switch(op) {
-      case "X_ERROR": case "Z_ERROR": case "DEPOLARIZE1": case "DEPOLARIZE2": break;
+      case "X_ERROR": case "Y_ERROR": case "Z_ERROR": case "DEPOLARIZE1": case "DEPOLARIZE2": break;
       case "FRAME":
         if(whenEqual) minus^=anti;
         for(const id of ids) records.set(id,(records.get(id)??0n)^anti);

@@ -2,15 +2,17 @@
 // Measurement indices are absolute until Stim serialization. See also
 // scripts/frontier_memory.py for the reference CX and CZ constructions.
 import { idealPreparation, projectionFrame } from "./encoding.js";
-import { hardwarePreparation, routingGraph } from "./hardware-encoding.js?v=verify1";
-import { logicalVerification, routedInput, verificationCount } from "./verification.js";
+import { hardwarePreparation, routingGraph } from "./hardware-encoding.js?v=device1";
+import { logicalVerification, routedInput, verificationCount } from "./verification.js?v=device1";
 import { reverseClifford } from "./input-checks.js";
-import { noiselessInput } from "./input-state.js";
+import { noiselessInput } from "./input-state.js?v=device1";
 import { indices, readout } from "./readout.js?v=verify1";
-import { fixedCustom, nativeGate, noiseLayers, timingStats, waits } from "./noise.js?v=enc1";
+import { fixedCustom, nativeGate, noiseLayers, timingStats, waits } from "./noise.js?v=device1";
+import { checkDevice, gateRate, readoutRate } from "./device-noise.js?v=device1";
 
 const change = { X:"Z_ERROR", Y:"X_ERROR", Z:"X_ERROR" };
 export function memory(p, plan, axes, noise, preparation="product", {inputOnly=false,captureProjection=false,readoutOnly=false}={}) {
+  checkDevice(noise,plan.hw);
   if (!["product","ideal","projected"].includes(preparation) && !routedInput(preparation)) throw Error("Unknown state preparation.");
   const { products, logicals } = readout(p, axes);
   const cz = plan.id === "geher";
@@ -49,7 +51,7 @@ export function memory(p, plan, axes, noise, preparation="product", {inputOnly=f
       locations.measurement = (locations.measurement ?? 0)+1;
       lines.push("M("+noise.measurement+") "+q);
     } else {
-      fault(change[axis], "measurement", q);
+      fault(change[axis], "measurement", q, undefined, readoutRate(noise,q));
       lines.push((axis === "Z" ? "M " : "M"+axis+" ") + q);
     }
     ops.push({op:"M",q,index,axis,tick:ticks,flip:paperCZ ? noise.measurement : 0});
@@ -58,18 +60,19 @@ export function memory(p, plan, axes, noise, preparation="product", {inputOnly=f
     if (paperCZ) fault("DEPOLARIZE1","single_qubit",q);
     return index;
   }
-  function gate(op,q,t) {
+  function gate(op,q,t,layer) {
     ops.push({op,q,t});
     lines.push(op+" "+q+(t == null ? "" : " "+t));
-    if (t == null) fault("DEPOLARIZE1","single_qubit",q);
-    else fault("DEPOLARIZE2","two_qubit",q,t);
+    const rate=gateRate(noise,op,q,t,layer,timing);
+    if (t == null) fault("DEPOLARIZE1","single_qubit",q,undefined,rate);
+    else fault("DEPOLARIZE2","two_qubit",q,t,rate);
   }
   function detector(ids, kind) {
     lines.push("DETECTOR "+record(ids));
     detectors.push({ids,kind});
   }
   function finishLayer(layer,order=live) {
-    for (const {q,key,rate} of waits(layer,order,noise,timing)) fault("DEPOLARIZE1",key,q,undefined,rate);
+    for (const {q,key,rate,op="DEPOLARIZE1"} of waits(layer,order,noise,timing)) fault(op,key,q,undefined,rate);
   }
   function rotate() {
     if (!zBoundary || /^Z+$/.test(axes)) return;
@@ -77,9 +80,9 @@ export function memory(p, plan, axes, noise, preparation="product", {inputOnly=f
     p.data.forEach((q,j) => {
       if (axes[j]==="Z") return;
       const op=axes[j]==="X" ? "H" : "H_YZ";
-      gate(op,q);
       layer.push({op,q});
     });
+    for(const {op,q} of layer) gate(op,q,undefined,layer);
     finishLayer(layer,p.data);
     tick();
   }
@@ -115,7 +118,7 @@ export function memory(p, plan, axes, noise, preparation="product", {inputOnly=f
     for(const [i,layer] of layers.entries()) {
       for(const {op,q,target} of layer) {
         if(op==="R") {live.add(q);reset(q,"Z");}
-        else gate(op,q,target);
+        else gate(op,q,target,layer);
       }
       for(const q of release[i]) live.delete(q);
       finishLayer(layer);
@@ -140,7 +143,7 @@ export function memory(p, plan, axes, noise, preparation="product", {inputOnly=f
             } else if(op==="M") {
               detector([measure(q,"Z")],"verification");
               live.delete(q);
-            } else gate(op,q,target);
+            } else gate(op,q,target,layer);
           }
           finishLayer(layer);
           tick();
@@ -231,7 +234,7 @@ export function memory(p, plan, axes, noise, preparation="product", {inputOnly=f
           m.set(q,measure(q,op[1] || "Z"));
           live.delete(q);
         } else {
-          gate(op,q,target);
+          gate(op,q,target,layer);
         }
       }
       // Legacy fixed-rate CX exports counted a frame-only layer as an idle tick.
@@ -359,6 +362,7 @@ export function propagateFaults(ops,rec,x,z,emit) {
         for (const j of ids) rec[j] ^= axis === "X" ? x[q] : axis === "Z" ? z[q] : x[q]^z[q];
         break;
       case "X_ERROR": emit(ops[i],[x[q]],rate); break;
+      case "Y_ERROR": emit(ops[i],[x[q]^z[q]],rate); break;
       case "Z_ERROR": emit(ops[i],[z[q]],rate); break;
       case "DEPOLARIZE1":
       case "DEPOLARIZE2": {
