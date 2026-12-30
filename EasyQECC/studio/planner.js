@@ -1,12 +1,12 @@
-import { alignPlan } from "./align.js?v=align1";
+import { alignPlan } from "./align.js?v=device1";
 import { extractionCircuit } from "../basic-circuit.js?v=20261223-placement1";
 import { borisGraph, borisUnavailable, request } from "../boris-protocol.js?v=20261223-placement1";
 import { defaults } from "../memory-noise.js?v=20261223-placement1";
 import { kinds, pcmMethod, title } from "./pcm.js?v=place1";
-import { flagEligibility, flagOrder } from "./flag-bridge.js?v=shared1";
+import { flagEligibility, flagOrder } from "./flag-bridge.js?v=device1";
 import { edgeKey } from "../hardware.js?v=20261223-placement1";
 
-export { papers } from "./papers.js?v=shared1";
+export { papers } from "./papers.js?v=device1";
 
 export function protocols({p, layout, pcmMethod:requested}) {
   const types = kinds(p);

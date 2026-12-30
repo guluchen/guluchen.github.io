@@ -1,13 +1,14 @@
 // The adaptive protocol has two different questions. A silent logical fault
 // always takes the all-zero path, whereas a failing LUT can visit either sweep.
 import { bellBoundary } from "./encoding.js?v=adaptive1";
-import { buildFlagDecoder, flagOrder, idealExit } from "./flag-bridge.js?v=shared1";
-import { fingerprint } from "./analysis.js?v=shared1";
-import { adaptiveIO, checkAdaptiveInput, DATA_EXIT, IDEAL_EXIT } from "./adaptive-io.js?v=shared1";
+import { buildFlagDecoder, flagOrder, idealExit } from "./flag-bridge.js?v=device1";
+import { fingerprint } from "./analysis.js?v=device1";
+import { adaptiveIO, checkAdaptiveInput, DATA_EXIT, IDEAL_EXIT } from "./adaptive-io.js?v=device1";
 import { solverStim } from "./cc-stim.js";
 import { bit, chooseReadout, parity } from "./readout.js";
-import { validateRates } from "./noise.js?v=timing1";
-import { circuitDistance } from "./distance.js?v=cc1984b74";
+import { validateRates } from "./noise.js?v=device1";
+import { checkDevice } from "./device-noise.js?v=device1";
+import { circuitDistance } from "./distance.js?v=device1";
 
 const axes="IXZY";
 const word=(x,n)=>Array.from({length:n},(_,j)=>axes[Number((x>>BigInt(2*j))&3n)]).join("");
@@ -71,7 +72,7 @@ async function silentProbe(p,c,hw,io,axis) {
       const wires=g.target==null?[g.q]:[g.q,g.target];
       if(g.op!=="I" && g.op!=="M") emit(g.op,...wires);
       if(rate>0) {
-        const name=effects.length===1?"X_ERROR":effects.length===3?"DEPOLARIZE1":"DEPOLARIZE2";
+        const name=effects.length===1?(g.pauli??"X")+"_ERROR":effects.length===3?"DEPOLARIZE1":"DEPOLARIZE2";
         emit(name+"("+rate+")",...wires);
         locations.set(lines.length,{row,site,channel,wires});
         siteLines[row][site]=lines.length;
@@ -141,6 +142,7 @@ export async function adaptiveExperiment(p,plan,input,hw,io=null,axis="Bell") {
   if(plan.exit===DATA_EXIT && !io)
     throw Error("Use adaptiveExperiments to test both physical memories.");
   const noise=validateRates(input);
+  checkDevice(noise,hw);
   const {code:c,table,audit}=buildFlagDecoder(p,plan,noise);
   const probe=await silentProbe(p,c,hw,io,axis);
   const meta={protocol:"flag-bridge",input:io?io.preparation:"ideal_encoded",exit:io?DATA_EXIT:IDEAL_EXIT,

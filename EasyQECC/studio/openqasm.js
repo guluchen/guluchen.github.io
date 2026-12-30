@@ -1,7 +1,7 @@
 // OpenQASM for the scheduled gates and for the exact Stim streams produced by
 // memory.js. This is intentionally not a general-purpose Stim parser.
-import { adaptiveIO, DATA_EXIT } from "./adaptive-io.js?v=shared1";
-import { noiseLayers } from "./noise.js?v=timing1";
+import { adaptiveIO, DATA_EXIT } from "./adaptive-io.js?v=device1";
+import { noiseLayers } from "./noise.js?v=device1";
 
 const one={X:"x",Y:"y",Z:"z",H:"h",S:"s",S_DAG:"sdg"};
 const two={CX:"cx",CY:"cy",CZ:"cz"};

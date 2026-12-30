@@ -13,8 +13,8 @@
     }
   </script>
   <link rel="icon" href="./studio/mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./studio/studio.css?v=rate1">
-  <script type="module" src="./studio/app.js?v=origin1"></script>
+  <link rel="stylesheet" href="./studio/studio.css?v=device1">
+  <script type="module" src="./studio/app.js?v=device1"></script>
 </head>
 <body>
   <header class="mast"><div class="wrap top">
@@ -63,6 +63,10 @@
             <div class="field">
               <div class="line"><label for="graph">Connectivity graph</label><button class="mini" type="button" id="editGraph"><span data-icon="edit"></span>Edit</button></div>
               <select id="graph" name="graph"><option>Loading graphs…</option></select>
+              <details id="deviceGraphNotes" hidden>
+                <summary>Topology and calibration</summary>
+                <small id="deviceGeometry"></small>
+              </details>
             </div>
             <div class="stack">
               <fieldset class="methods">
@@ -222,6 +226,27 @@
               <option value="noiseless">Noiseless</option>
             </select></label>
             <small id="noiseInfo"></small>
+            <div id="deviceNoise" hidden>
+              <div id="devicePreview"></div>
+              <label id="fitField" class="check" hidden><input id="emeraldFit" type="checkbox">
+                Use fitted 100 ns for CZ waits
+              </label>
+              <small id="fitNote" hidden>Dicke-state depth fit only. CZ error rates stay unchanged. 1Q pulse time remains unknown.</small>
+              <label id="imputeField" class="check" hidden><input id="medianFill" type="checkbox">
+                Use same-snapshot medians for unreliable gates
+              </label>
+              <small id="calibrationNote"></small>
+              <details id="deviceAssumptions">
+                <summary>Model assumptions &amp; sources</summary>
+                <div class="device-times">
+                  <label>Reset error<input type="number" id="deviceReset" inputmode="decimal" value="0" required min="0" max="0.5" step="any"></label>
+                  <label>Reset (ns)<input type="number" id="deviceResetNs" inputmode="decimal" value="0" required min="0" step="any"></label>
+                  <label>Readout (ns)<input type="number" id="deviceReadoutNs" inputmode="decimal" value="0" required min="0" step="any"></label>
+                </div>
+                <div id="deviceSources"></div>
+                <button class="mini" type="button" id="saveDevice"><span data-icon="download"></span>Download noise model</button>
+              </details>
+            </div>
             <div id="pField">
               <label id="pLabel" for="p">Error probability p</label>
               <div id="pControl" role="group" aria-labelledby="pLabel">

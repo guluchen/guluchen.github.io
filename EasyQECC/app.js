@@ -824,7 +824,7 @@ async function refreshCatalog() {
   }
   state.backend = data?.presets ? "http" : "wasm";
   try {
-    data ??= await fetchJson(`presets.json?v=${ASSET_V}`);
+    data ??= await fetchJson("presets.json?v=braket1");
     if (!Array.isArray(data.presets) || !data.presets.length) throw new Error("Missing graph list");
     state.presets = data.presets;
     el("retryCatalog").hidden = true;

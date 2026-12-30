@@ -258,6 +258,8 @@ Conjugate independent generators to positive Z operators on distinct pivot qubit
 
 ## Noise models
 
+**[Device calibration and timing](device-models.md)** covers the three Amazon Braket snapshots from 2026-12-30 and the separate April Cepheus model. Select the matching chip in PCM to see its models. Each model identifies its sources and assumptions, including missing durations and the three temporary zero settings.
+
 In **Analysis**, select a noise model before estimating LER. Editing it clears the current estimate and any attached circuit distances. **Previous estimates → Restore** recovers the settings and LER of a prior run on this plan. The compiled Stim files and the local decoders use the same noise locations.
 
 | Model | 1Q | 2Q | Reset | Readout | Idle per unused live qubit |

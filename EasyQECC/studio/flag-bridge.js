@@ -3,7 +3,8 @@
 // the physical decoder. The original ideal score remains a separate option.
 import { bit, high, parity, pauliWord } from "./readout.js";
 import { acceptance, checkShots, random, wilson } from "./decode.js?v=wide1";
-import { noiseLayers, timingStats, waits } from "./noise.js?v=timing1";
+import { noiseLayers, timingStats, waits } from "./noise.js?v=device1";
+import { gateRate, readoutRate } from "./device-noise.js?v=device1";
 
 export function flagEligibility(p) {
   const m = p.pcm.length;
@@ -41,7 +42,11 @@ function sites(p,row,source,noise,stats) {
   for(let i=layers.length-1;i>=0;i--) {
     // The forward order is the exact sampler order. Keep location metadata
     // next to its Pauli response so the distance probe uses the same channels.
-    for(const {q,key,rate} of waiting[i]) sites.push([key,single(x[q],z[q]),rate,{tick:i,op:"I",q}]);
+    for(const {q,key,rate,op} of waiting[i]) {
+      const pauli=op?.[0];
+      const effects=pauli ? [pauli==="X"?x[q]:pauli==="Y"?x[q]^z[q]:z[q]] : single(x[q],z[q]);
+      sites.push([key,effects,rate,{tick:i,op:"I",q,...(pauli?{pauli}:{})}]);
+    }
     for(const g of [...layers[i]].reverse()) {
       const {op,q,target:t}=g;
       const loc={tick:i,op,q,target:t};
@@ -49,17 +54,17 @@ function sites(p,row,source,noise,stats) {
         const index=out.indexOf(q);
         if(index<0) throw Error("Unexpected flag readout.");
         x[q]=bit(2*p.n+index); z[q]=0n;
-        sites.push(["measurement",[x[q]],noise.measurement,loc]);
+        sites.push(["measurement",[x[q]],readoutRate(noise,q),loc]);
       } else if(op==="R") {
         sites.push(["reset",[x[q]],noise.reset,loc]);
         x[q]=z[q]=0n;
       } else if(op==="CX" || op==="CZ") {
         const a=[0n,...single(x[q],z[q])], b=[0n,...single(x[t],z[t])];
-        sites.push(["two_qubit",a.flatMap(u=>b.map(v=>u^v)).slice(1),noise.two_qubit,loc]);
+        sites.push(["two_qubit",a.flatMap(u=>b.map(v=>u^v)).slice(1),gateRate(noise,op,q,t,layers[i],stats),loc]);
         if(op==="CX") { x[q]^=x[t]; z[t]^=z[q]; }
         else { x[q]^=z[t]; x[t]^=z[q]; }
       } else {
-        sites.push(["single_qubit",single(x[q],z[q]),noise.single_qubit,loc]);
+        sites.push(["single_qubit",single(x[q],z[q]),gateRate(noise,op,q,t,layers[i],stats),loc]);
         if(op==="H") [x[q],z[q]]=[z[q],x[q]];
         else if(op==="S" || op==="S_DAG") x[q]^=z[q];
         else throw Error("Unknown adaptive gate.");

@@ -9,7 +9,7 @@ import { circuitFiles, encodingStim, prepareInputs } from "./analysis.js";
 import { savedPreparation } from "./project.js";
 
 const usage=[
-  "node encode.mjs placement.json [--solution 1] [--model sd6|si1000|custom|noiseless] [--p 0.001]",
+  "node encode.mjs placement.json [--solution 1] [--model sd6|si1000|custom|noiseless|garnet-20261230|emerald-20261230|cepheus-20261230|cepheus-202604] [--p 0.001]",
   "  [--preparation product|ideal|projected|hardware|verified-once|verified] [--geher]",
   "  [--noise settings.json] [--preview] [--export-dir DIR] > encoding.json",
   "New placements default to hardware. Saved inputs retain their method unless overridden.",

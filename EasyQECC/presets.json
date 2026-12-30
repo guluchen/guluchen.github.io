@@ -8,7 +8,13 @@
     },
     {
       "group": "vendor",
-      "id": "iqm-garnet-20",
+      "id": "iqm-emerald-54",
+      "label": "IQM Emerald 54",
+      "n_qubits": 54
+    },
+    {
+      "group": "vendor",
+      "id": "iqm-garnet-20-braket",
       "label": "IQM Garnet 20",
       "n_qubits": 20
     },
@@ -71,6 +77,18 @@
       "id": "rigetti-aspen-9",
       "label": "Rigetti Aspen-9",
       "n_qubits": 31
+    },
+    {
+      "group": "vendor",
+      "id": "rigetti-cepheus-1-108q",
+      "label": "Rigetti Cepheus-1-108Q",
+      "n_qubits": 107
+    },
+    {
+      "group": "local",
+      "id": "iqm-garnet-20",
+      "label": "4 × 5 grid (legacy)",
+      "n_qubits": 20
     },
     {
       "group": "local",

@@ -1,9 +1,9 @@
 // Endpoints for the adaptive experiment. The only information shared with
 // the decoder is the first flag pattern, the repeat syndrome (when present)
 // and the compatible parities available in the final physical readout.
-import { memory, propagateFaults } from "./memory.js?v=shared1";
+import { memory, propagateFaults } from "./memory.js?v=device1";
 import { bit, indices, parity, readout } from "./readout.js";
-import { routedInput } from "./verification.js";
+import { routedInput } from "./verification.js?v=device1";
 
 export const DATA_EXIT="final_data_readout", IDEAL_EXIT="ideal_recovery";
 
@@ -28,7 +28,7 @@ function boundarySites(p,exp,entry) {
     if(!rate) return;
     const {op,q,t:target,tick,channel}=g;
     sites.push([channel??"measurement",choices,rate,{op,q,target,tick,
-      pauli:op==="Z_ERROR"?"Z":"X"}]);
+      pauli:op==="Z_ERROR"?"Z":op==="Y_ERROR"?"Y":"X"}]);
   });
   return sites.reverse();
 }

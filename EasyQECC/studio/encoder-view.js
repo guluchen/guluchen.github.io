@@ -1,7 +1,7 @@
 import { $, el, show, svg, rate, note, button } from "./ui.js";
 import { coordsFor } from "./graph.js?v=enc1";
 import { edgeKey } from "../hardware.js?v=20261223-placement1";
-import { encodingStim } from "./analysis.js?v=state1";
+import { encodingStim } from "./analysis.js?v=device1";
 import { drawTrace, clearTrace } from "./circuit-trace.js?v=projection1";
 import { targetState } from "./memory-bases.js?v=wires1";
 import { scientific } from "./probability.js?v=curve1";
@@ -384,12 +384,14 @@ export function encoderView() {
     for(const [i,{encoding:e}] of info.entries()) {
       const primary=e.physical_pairs+" "+e.native+" · "+(e.locations.single_qubit??0)+" single-qubit gates";
       const t=e.timing;
-      const duration=t.elapsed_ns!=null?" · "+Number((t.elapsed_ns/1000).toPrecision(5))+" µs":"";
+      const duration=t.elapsed_ns!=null?" · "+Number((t.elapsed_ns/1000).toPrecision(5))+" µs":
+        t.unknown_layers?" · Partial timing · "+t.unknown_layers+" layers with missing durations":"";
       const extra=e.additional_sites.length?" · Extra sites "+e.additional_sites.map(q=>hardware.ids[q]).join(", "):"";
       const costs=e.locations.reset+" resets · "+t.layers+" layers · "+t.idle_locations+" waits"+duration;
       const v=e.verification;
       box.append(el("div","encoder-row",el("strong","",context.memories[i].name),el("div","",
         el("b","",primary),el("small","",costs),
+        ...(t.imputed_gates?[el("small","",t.imputed_gates+" gates use same-snapshot medians")]:[]),
         ...(v?[el("small","",v.passes+" verification "+(v.passes===1?"pass":"passes")+" · "+v.detectors+" readouts included")]:[]),
         el("small","",e.projection?e.projection.readouts+" readouts · "+e.helpers.length+" ancilla sites":
           e.helpers.length+" temporary wires · "+e.total_sites+" sites "+

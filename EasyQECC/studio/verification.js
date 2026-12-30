@@ -3,8 +3,8 @@
 // This is not a verifier for an arbitrary unknown input.
 import { bit, indices, parity, readout } from "./readout.js?v=verify1";
 import { inputConflicts } from "./input-checks.js";
-import { parityTree, routingGraph } from "./hardware-encoding.js";
-import { noiseLayers } from "./noise.js?v=enc1";
+import { parityTree, routingGraph } from "./hardware-encoding.js?v=device1";
+import { noiseLayers } from "./noise.js?v=device1";
 
 export const verificationCount=mode=>mode==="verified"?2:mode==="verified-once"?1:0;
 export const routedInput=mode=>mode==="hardware" || verificationCount(mode)>0;

@@ -1,10 +1,11 @@
-import { validateRates } from "./noise.js?v=enc1";
-export { physicalRates, validateRates } from "./noise.js?v=enc1";
+import { validateRates } from "./noise.js?v=device1";
+import { checkDevice } from "./device-noise.js?v=device1";
+export { physicalRates, validateRates } from "./noise.js?v=device1";
 import { score } from "./decode.js?v=wide1";
-import { errorModel, memory, stimText } from "./memory.js?v=shared1";
-export { encodingStim } from "./memory.js?v=shared1";
-import { adaptiveIO, checkAdaptiveInput, DATA_EXIT, IDEAL_EXIT } from "./adaptive-io.js?v=shared1";
-import { runFlagCycle } from "./flag-bridge.js?v=wide1";
+import { errorModel, memory, stimText } from "./memory.js?v=device1";
+export { encodingStim } from "./memory.js?v=device1";
+import { adaptiveIO, checkAdaptiveInput, DATA_EXIT, IDEAL_EXIT } from "./adaptive-io.js?v=device1";
+import { runFlagCycle } from "./flag-bridge.js?v=device1";
 import { bit, chooseReadout, readout } from "./readout.js?v=verify1";
 
 // Only the verifier's readouts matter for acceptance. For a parity w,
@@ -82,6 +83,7 @@ export async function prepareInputs(p,hw,noise,preparation,plan={}) {
   const boundary=inputBoundary??(id==="geher"?"geher":"routed");
   if(!["geher","routed"].includes(boundary)) throw Error("Unknown input gate set.");
   const rates=validateRates(noise), probes=chooseReadout(p);
+  checkDevice(rates,hw);
   const noiseless=[];
   const encoders=await Promise.all(probes.axes.map(async (axes,i)=>{
     const logicals=readout(p,axes).logicals.map(m=>[...axes].map((a,j)=>m&bit(j)?a:"I").join(""));
@@ -108,6 +110,7 @@ export async function prepareInputs(p,hw,noise,preparation,plan={}) {
 export function runMemory(p, plan, setting, progress) {
   const { decoder, shots, seed, preparation="product" } = setting;
   const noise = validateRates(setting.noise);
+  checkDevice(noise,plan.hw);
   if (plan.id === "flag-bridge") {
     // Legacy exports had no exit field and used a single, ideal Bell score.
     const exit=plan.exit??IDEAL_EXIT;

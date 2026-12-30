@@ -2,7 +2,7 @@
 import init,{ConnectedCluster} from "./cc/distqldpc2.js";
 import {bellProbe,cssMatrices,verifyCodeWord} from "./encoding.js";
 import {solverStim,faultLocations} from "./cc-stim.js";
-import {fingerprint} from "./analysis.js?v=state1";
+import {fingerprint} from "./analysis.js?v=device1";
 
 export const build="1984b74e6899ef722bfc06238e66b42207507143";
 export const loadDistance=bytes=>init({module_or_path:bytes ?? new URL("./cc/distqldpc2_bg.wasm?v=1984b74",import.meta.url)});

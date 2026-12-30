@@ -1,6 +1,7 @@
 import { $, el, icon } from "./ui.js";
-import { sourceInfo } from "./papers.js?v=refs1";
+import { sourceInfo } from "./papers.js?v=device1";
 import { title } from "./pcm.js?v=place1";
+import { isDevice } from "./device-noise.js?v=device1";
 
 const sections=[
   ["PCM & placement","EasyQECC selects physical sites. Direct uses one local ancilla. Mixed allows each check to use its own geometry.",["tree","tangled","cadical","catalog"]],
@@ -8,6 +9,8 @@ const sections=[
   ["Syndrome extraction","The selected checks determine which gates, readouts and frame updates the circuit needs.",["bridge","boris","extended","alpha"]],
   ["Analysis","EasyQECC measures failure over the complete protocol. Its fixed-circuit LUT scores up to two events and can fall back to BP + OSD-0.",["sd6","idle","bpFirst","bp"]],
   ["Circuit files","",["stim","qasm2","qasm3"]],
+  ["Device noise","The selected model lists its calibration date, missing values and time assumptions under Model assumptions & sources.",
+    ["avgFidelity","idleTwirl","garnetTime","emeraldFit","iqmTopology"]],
   ["Further reading","",["quits"]],
 ];
 
@@ -21,6 +24,14 @@ function current(c) {
   const noise=()=>{
     if(["sd6","si1000"].includes(c.noise)) keys.push("sd6");
     if(c.noise==="custom" && c.autoIdle) keys.push("idle");
+    if(isDevice(c.noise)) {
+      keys.push("avgFidelity","idleTwirl");
+      if(c.noise==="garnet-20261230") keys.push("garnetTime","iqmTopology");
+      if(c.noise==="emerald-20261230") {
+        keys.push("iqmTopology");
+        if($("emeraldFit").checked) keys.push("emeraldFit");
+      }
+    }
   };
   let note;
   if(c.step===1) {
@@ -46,6 +57,7 @@ function current(c) {
     keys.push(...c.sources);
     if(c.strategy==="joint") keys.push("alpha");
     keys.push("cc");
+    if(isDevice(c.noise)) noise();
   } else {
     note="EasyQECC scores the logical result at the end of the complete protocol.";
     if(c.decoder==="flag") keys.push("bridge");

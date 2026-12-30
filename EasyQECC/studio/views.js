@@ -3,12 +3,12 @@ import { flippedLogicals, targetState } from "./memory-bases.js?v=wires1";
 import { drawTrace } from "./circuit-trace.js?v=wires1";
 import { codeLabel, kinds, title, sharingUsage } from "./pcm.js?v=place1";
 import { decoders, zeroFailureSamples } from "./decode.js?v=wide1";
-import { papers } from "./papers.js?v=shared1";
-import { labels, nativeGate } from "./noise.js?v=enc1";
-import { DATA_EXIT } from "./adaptive-io.js?v=shared1";
-import { verificationCount } from "./verification.js";
+import { papers } from "./papers.js?v=device1";
+import { labels, nativeGate } from "./noise.js?v=device1";
+import { DATA_EXIT } from "./adaptive-io.js?v=device1";
+import { verificationCount } from "./verification.js?v=device1";
 import { scientific } from "./probability.js?v=curve1";
-import { gateSummary, intervalLabel } from "./ler-curve.js?v=rate1";
+import { gateSummary, intervalLabel } from "./ler-curve.js?v=device1";
 
 export function summary(candidates,index,report,select) {
   const {p}=candidates[index];
@@ -409,6 +409,15 @@ export function showDistances(plan,distances,noise,enabled) {
 
 function noiseDescription(noise) {
   const t=noise.timing;
+  if(noise.device) {
+    const d=t.durations_ns, a=noise.assumptions;
+    const time=v=>v==null?"unknown":v+" ns";
+    return [noise.device.name,noise.device.as_of,
+      "1Q "+time(d.single_qubit),"CZ "+time(d.two_qubit)+(a.effective_100ns?" (fit)":""),
+      ...(noise.model==="cepheus-20261230"?["April gate times"]:[]),
+      ...(a.median_fill?["Median replacement enabled"]:[]),
+      "Assumed reset "+scientific(a.reset_error)+" / "+d.reset+" ns","Readout "+d.measurement+" ns"].join(" · ");
+  }
   if (t) {
     const ops=Object.values(t.durations_ns).join(" / ");
     const extra=Object.entries(t.overrides_ns).map(([op,ns])=>op+" "+ns+" ns");
@@ -426,7 +435,11 @@ function timingLine(report,memories) {
     return values[0]===values[1] || runs.length===1?values[0]:memories[0].name+" "+values[0]+" / "+memories[1].name+" "+values[1];
   }
   const items=[prefix,display("layers")+" physical layers"];
-  if (noise.timing) items.push(display("elapsed_ns",1000)+" µs");
+  if (noise.timing?.partial) items.push(display("known_ns",1000)+" µs from known times only",
+    display("unknown_layers")+" layers with missing durations");
+  else if (noise.timing) items.push(display("elapsed_ns",1000)+" µs");
+  if(noise.device && runs.some(run=>run.timing.imputed_gates>0))
+    items.push(display("imputed_gates")+" gates with median replacements");
   if (noise.model==="si1000") items.push(display("measurement_reset_layers")+" layers with reset or readout",
     display("resonator_idle_locations")+" extra noise locations");
   return items.join(" · ");

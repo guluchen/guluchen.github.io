@@ -1,6 +1,6 @@
-import { alignPlan } from "./align.js?v=align1";
+import { alignPlan } from "./align.js?v=device1";
 import { chooseReadout } from "./readout.js?v=verify1";
-import { runMemory, circuitFiles, prepareInputs } from "./analysis.js?v=wide1";
+import { runMemory, circuitFiles, prepareInputs } from "./analysis.js?v=device1";
 
 self.onmessage = async ({data}) => {
   const {type,p,plan,settings} = data;
@@ -11,18 +11,18 @@ self.onmessage = async ({data}) => {
     if (type === "encoding") return self.postMessage({report:await prepareInputs(
       p,data.hw,settings.noise,settings.preparation,plan)});
     if (type === "files" && plan.id==="flag-bridge") {
-      const {adaptiveExperiments}=await import("./adaptive-distance.js?v=shared1");
+      const {adaptiveExperiments}=await import("./adaptive-distance.js?v=device1");
       const exps=await adaptiveExperiments(p,plan,settings.noise,plan.hw,settings.preparation);
       return self.postMessage({report:exps.map(e=>e.file)});
     }
     if (type === "files") return self.postMessage({report:await circuitFiles(p,plan,settings.noise,settings.preparation)});
     if (type === "cc-code" || type === "cc-circuit" || type === "cc-adaptive") {
-      const {loadDistance,codeDistance,circuitDistance}=await import("./distance.js?v=cc1984b74");
+      const {loadDistance,codeDistance,circuitDistance}=await import("./distance.js?v=device1");
       await loadDistance();
       const progress=({lower_bound,upper_bound,metric,axis})=>
         self.postMessage({type:"event",event:{type:"bounds",metric,axis,lower_bound,upper_bound}});
       if(type==="cc-adaptive") {
-        const {adaptiveExperiments,adaptiveReport}=await import("./adaptive-distance.js?v=shared1");
+        const {adaptiveExperiments,adaptiveReport}=await import("./adaptive-distance.js?v=device1");
         const exps=await adaptiveExperiments(p,plan,settings.noise,data.hw,settings.preparation??"ideal");
         const result=await adaptiveReport(exps,{progress});
         return self.postMessage({report:{result,files:exps.map(e=>e.file),stim:exps.length===1?exps[0].file.stim:null}});
