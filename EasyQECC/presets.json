@@ -85,6 +85,42 @@
       "n_qubits": 107
     },
     {
+      "group": "azure",
+      "id": "rigetti-cepheus-1-108q-azure",
+      "label": "Rigetti Cepheus-1-108Q · nominal",
+      "n_qubits": 108
+    },
+    {
+      "group": "azure",
+      "id": "ionq-forte-1",
+      "label": "IonQ Forte 1",
+      "n_qubits": 36
+    },
+    {
+      "group": "azure",
+      "id": "ionq-forte-enterprise-1",
+      "label": "IonQ Forte Enterprise 1",
+      "n_qubits": 36
+    },
+    {
+      "group": "azure",
+      "id": "quantinuum-h2-1",
+      "label": "Quantinuum H2-1",
+      "n_qubits": 56
+    },
+    {
+      "group": "azure",
+      "id": "quantinuum-h2-2",
+      "label": "Quantinuum H2-2",
+      "n_qubits": 56
+    },
+    {
+      "group": "archive",
+      "id": "ionq-aria-1",
+      "label": "IonQ Aria 1 · retired",
+      "n_qubits": 25
+    },
+    {
       "group": "local",
       "id": "iqm-garnet-20",
       "label": "4 × 5 grid (legacy)",
