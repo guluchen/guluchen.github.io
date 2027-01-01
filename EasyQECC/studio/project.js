@@ -1,4 +1,4 @@
-import { assertPlacement, layoutFromPoint, pcmMethod, routeSites } from "./pcm.js?v=place1";
+import { assertPlacement, layoutFromPoint, pcmMethod, routeSites } from "./pcm.js?v=spaceflags1";
 
 // A bare placement starts a new experiment. Legacy memory reports omitted
 // the product method. Legacy Flag-Bridge always used an ideal Bell boundary.

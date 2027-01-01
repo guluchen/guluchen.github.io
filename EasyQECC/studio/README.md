@@ -26,8 +26,21 @@ choose any of these routes per check. Direct rows remain legal in all modes.
 SPACE chooses the number of data sites and checks, encodes at least one
 logical qubit and reserves each helper for one check. Each search has one
 time budget (default 30 seconds). Select **Search engine → SAT** for explicit
-sizes, CSS-only rows, shared ancillas, flags or several solutions.
+sizes, CSS-only rows, shared ancillas or flags, or several solutions.
 **Place PCM** retains its separate solver for existing codes.
+
+**Flags / check** defaults to zero. Try Bridge on the 5 × 5 grid with
+minimum distance 3 and one flag per check. SPACE maintains a bipartite
+matching between active stabilizers and available flag sites. It can
+reassign flags as data and helpers occupy new sites. Each check needs
+the specified number of distinct neighbours of its primary ancilla.
+They must all touch the same primary even when a row has two helpers.
+Data sites, mandatory Tangled corners and helpers are unavailable.
+When the matching fails, later columns can only restrict the choices
+further, so SPACE backtracks. Search statistics count matching checks
+and branches rejected by flag constraints, including site capacity.
+The placement reserves the wires. Fault tolerance still depends on
+the extraction protocol, order of gates and decoder.
 
 ## Choose a square grid
 
