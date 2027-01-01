@@ -176,6 +176,16 @@ export function candidates(event, hw, knownDistance, request) {
     list.push({...event.placement,d,t,score:t==null ? null : k*t*t/n,
       distance_check:catalog ? "catalog" : d ? "bundled" : "unknown"});
   }
+  if(request?.synth?.engine==="space") {
+    const p=list[0];
+    if(event.synth?.engine!=="space" || event.synth.method!==request.synth.method ||
+       event.synth.d_min!==request.synth.d_min || list.length>1 ||
+       (p && (event.synth.counts?.stop!=="found" || p.k<1 || !Number.isInteger(p.d) ||
+         p.d<request.synth.d_min || pcmMethod(p,request.synth.method)!==request.synth.method ||
+         p.routes.some(r=>r.flags.length || r.sites.length>2)))) {
+      throw Error("The solver returned a result inconsistent with the SPACE request.");
+    }
+  }
   return list.map(p => {
     assertPlacement(p, hw, request);
     return { p, layout:event.layout ?? layoutFromPoint(p, hw), pcmMethod:pcmMethod(p,event.synth?.method ?? request?.place_method) };
@@ -184,6 +194,13 @@ export function candidates(event, hw, knownDistance, request) {
 
 export function noResult(event) {
   const stop = event.synth?.counts.stop ?? event.status;
+  if (event.synth?.engine==="space") {
+    const target="d ≥ "+event.synth.d_min;
+    if(stop==="exhausted") return "SPACE completed the search. No code meets "+target+
+      " on this graph with "+title(event.synth.method)+" and dedicated ancillas. Try a lower distance, a different geometry or SAT with sharing.";
+    if(stop==="resource_limit") return "SPACE reached its resource limit. Feasibility is unknown. Try a sparser graph or Direct.";
+    if(stop==="timeout") return "SPACE reached the time limit. Feasibility for "+target+" is unknown. Try a longer time limit.";
+  }
   const reason = {
     exhausted:"The search exhausted the current constraints without a usable placement. Try allowing helpers or sharing ancillas.",
     model_limit:"The model budget ended before finding a solution. Increase the model limit or relax a constraint.",

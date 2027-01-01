@@ -110,6 +110,11 @@ select{
 input[type=number]:hover,select:hover,textarea:hover{border-color:var(--muted)}
 .fields,.method-grid,.switch{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .fields var{color:var(--quiet);font-size:15px;margin-left:2px}
+#engineField select{width:calc(50% - 6px)}
+#searchLimits{display:contents}
+#searchLimits.space{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:end}
+#searchLimits.space .fields{grid-template-columns:1fr}
+#spaceHint{margin-top:-5px}
 #timeFields.time-only{grid-template-columns:1fr}
 #timeFields{align-items:end}
 .fields.border{border-top:1px solid var(--soft);padding-top:17px}

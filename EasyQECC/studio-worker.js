@@ -7,7 +7,7 @@ import init, {
   runSolve,
   cancelSolve,
   parseGraphEl,
-} from "./studio/pkg/easyqecc_wasm.js?v=place1";
+} from "./studio/pkg/easyqecc_wasm.js?v=space1";
 
 /** From `worker.js?v=…` so the wasm binary URL can be cache-busted with the page. */
 const ASSET_V = new URL(import.meta.url).searchParams.get("v") || "0";
@@ -116,9 +116,14 @@ function wireBridge() {
   );
 }
 
-async function ensureReady() {
-  if (ready) return ready;
-  ready = (async () => {
+// SPACE, graph parsing and route compilation use only Rust. Keep the SAT
+// runtime out of their startup and failure paths, including on mobile.
+let satReady = null;
+async function ensureReady(needsSAT = true) {
+  ready ??= init({module_or_path: new URL(`./studio/pkg/easyqecc_wasm_bg.wasm?v=${ASSET_V}`, import.meta.url)});
+  await ready;
+  if (!needsSAT) return;
+  satReady ??= (async () => {
     cadicalMod = await createModule({
       locateFile: (file) => {
         if (file.endsWith(".wasm")) {
@@ -127,11 +132,9 @@ async function ensureReady() {
         return file;
       },
     });
-    // Query string forces browsers/CDNs to fetch the wasm that matches this page build.
-    await init({ module_or_path: new URL(`./studio/pkg/easyqecc_wasm_bg.wasm?v=${ASSET_V}`, import.meta.url) });
     wireBridge();
   })();
-  return ready;
+  await satReady;
 }
 
 function runBrowserSolve(request, report) {
@@ -153,7 +156,7 @@ self.onmessage = async (ev) => {
   const msg = ev.data || {};
   try {
     if (msg.type === "init") {
-      await ensureReady();
+      await ensureReady(!msg.rustOnly);
       self.postMessage({ type: "ready" });
       return;
     }
@@ -170,17 +173,18 @@ self.onmessage = async (ev) => {
       return;
     }
     if (msg.type === "parseGraph") {
-      await ensureReady();
+      await ensureReady(false);
       const json = parseGraphEl(msg.id || "custom", msg.el || "");
       self.postMessage({ type: "graph", requestId: msg.requestId, graph: JSON.parse(json) });
       return;
     }
     if (msg.type === "solve") {
-      await ensureReady();
+      const req = msg.request || {};
+      const space = req.mode === "synth" && req.synth?.engine === "space";
+      await ensureReady(!space && req.mode !== "plan");
       cancelled = false;
       timedOut = false;
       deadlineMs = null;
-      const req = msg.request || {};
       const report = (event) => self.postMessage({ type: "event", event });
       if (req.mode === "synth") report({ type: "synth-start" });
       // The full QEC Challenge catalogue is distributed with the Pages site.

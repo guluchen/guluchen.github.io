@@ -75,6 +75,8 @@ export function workerTask(url, input, {
       }
     };
     deadline(startup, `Loading ${label} timed out. Check your connection and retry.`);
-    post({ type: "init" });
+    const rustOnly = input.type === "parseGraph" || (input.type === "solve" &&
+      (input.request?.mode === "plan" || input.request?.synth?.engine === "space"));
+    post(rustOnly ? {type:"init",rustOnly:true} : {type:"init"});
   });
 }

@@ -4,15 +4,40 @@
 
 Studio searches for a parity-check matrix (PCM) and a placement on a connectivity graph. The four steps are **PCM & placement → Encoding → Syndrome extraction → Analysis**. Prepare a known logical input, schedule the measurements and compare decoders on the same circuit. The browser and the terminal runner use the same WebAssembly solver. Your graph and results stay on your machine.
 
+## Synthesize with SPACE
+
+In **PCM → Synthesize**, choose a graph, a geometry and **Min. distance d**.
+Press **Synthesize PCM** to start. The default **SPACE** engine (Stabilizer
+Placement by Anticommutation-guided Column Extension) constructs the checks
+and their placement together. It extends the PCM one data column at a time,
+prioritizing pairs of rows that still anticommute. It stops at the first
+verified code meeting the distance threshold (default 3). The reported
+distance belongs to that code. Larger distances or smaller placements may
+still be possible. A timeout or resource limit leaves feasibility open.
+
+Try [Direct](https://guluchen.github.io/EasyQECC/?method=direct),
+[Bridge](https://guluchen.github.io/EasyQECC/?method=bridge),
+[Tangled](https://guluchen.github.io/EasyQECC/?method=tangled) or
+[Mixed](https://guluchen.github.io/EasyQECC/?method=mixed). Direct uses one
+ancilla adjacent to all data in its check. Bridge allows an adjacent helper.
+Tangled allows a pair of ancillas with two shared data contacts. Mixed can
+choose any of these routes per check. Direct rows remain legal in all modes.
+
+SPACE chooses the number of data sites and checks, encodes at least one
+logical qubit and reserves each helper for one check. Each search has one
+time budget (default 30 seconds). Select **Search engine → SAT** for explicit
+sizes, CSS-only rows, shared ancillas, flags or several solutions.
+**Place PCM** retains its separate solver for existing codes.
+
 ## Choose a square grid
 
 The 5 × 5 grid stays in **Featured**. Under **Connectivity graph → Square grids**, choose any side length from 6 through 20. Each site connects to its horizontal and vertical neighbours. The grid has no diagonals or wraparound. A site in row `r` and column `c` has ID `r × side + c`, starting at zero in the top left.
 
 [6 × 6](https://guluchen.github.io/EasyQECC/?graph=grid-6x6) · [10 × 10](https://guluchen.github.io/EasyQECC/?graph=grid-10x10) · [15 × 15](https://guluchen.github.io/EasyQECC/?graph=grid-15x15) · [20 × 20](https://guluchen.github.io/EasyQECC/?graph=grid-20x20)
 
-The links select a graph without starting a search. Zoom in to see site IDs on dense grids. The browser and terminal runner accept up to 400 physical sites. Synthesis still uses at most 255 data qubits and 256 checks. Large searches can reach the time limit.
+The links select a graph without starting a search. Zoom in to see site IDs on dense grids. The browser and terminal runner accept up to 400 physical sites. The SAT size controls allow at most 255 data qubits and 256 checks. Large searches can reach the time limit.
 
-## Try all four methods on the 5 × 5 grid
+## SAT presets on the 5 × 5 grid
 
 **Max shared ancilla** counts the extra checks allowed on each physical ancilla or flag. Set **0** for one check per site. Enter **1** for up to two checks per site, **2** for three, and so on. The same cap applies to syndrome roots, all bridge sites, both Tangled readouts and flags. Each check counts once, even when it is measured repeatedly. Data sites remain separate. Flags cannot double as measurement sites.
 
@@ -22,10 +47,10 @@ Choose a method and press **Synthesize PCM**. On the 5 × 5 grid, choosing a met
 
 | Method | Minimum n | CSS checks only | Max shared ancilla | Maximum bridges per check | Maximum weight |
 | --- | ---: | --- | --- | ---: | ---: |
-| [Direct](https://guluchen.github.io/EasyQECC/?method=direct) | 9 | Yes | 0 | 0 | n |
-| [Bridge](https://guluchen.github.io/EasyQECC/?method=bridge) | 6 | No | 4 | 1 | n |
-| [Tangled](https://guluchen.github.io/EasyQECC/?method=tangled) | 5 | No | 3 | 0 | n |
-| [Mixed](https://guluchen.github.io/EasyQECC/?method=mixed) | 7 | No | 5 | 4 | 4 |
+| [Direct](https://guluchen.github.io/EasyQECC/?engine=sat&method=direct) | 9 | Yes | 0 | 0 | n |
+| [Bridge](https://guluchen.github.io/EasyQECC/?engine=sat&method=bridge) | 6 | No | 4 | 1 | n |
+| [Tangled](https://guluchen.github.io/EasyQECC/?engine=sat&method=tangled) | 5 | No | 3 | 0 | n |
+| [Mixed](https://guluchen.github.io/EasyQECC/?engine=sat&method=mixed) | 7 | No | 5 | 4 | 4 |
 
 Each search uses k ≥ 1, d ≥ 3, zero flags, 30 seconds and at most 1,000 SAT models per size. It stops at the first accepted solution. The presets illustrate different geometry choices. To compare runtimes under identical constraints, enter matching values for all methods.
 
@@ -64,7 +89,7 @@ Open **Encoding** with the selected PCM and placement. New experiments use **Har
 
 Extraction starts with the method selected in PCM. Direct starts with Basic syndrome extraction and a joint three-round schedule. Bridge, Tangled and Mixed start with their respective CX schedules. You can still choose a compatible alternative.
 
-The method determines which routes SAT can use. The circuit follows the actual assignment for each check. For example, a Mixed search can yield a placement that uses only Bridge checks. Circuit keeps the Mixed method and shows the Bridge checks it will run. No extra contacts are introduced to force a mixture.
+The method determines which routes the search can use. The circuit follows the actual assignment for each check. For example, a Mixed search can yield a placement that uses only Bridge checks. Circuit keeps the Mixed method and shows the Bridge checks it will run. No extra contacts are introduced to force a mixture.
 
 In each of three rounds, Direct checks use a single syndrome ancilla and Bridge checks use their assigned trees. Both are read once. Tangled checks use two readings of the pair and a conditional Pauli frame update. **Parallel checks** and **One check at a time** change the order without changing these assignments. For placements with Tangled checks, the optional CZ schedule reads every check twice in a single schedule.
 
@@ -355,7 +380,7 @@ cd easyqecc-web
 git sparse-checkout set EasyQECC
 ```
 
-To run a search locally, select **Synthesize** in Studio, choose a graph, set **Seconds per n** and choose **Search options → Save search settings**. The file includes the graph and search parameters. The integer `request.max_shared_ancilla` ranges from 0 to 255. Older files with `distinct_ancilla: true` still require disjoint sites. An explicit legacy `false` preserves unrestricted sharing. Save it as `search.json` in the checkout and run the following command.
+To run a search locally, select **Synthesize** in Studio, choose a graph, set **Time limit (s)** for SPACE or **Seconds per n** for a SAT size search and choose **Search options → Save search settings**. The file includes the graph and search parameters. SPACE files set `request.synth.engine` to `space`. Files saved before the engine selector replay with SAT. The integer `request.max_shared_ancilla` ranges from 0 to 255. Older files with `distinct_ancilla: true` still require disjoint sites. An explicit legacy `false` preserves unrestricted sharing. Save it as `search.json` in the checkout and run the following command.
 
 ```sh
 node EasyQECC/studio/synth.mjs search.json > placement.json
@@ -365,7 +390,7 @@ Progress goes to the terminal. On success, open **⋯ → Open placement** in St
 
 Exit code 0 means a placement was found. Exit code 2 means the run returned no placement. Check the JSON for timeouts and other limits before concluding that a search was exhaustive. Exit code 1 indicates a configuration or execution error.
 
-## How the search grows
+## How the SAT search grows
 
 Each search starts with the selected measurement geometry. Select **CSS checks only** to require each row to use only X or only Z on the data it touches. Otherwise the solver can mix Pauli types.
 

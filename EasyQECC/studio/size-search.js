@@ -1,4 +1,4 @@
-import { workerTask } from "../worker-task.js?v=20261223-placement1";
+import { workerTask } from "../worker-task.js?v=space1";
 
 // Only form fields vary. Neither the PCM nor its layout is supplied.
 const gridInputs = {
@@ -67,7 +67,7 @@ export function solverAttempt(solveURL,{sweepMode,signal,update}) {
     let started=false;
     try {
       return await workerTask(solveURL,{type:"solve",request:current},{signal,
-        label:"SAT solver",budget:1000*current.timeout_secs,onEvent:e=>{
+        label:current.synth?.engine==="space" ? "SPACE search" : "SAT solver",budget:1000*current.timeout_secs,onEvent:e=>{
           if(e.type==="synth-start") started=true;
           if(e.type!=="done" && e.message) update(e.message);
         }});

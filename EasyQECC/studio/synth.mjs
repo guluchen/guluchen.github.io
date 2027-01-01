@@ -4,7 +4,7 @@
 import { Worker as Thread, isMainThread, parentPort } from "node:worker_threads";
 import { existsSync, readFileSync } from "node:fs";
 import { workerTask } from "../worker-task.js";
-import { graphInfo, candidates } from "./pcm.js";
+import { graphInfo, candidates, noResult } from "./pcm.js";
 import { bridgeExample, searchSizes, solverAttempt, attemptLabels } from "./size-search.js";
 
 const local=path=>new URL(path,import.meta.url);
@@ -28,12 +28,13 @@ async function run(file) {
   const req=file==="--bridge-demo" ?
     {...bridgeExample,el:JSON.parse(readFileSync(local("./graphs.json"),"utf8")).find(g=>g.id===bridgeExample.graph).el} :
     job?.schema==="EasyQECC-search-v1" && job.request;
+  const space=req?.synth?.engine==="space";
   if(req?.mode!=="synth" || !req.synth || typeof req.el!=="string" ||
       (req.max_shared_ancilla!=null && (!Number.isInteger(req.max_shared_ancilla) ||
         req.max_shared_ancilla<0 || req.max_shared_ancilla>255)) ||
-      !Number.isInteger(req.n) || req.n<2 || req.n>255 ||
+      (!space && (!Number.isInteger(req.n) || req.n<2 || req.n>255)) ||
       (req.m!=null && (!Number.isInteger(req.m) || req.m<1 || req.m>256)) ||
-      !Number.isInteger(req.synth.solutions) || req.synth.solutions<1 || req.synth.solutions>64 ||
+      (!space && (!Number.isInteger(req.synth.solutions) || req.synth.solutions<1 || req.synth.solutions>64)) ||
       !Number.isInteger(req.k_min) || req.k_min<1 || req.k_min>254 ||
       !Number.isInteger(req.synth.d_min) || req.synth.d_min<2 ||
       !Number.isInteger(req.timeout_secs) || req.timeout_secs<1 || req.timeout_secs>86400 ||
@@ -43,7 +44,7 @@ async function run(file) {
   const signal=new AbortController().signal;
   const graph=await workerTask(workerURL,{type:"parseGraph",id:req.graph,el:req.el},
     {label:"Graph reader",signal,budget:10000});
-  const hw=graphInfo(graph,req.el), sweepMode=req.m==null;
+  const hw=graphInfo(graph,req.el), sweepMode=!space && req.m==null;
   const attempt=solverAttempt(workerURL,{sweepMode,signal,update:console.error});
   const progress=sweep=>{
     const row=sweep.attempts.at(-1);
@@ -55,7 +56,7 @@ async function run(file) {
     {request:req,result:await attempt(req)};
   const list=result ? candidates(result,hw,null,request) : [];
   if(!list.length) {
-    console.error("No placement found in this run.");
+    console.error(result ? noResult(result) : "No placement found in this run.");
     process.exitCode=2;
   }
   const report={schema:"EasyQECC-project-v1",hardware:{id:req.graph,el:req.el,vertices:hw.ids},

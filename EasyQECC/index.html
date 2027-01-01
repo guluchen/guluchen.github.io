@@ -13,8 +13,8 @@
     }
   </script>
   <link rel="icon" href="./studio/mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./studio/studio.css?v=device1">
-  <script type="module" src="./studio/app.js?v=device1"></script>
+  <link rel="stylesheet" href="./studio/studio.css?v=space1">
+  <script type="module" src="./studio/app.js?v=space1"></script>
 </head>
 <body>
   <header class="mast"><div class="wrap top">
@@ -90,25 +90,35 @@
               </div>
               <small id="autoInfo" aria-live="polite" hidden>Auto ranks compatible matrices by kd²/n.</small>
             </div>
-            <div class="fields" id="timeFields">
-              <label class="synth-only"><span id="nLabel">Min. data</span> <var>n</var><input type="number" id="n" name="n" required inputmode="numeric" min="2" max="255" value="9" aria-describedby="sizeHint"></label>
-              <label><span id="timeLabel">Seconds per n</span><input type="number" name="time" id="time" value="30" min="1" max="86400" inputmode="numeric" required></label>
-              <label id="bridgeField" hidden>Bridges / check
-                <select id="bridges" name="bridge_qubits" aria-label="Maximum bridges per check">
-                  <option value="1">Up to 1</option><option value="2">Up to 2</option>
-                </select>
-              </label>
-              <label id="mField" hidden>Checks <var>m</var><input type="number" id="m" name="m" required inputmode="numeric" min="1" max="256" value="8" disabled></label>
+            <div id="engineField" class="line">
+              <label for="engine">Search engine</label>
+              <select id="engine" name="engine" aria-describedby="spaceHint">
+                <option value="space" selected>SPACE</option>
+                <option value="sat">SAT</option>
+              </select>
             </div>
-            <div class="fields" id="minima">
-              <label>Min. logical <var>k</var><input type="number" id="kMin" name="k_min" min="1" required inputmode="numeric" value="1"></label>
-              <label>Min. distance <var>d</var><input type="number" id="dMin" name="d_min" min="2" required inputmode="numeric" value="3"></label>
+            <div id="searchLimits">
+              <div class="fields" id="timeFields">
+                <label class="synth-only"><span id="nLabel">Min. data</span> <var>n</var><input type="number" id="n" name="n" required inputmode="numeric" min="2" max="255" value="9" aria-describedby="sizeHint"></label>
+                <label><span id="timeLabel">Seconds per n</span><input type="number" name="time" id="time" value="30" min="1" max="86400" inputmode="numeric" required></label>
+                <label id="bridgeField" hidden>Bridges / check
+                  <select id="bridges" name="bridge_qubits" aria-label="Maximum bridges per check">
+                    <option value="1">Up to 1</option><option value="2">Up to 2</option>
+                  </select>
+                </label>
+                <label id="mField" hidden>Checks <var>m</var><input type="number" id="m" name="m" required inputmode="numeric" min="1" max="256" value="8" disabled></label>
+              </div>
+              <div class="fields" id="minima">
+                <label id="logicalField">Min. logical <var>k</var><input type="number" id="kMin" name="k_min" min="1" required inputmode="numeric" value="1"></label>
+                <label>Min. distance <var>d</var><input type="number" id="dMin" name="d_min" min="2" required inputmode="numeric" value="3"></label>
+              </div>
             </div>
+            <small id="spaceHint">Stop at the first code that meets <var>d</var>. SPACE chooses <var>n</var> and <var>k</var> ≥ 1. Each check has its own ancillas and no extra flags.</small>
             <small id="sizeHint" hidden></small>
             <label id="treeField" hidden>Max. bridges per check
               <input id="extra" name="extra" type="number" min="1" max="255" value="1" required inputmode="numeric">
             </label>
-            <div class="field">
+            <div class="field" id="sharingField">
               <div class="line">
                 <label for="maxSharedAncilla">Max shared ancilla</label>
                 <input type="number" id="maxSharedAncilla" name="max_shared_ancilla" value="0" min="0" max="255" step="1" inputmode="numeric" aria-describedby="sharingHint" required>
@@ -123,7 +133,7 @@
               <div class="tick-list" id="fixedField">
                 <label><input type="checkbox" id="fixedSize">Use fixed n and m</label>
               </div>
-              <div class="fields inset">
+              <div class="fields inset" id="advancedFields">
                 <label>Flags / check<input type="number" name="flags" id="flags" value="0" min="0" max="255" inputmode="numeric" required></label>
                 <label id="autoWeightField" hidden>Max. weight<input type="number" id="autoWeightMax" name="auto_weight_max" min="1" max="255" inputmode="numeric" placeholder="Auto" disabled></label>
                 <label id="autoDataField" hidden>Max. data <var>n</var><input type="number" id="autoNMax" name="auto_n_max" min="1" max="255" inputmode="numeric" placeholder="Auto" disabled></label>
@@ -572,11 +582,13 @@
       <button class="square close" aria-label="Close guide"><span data-icon="close"></span></button></div>
     <div class="dialog-body">
       <h3>1 &nbsp; PCM &amp; placement</h3>
-      <p>Pick a chip and set minimum values for <var>n</var>, <var>k</var> and <var>d</var>. Each size gets its own time and model budget. SAT chooses sites and Pauli rows together, using <var>m</var> = <var>n</var> − <var>k</var><sub>min</sub> checks. Actual <var>k</var> is <var>n</var> minus the binary stabilizer rank. The browser checks code distance using the exact Pauli search.</p>
-      <p>The search skips sizes below the quantum Singleton bound, then increases <var>n</var> by one until a size succeeds or the graph runs out of room for data, ancillas and flags. Open the size history for individual outcomes. Earlier timeouts leave the smallest feasible size unknown. For a single size, enable <b>Use fixed n and m</b> in Search options.</p>
+      <p>Pick a chip, a measurement geometry and a minimum code distance. The default engine, <b>SPACE</b> (Stabilizer Placement by Anticommutation-guided Column Extension), builds the matrix and placement together. When two rows anticommute on the columns built so far, it looks for another shared contact to restore commutation.</p>
+      <p>SPACE chooses the number of data qubits and checks, keeps at least one logical qubit and uses dedicated ancillas. Bridge allows one additional adjacent helper per check. Tangled requires two shared data contacts. A single time limit covers the search. It stops at the first code with <var>d</var> at least the requested value. The result gives that code’s distance. Larger distances may still be possible. A timeout leaves the question open.</p>
+      <p>Choose <b>SAT</b> to set minimum values for <var>n</var>, <var>k</var> and <var>d</var>. Each size gets its own time and model budget. SAT chooses sites and Pauli rows together, using <var>m</var> = <var>n</var> − <var>k</var><sub>min</sub> checks. Actual <var>k</var> is <var>n</var> minus the binary stabilizer rank. The browser checks code distance using the exact Pauli search.</p>
+      <p>SAT skips sizes below the quantum Singleton bound, then increases <var>n</var> by one until a size succeeds or the graph runs out of room for data, ancillas and flags. Open the size history for individual outcomes. Earlier timeouts leave the smallest feasible size unknown. For a single size, enable <b>Use fixed n and m</b> in Search options.</p>
       <p>Direct uses one syndrome site. Bridge allows a connected group. Tangled allows a pair of sites sharing two data qubits. Mixed can choose independently for each row. All four allow direct checks.</p>
       <p><b>Max shared ancilla</b> counts extra checks per physical ancilla or flag. Set 0 to keep all checks separate. Set 1 to let a site serve up to two checks. A site used as a bridge in one row and as a syndrome ancilla in another counts twice. Repeating a measurement in later rounds counts once.</p>
-      <p>For synthesis on the 5 × 5 grid, each method sets its own starting size and sharing limit. Direct uses 0, Bridge 4, Tangled 3 and Mixed 5. Once you edit a search setting, switching methods keeps the whole set of values. Use the button next to <b>Manual settings</b> to restore the selected method’s defaults.</p>
+      <p>For SAT synthesis on the 5 × 5 grid, each method sets its own starting size and sharing limit. Direct uses 0, Bridge 4, Tangled 3 and Mixed 5. Once you edit a search setting, switching methods keeps the whole set of values. Use the button next to <b>Manual settings</b> to restore the selected method’s defaults.</p>
       <p>For longer runs, choose <b>Search options → Save search settings</b> and follow the <a href="https://github.com/guluchen/guluchen.github.io/tree/main/EasyQECC/studio#run-a-search-locally" target="_blank" rel="noopener noreferrer">GitHub instructions</a>. Use <b>Open placement</b> to bring a result back here.</p>
       <p><b>Place PCM</b> uses the same four geometries. Choose a bundled code or paste Pauli rows. The solver keeps the matrix fixed and finds physical sites and contacts. Bridge and Mixed allow one or two extra bridge sites per check. A placement alone does not establish code distance.</p>
       <p><b>Auto PCM</b> ranks catalogue matrices by kd²/n. Bridge, Tangled and Mixed can use checks above weight 6 when their combined neighborhoods reach enough data. The displayed limit is an upper bound for one check. The solver still has to place every check together. Use Search options to set lower weight or data limits.</p>

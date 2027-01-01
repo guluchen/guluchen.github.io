@@ -1,11 +1,11 @@
-import { workerTask } from "../worker-task.js?v=20261223-placement1";
+import { workerTask } from "../worker-task.js?v=space1";
 import { setupNoiseForm, formNoise, updateNoiseForm, restoreNoise, resetCustom } from "./noise-form.js?v=device1";
 import { installDevice } from "./device-form.js?v=device1";
 import { isDevice } from "./device-noise.js?v=device1";
 import { scientific } from "./probability.js?v=curve1";
 import { sweepValues, atProbability, matchingEstimates, curveData, curveCSV } from "./ler-curve.js?v=device1";
 import { lerPlot } from "./ler-plot.js?v=device1";
-import { kinds, title, codeLabel, methods, candidates, graphInfo, noResult } from "./pcm.js?v=place1";
+import { kinds, title, codeLabel, methods, candidates, graphInfo, noResult } from "./pcm.js?v=space1";
 import { capacityProblem, routeLimits } from "./place-index.js?v=budget1";
 import { makePlan, protocols, verifyAlignment } from "./planner.js?v=device1";
 import { openReferences } from "./references.js?v=device1";
@@ -19,12 +19,12 @@ import { encoderView, inputSummary } from "./encoder-view.js?v=device1";
 import { routedInput, verificationCount } from "./verification.js?v=device1";
 import { $, all, el, icon, icons, routeIcon, show, enableGroup, download, saveJSON, basename, pill, options, number } from "./ui.js";
 import { network } from "./graph.js?v=enc1";
-import { summary, matrix, references, circuitView, showAnalysis, codeParameters, showDistances, preparationLabels } from "./views.js?v=device1";
+import { summary, matrix, references, circuitView, showAnalysis, codeParameters, showDistances, preparationLabels } from "./views.js?v=space1";
 import { importPlacement, savedPreparation } from "./project.js?v=shared1";
-import { sizeRange, rangeProblem, searchSizes, attemptLabels, solverAttempt, searchDefaults } from "./size-search.js?v=grid20";
+import { sizeRange, rangeProblem, searchSizes, attemptLabels, solverAttempt, searchDefaults } from "./size-search.js?v=space1";
 
 const site=document.documentElement.dataset, catalogue=site.catalog==="true";
-const solveURL=new URL("../"+site.worker+"?v=budget1",import.meta.url);
+const solveURL=new URL("../"+site.worker+"?v=space1",import.meta.url);
 const analysisURL=new URL("./analysis-worker.js?v=device1",import.meta.url);
 const forms=["","synthesis","encoding","extraction","analysis"];
 const titles=["","PCM & placement","Encoding","Syndrome extraction","Analysis"];
@@ -60,7 +60,8 @@ const memoryPlan=()=>({...plan,probes,preparation:preparation(),
   ...(routedInput(preparation()) || isDevice($("noiseModel").value)?{hw:hardware}:{})});
 const candidate=()=>list[index];
 const synthesizing=()=>$("synthesis").elements.task.value==="synth";
-const increasing=()=>synthesizing() && !$("fixedSize").checked;
+const usingSpace=()=>synthesizing() && $("engine").value==="space";
+const increasing=()=>synthesizing() && !usingSpace() && !$("fixedSize").checked;
 const selectedMethod=()=>$("synthesis").elements.method.value;
 const plot=network(focusSite);
 const timeline=circuitView();
@@ -334,6 +335,7 @@ const editedInputs=new Set();
 let gridPreset;
 const gridSynthesis=()=>synthesizing() && hardware?.graph.id==="grid-5x5";
 function applyDefaults() {
+  if(usingSpace()) return;
   const grid=gridSynthesis(), defaults=searchDefaults(selectedMethod(),grid);
   if(!editedInputs.size) gridPreset=null;
   const values=grid ? (gridPreset ??= defaults) : defaults;
@@ -383,39 +385,48 @@ function autoHint(method) {
 }
 
 function updateForm() {
-  const synth=synthesizing(), method=selectedMethod();
+  const synth=synthesizing(), method=selectedMethod(), space=usingSpace(), sat=synth && !space;
+  enableGroup("engineField",synth);
+  show("spaceHint",space);
+  $("searchLimits").classList.toggle("space",space);
+  enableGroup("sharingField",!space);
+  enableGroup("advancedFields",!space);
   const auto=!synth && $("matrix").value===automatic;
   enableGroup("knownCode",!synth);
   enableGroup("paste",!synth && $("matrix").value==="custom");
   $("matrixText").required=!$("paste").hidden;
   enableGroup("minima",synth || auto);
-  show("autoInfo",auto); show("searchHint",synth);
+  enableGroup("logicalField",sat || auto);
+  show("autoInfo",auto); show("searchHint",sat);
   enableGroup("autoWeightField",auto);
   enableGroup("autoDataField",auto);
   if(auto) autoHint(method);
   const bridges=method==="bridge" || method==="mixed";
-  enableGroup("treeField",synth && bridges);
+  enableGroup("treeField",sat && bridges);
   enableGroup("bridgeField",!synth && bridges);
   $("timeFields").classList.toggle("time-only",!synth && !bridges);
-  enableGroup("fixedField",synth);
+  enableGroup("fixedField",sat);
   enableGroup("localSearch",synth);
-  enableGroup("mField",synth && !increasing());
+  enableGroup("mField",sat && !increasing());
   $("nLabel").textContent=increasing() ? "Min. data" : "Data qubits";
   $("timeLabel").textContent=increasing() ? "Seconds per n" : "Time limit (s)";
   const cap=$("weight").value;
   const details=[];
-  if((synth || auto) && $("css").checked) details.push("CSS checks only");
+  if((sat || auto) && $("css").checked) details.push("CSS checks only");
   sharingHint();
-  if($n("maxSharedAncilla")>0 && $("maxSharedAncilla").validity.valid)
+  if(!space && $n("maxSharedAncilla")>0 && $("maxSharedAncilla").validity.valid)
     details.push("Sharing limit "+$n("maxSharedAncilla"));
-  if(synth && cap) details.push("Max. weight "+cap);
-  $("methodInfo").textContent=info[method]+(details.length ? " "+details.join(" · ")+".":"");
-  show("manualSearch",synth && editedInputs.size>0);
+  if(sat && cap) details.push("Max. weight "+cap);
+  const geometry=space && method==="bridge" ?
+    "Allow two adjacent ancillas per check. Direct checks are allowed." : info[method];
+  $("methodInfo").textContent=geometry+(details.length ? " "+details.join(" · ")+".":"");
+  show("manualSearch",sat && editedInputs.size>0);
   $("resetSearchLabel").textContent=gridSynthesis() ? "Restore "+title(method)+" defaults" : "Restore defaults";
-  show("cssField",synth || auto);
-  $("css").disabled=!synth && !auto;
-  for (const label of all(".synth-only")) { label.hidden=!synth; label.querySelector("input").disabled=!synth; }
+  show("cssField",sat || auto);
+  $("css").disabled=!sat && !auto;
+  for (const label of all(".synth-only")) { label.hidden=!sat; label.querySelector("input").disabled=!sat; }
   $("dMin").min=synth ? "2" : "1";
+  if(space) $("dMin").max="400"; else $("dMin").removeAttribute("max");
   $("kMin").max=synth ? "254" : "255";
   renderControls();
 }
@@ -458,6 +469,13 @@ function showSweep(sweep) {
 }
 
 function searchRequest() {
+  if(usingSpace()) {
+    const method=selectedMethod();
+    return {mode:"synth",graph:hardware.graph.id,el:hardware.el,timeout_secs:$n("time"),
+      k_min:1,max_shared_ancilla:0,flags_per_ancilla:0,css:false,
+      bridge_qubits:Number(method==="bridge" || method==="mixed"),
+      synth:{engine:"space",method,d_min:$n("dMin")}};
+  }
   const synth=synthesizing();
   const req={mode:synth?"synth":"place", graph:hardware.graph.id,el:hardware.el,
     css:!$("css").disabled && $("css").checked, max_shared_ancilla:$n("maxSharedAncilla"),
@@ -493,7 +511,9 @@ function solve() {
     const problem=capacityProblem(request.matrix_text,hardware);
     if(problem) {error(Error(problem));return;}
   }
-  return job(request.mode==="synth" ? "Solving PCM and placement" : "Placing checks",async(signal,update) => {
+  const label=usingSpace() ? "SPACE · searching for d ≥ "+request.synth.d_min :
+    request.mode==="synth" ? "Solving PCM and placement" : "Placing checks";
+  return job(label,async(signal,update) => {
     const sweepMode=increasing();
     const attempt=solverAttempt(solveURL,{sweepMode,signal,update});
     let result,sweep;
@@ -799,7 +819,7 @@ function codeRecord(p) {
   if(proof) return proof;
   if(!p.d || !p.k) return;
   const method=p.distance_check;
-  if(method==="exact-pauli") return {kind:"code",method,tool:"EasyQECC synthesis",
+  if(method==="exact-pauli") return {kind:"code",method,tool:lastRequest?.synth?.engine==="space" ? "EasyQECC SPACE" : "EasyQECC synthesis",
     status:"exact",distance:p.d,lower_bound:p.d,upper_bound:p.d,pauli:p.logical};
   if(method==="bundled" || method==="catalog") return {kind:"code",method,tool:"PCM library",
     status:"exact",distance:p.d};
@@ -1055,7 +1075,7 @@ $("graph").onchange=()=>chooseGraph($("graph").value);
 $("synthesis").oninput=e=>{
   if(busy || ["graph","matrixFile"].includes(e.target.id)) return;
   const {name,id}=e.target;
-  if(name==="method" || name==="task") applyDefaults();
+  if(name==="method" || name==="task" || name==="engine") applyDefaults();
   else if(Object.hasOwn(searchDefaults(selectedMethod(),gridSynthesis()),id)) {
     editedInputs.add(id);
     if(id==="fixedSize" && $("fixedSize").checked) {
@@ -1285,6 +1305,7 @@ async function init() {
       return;
     }
   }
+  if(params.get("engine")==="sat") $("engine").value="sat";
   const method=params.get("method");
   if(methods.includes(method)) $("synthesis").elements.method.value=method;
   const desired=params.get("graph");
