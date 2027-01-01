@@ -13,8 +13,8 @@
     }
   </script>
   <link rel="icon" href="./studio/mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./studio/studio.css?v=space1">
-  <script type="module" src="./studio/app.js?v=space1"></script>
+  <link rel="stylesheet" href="./studio/studio.css?v=spaceflags1">
+  <script type="module" src="./studio/app.js?v=spaceflags1"></script>
 </head>
 <body>
   <header class="mast"><div class="wrap top">
@@ -112,8 +112,11 @@
                 <label id="logicalField">Min. logical <var>k</var><input type="number" id="kMin" name="k_min" min="1" required inputmode="numeric" value="1"></label>
                 <label>Min. distance <var>d</var><input type="number" id="dMin" name="d_min" min="2" required inputmode="numeric" value="3"></label>
               </div>
+              <label id="spaceFlagsField">Flags / check
+                <input id="spaceFlags" name="space_flags" type="number" value="0" min="0" max="255" step="1" inputmode="numeric" aria-describedby="spaceHint" required>
+              </label>
             </div>
-            <small id="spaceHint">Stop at the first code that meets <var>d</var>. SPACE chooses <var>n</var> and <var>k</var> ≥ 1. Each check has its own ancillas and no extra flags.</small>
+            <small id="spaceHint">SPACE chooses <var>n</var> and <var>k</var> ≥ 1 and stops at the first code meeting <var>d</var>. Each check gets its own ancillas and flags. Flags must connect directly to its primary ancilla.</small>
             <small id="sizeHint" hidden></small>
             <label id="treeField" hidden>Max. bridges per check
               <input id="extra" name="extra" type="number" min="1" max="255" value="1" required inputmode="numeric">
@@ -582,7 +585,9 @@
       <button class="square close" aria-label="Close guide"><span data-icon="close"></span></button></div>
     <div class="dialog-body">
       <h3>1 &nbsp; PCM &amp; placement</h3>
-      <p>Pick a chip, a measurement geometry and a minimum code distance. The default engine, <b>SPACE</b> (Stabilizer Placement by Anticommutation-guided Column Extension), builds the matrix and placement together. When two rows anticommute on the columns built so far, it looks for another shared contact to restore commutation.</p>
+      <p>Pick a chip, a measurement geometry and a minimum code distance. The graph shows how many direct neighbours a qubit can have. This counts hardware connections. For example, a 10 × 10 square grid has up to four neighbours per qubit and can host a distance-five code.</p>
+      <p>The default engine, <b>SPACE</b> (Stabilizer Placement by Anticommutation-guided Column Extension), builds the matrix and placement together. When two rows anticommute on the columns built so far, it looks for another shared contact to restore commutation.</p>
+      <p><b>Flags / check</b> defaults to 0. SPACE matches each check to the requested number of free neighbours of its primary ancilla. It can move earlier flags as the placement grows. Data, helpers and flags occupy separate sites. For an example, try a 5 × 5 grid with Bridge, minimum distance 3 and one flag per check. Verify the circuit separately in Extract.</p>
       <p>SPACE chooses the number of data qubits and checks, keeps at least one logical qubit and uses dedicated ancillas. Bridge allows one additional adjacent helper per check. Tangled requires two shared data contacts. A single time limit covers the search. It stops at the first code with <var>d</var> at least the requested value. The result gives that code’s distance. Larger distances may still be possible. A timeout leaves the question open.</p>
       <p>Choose <b>SAT</b> to set minimum values for <var>n</var>, <var>k</var> and <var>d</var>. Each size gets its own time and model budget. SAT chooses sites and Pauli rows together, using <var>m</var> = <var>n</var> − <var>k</var><sub>min</sub> checks. Actual <var>k</var> is <var>n</var> minus the binary stabilizer rank. The browser checks code distance using the exact Pauli search.</p>
       <p>SAT skips sizes below the quantum Singleton bound, then increases <var>n</var> by one until a size succeeds or the graph runs out of room for data, ancillas and flags. Open the size history for individual outcomes. Earlier timeouts leave the smallest feasible size unknown. For a single size, enable <b>Use fixed n and m</b> in Search options.</p>

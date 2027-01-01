@@ -99,7 +99,15 @@ export function assertPlacement(p, hw, request) {
       throw Error("Each check needs a valid set of sites, edges and Pauli contacts.");
     }
   }
-  const limit=request?.max_shared_ancilla ?? (request?.distinct_ancilla ? 0 : null);
+  const space=request?.synth?.engine==="space";
+  const limit=space ? 0 : request?.max_shared_ancilla ?? (request?.distinct_ancilla ? 0 : null);
+  if (space) {
+    const flags=request.flags_per_ancilla ?? 0;
+    if (!Number.isInteger(flags) || flags<0 || flags>255 || (request.max_shared_ancilla ?? 0)!==0 ||
+        routes.some(r => r.flags.length!==flags || r.sites.length>2)) {
+      throw Error("SPACE requires dedicated ancillas and the requested flag count on every check.");
+    }
+  }
   if (request?.place_method && (pcmMethod(p,request.place_method)!==request.place_method ||
       routes.some(r => r.tree.length > (request.bridge_qubits ?? 0) || r.flags.length !== (request.flags_per_ancilla ?? 0)))) {
     throw Error("Placement does not match the selected geometry, bridge budget or flag count.");
@@ -180,9 +188,9 @@ export function candidates(event, hw, knownDistance, request) {
     const p=list[0];
     if(event.synth?.engine!=="space" || event.synth.method!==request.synth.method ||
        event.synth.d_min!==request.synth.d_min || list.length>1 ||
+       (event.synth.flags_per_ancilla ?? 0)!==(request.flags_per_ancilla ?? 0) ||
        (p && (event.synth.counts?.stop!=="found" || p.k<1 || !Number.isInteger(p.d) ||
-         p.d<request.synth.d_min || pcmMethod(p,request.synth.method)!==request.synth.method ||
-         p.routes.some(r=>r.flags.length || r.sites.length>2)))) {
+         p.d<request.synth.d_min || pcmMethod(p,request.synth.method)!==request.synth.method))) {
       throw Error("The solver returned a result inconsistent with the SPACE request.");
     }
   }
@@ -195,7 +203,8 @@ export function candidates(event, hw, knownDistance, request) {
 export function noResult(event) {
   const stop = event.synth?.counts.stop ?? event.status;
   if (event.synth?.engine==="space") {
-    const target="d ≥ "+event.synth.d_min;
+    const f=event.synth.flags_per_ancilla ?? 0;
+    const target="d ≥ "+event.synth.d_min+(f?" with "+f+" dedicated flag"+(f===1?"":"s")+" per check":"");
     if(stop==="exhausted") return "SPACE completed the search. No code meets "+target+
       " on this graph with "+title(event.synth.method)+" and dedicated ancillas. Try a lower distance, a different geometry or SAT with sharing.";
     if(stop==="resource_limit") return "SPACE reached its resource limit. Feasibility is unknown. Try a sparser graph or Direct.";

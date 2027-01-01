@@ -5,7 +5,7 @@ import { isDevice } from "./device-noise.js?v=device1";
 import { scientific } from "./probability.js?v=curve1";
 import { sweepValues, atProbability, matchingEstimates, curveData, curveCSV } from "./ler-curve.js?v=device1";
 import { lerPlot } from "./ler-plot.js?v=device1";
-import { kinds, title, codeLabel, methods, candidates, graphInfo, noResult } from "./pcm.js?v=space1";
+import { kinds, title, codeLabel, methods, candidates, graphInfo, noResult } from "./pcm.js?v=spaceflags1";
 import { capacityProblem, routeLimits } from "./place-index.js?v=budget1";
 import { makePlan, protocols, verifyAlignment } from "./planner.js?v=device1";
 import { openReferences } from "./references.js?v=device1";
@@ -18,13 +18,13 @@ import { adaptiveMemoryQasm, extractionQasm, inputQasm } from "./openqasm.js?v=d
 import { encoderView, inputSummary } from "./encoder-view.js?v=device1";
 import { routedInput, verificationCount } from "./verification.js?v=device1";
 import { $, all, el, icon, icons, routeIcon, show, enableGroup, download, saveJSON, basename, pill, options, number } from "./ui.js";
-import { network } from "./graph.js?v=enc1";
-import { summary, matrix, references, circuitView, showAnalysis, codeParameters, showDistances, preparationLabels } from "./views.js?v=space1";
-import { importPlacement, savedPreparation } from "./project.js?v=shared1";
+import { network } from "./graph.js?v=spaceflags1";
+import { summary, matrix, references, circuitView, showAnalysis, codeParameters, showDistances, preparationLabels } from "./views.js?v=spaceflags1";
+import { importPlacement, savedPreparation } from "./project.js?v=spaceflags1";
 import { sizeRange, rangeProblem, searchSizes, attemptLabels, solverAttempt, searchDefaults } from "./size-search.js?v=space1";
 
 const site=document.documentElement.dataset, catalogue=site.catalog==="true";
-const solveURL=new URL("../"+site.worker+"?v=space1",import.meta.url);
+const solveURL=new URL("../"+site.worker+"?v=spaceflags1",import.meta.url);
 const analysisURL=new URL("./analysis-worker.js?v=device1",import.meta.url);
 const forms=["","synthesis","encoding","extraction","analysis"];
 const titles=["","PCM & placement","Encoding","Syndrome extraction","Analysis"];
@@ -391,6 +391,7 @@ function updateForm() {
   $("searchLimits").classList.toggle("space",space);
   enableGroup("sharingField",!space);
   enableGroup("advancedFields",!space);
+  enableGroup("spaceFlagsField",space);
   const auto=!synth && $("matrix").value===automatic;
   enableGroup("knownCode",!synth);
   enableGroup("paste",!synth && $("matrix").value==="custom");
@@ -472,7 +473,7 @@ function searchRequest() {
   if(usingSpace()) {
     const method=selectedMethod();
     return {mode:"synth",graph:hardware.graph.id,el:hardware.el,timeout_secs:$n("time"),
-      k_min:1,max_shared_ancilla:0,flags_per_ancilla:0,css:false,
+      k_min:1,max_shared_ancilla:0,flags_per_ancilla:$n("spaceFlags"),css:false,
       bridge_qubits:Number(method==="bridge" || method==="mixed"),
       synth:{engine:"space",method,d_min:$n("dMin")}};
   }

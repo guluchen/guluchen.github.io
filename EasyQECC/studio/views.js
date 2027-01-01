@@ -1,7 +1,7 @@
 import { $, button, el, icon, metric, note, number, pill, rate, show } from "./ui.js?v=shots1";
 import { flippedLogicals, targetState } from "./memory-bases.js?v=wires1";
 import { drawTrace } from "./circuit-trace.js?v=wires1";
-import { codeLabel, kinds, title, sharingUsage } from "./pcm.js?v=place1";
+import { codeLabel, kinds, title, sharingUsage } from "./pcm.js?v=spaceflags1";
 import { decoders, zeroFailureSamples } from "./decode.js?v=wide1";
 import { papers } from "./papers.js?v=device1";
 import { labels, nativeGate } from "./noise.js?v=device1";
@@ -29,10 +29,13 @@ export function summary(candidates,index,report,select) {
   const info=el("div","code-info");
   const count = kinds(p).map(kind => p.routes.filter(r => r.kind === kind).length+" "+title(kind)).join(" · ");
   info.append(el("span","",count));
+  const totalFlags=new Set(p.routes.flatMap(r=>r.flags)).size;
+  if(totalFlags) info.append(el("span","",totalFlags+" flag "+(totalFlags===1?"qubit":"qubits")));
   const s=report?.synth;
   if (s?.engine==="space") {
     const time=s.elapsed_ms<1 ? "<1 ms" : s.elapsed_ms<1000 ? s.elapsed_ms+" ms" : (s.elapsed_ms/1000).toFixed(2)+" s";
     info.append(el("span","","SPACE · "+number(s.counts.nodes)+" nodes · "+time));
+    if(s.flags_per_ancilla) info.append(el("span","",number(s.counts.flag_checks)+" matching checks · "+number(s.counts.flag_prunes)+" branches pruned for flags"));
   } else if (s) info.append(el("span","",number(s.stats.trials)+(s.stats.trials===1 ? " SAT model · " : " SAT models · ")+(s.elapsed_ms/1000).toFixed(2)+" s"));
   const {shared,peak}=sharingUsage(p);
   const usage=el("span","",shared ?

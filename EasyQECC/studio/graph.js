@@ -168,7 +168,9 @@ export function network(inspect) {
       if (role.includes(key)) legend.append(describe(key,roles[key]));
     }
     else {
-      legend.append(describe("site","Qubit"),describe("line","Coupler"),el("span","degree","Max degree "+hw.degree));
+      const degree=el("span","degree","Up to "+hw.degree+" direct "+(hw.degree===1?"neighbour":"neighbours")+" per qubit");
+      degree.title="Maximum number of adjacent qubits in the graph. Code distance d is a separate property of the PCM.";
+      legend.append(describe("site","Qubit"),describe("line","Coupler"),degree);
     }
     if (hw.groups.length) legend.append(describe("optional","Optional"));
     show("graphTag",check != null || site != null);
