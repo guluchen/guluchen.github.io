@@ -1,7 +1,7 @@
 import { $, button, el, icon, metric, note, number, pill, rate, show } from "./ui.js?v=shots1";
 import { flippedLogicals, targetState } from "./memory-bases.js?v=wires1";
 import { drawTrace } from "./circuit-trace.js?v=wires1";
-import { codeLabel, kinds, title, sharingUsage } from "./pcm.js?v=spaceflags1";
+import { codeLabel, kinds, title, sharingUsage } from "./pcm.js?v=spacecss1";
 import { decoders, zeroFailureSamples } from "./decode.js?v=wide1";
 import { papers } from "./papers.js?v=device1";
 import { labels, nativeGate } from "./noise.js?v=device1";
@@ -34,7 +34,7 @@ export function summary(candidates,index,report,select) {
   const s=report?.synth;
   if (s?.engine==="space") {
     const time=s.elapsed_ms<1 ? "<1 ms" : s.elapsed_ms<1000 ? s.elapsed_ms+" ms" : (s.elapsed_ms/1000).toFixed(2)+" s";
-    info.append(el("span","","SPACE · "+number(s.counts.nodes)+" nodes · "+time));
+    info.append(el("span","",(s.css_only?"SPACE · CSS only":"SPACE")+" · "+number(s.counts.nodes)+" nodes · "+time));
     if(s.flags_per_ancilla) info.append(el("span","",number(s.counts.flag_checks)+" matching checks · "+number(s.counts.flag_prunes)+" branches pruned for flags"));
   } else if (s) info.append(el("span","",number(s.stats.trials)+(s.stats.trials===1 ? " SAT model · " : " SAT models · ")+(s.elapsed_ms/1000).toFixed(2)+" s"));
   const {shared,peak}=sharingUsage(p);

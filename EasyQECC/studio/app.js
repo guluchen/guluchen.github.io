@@ -5,7 +5,7 @@ import { isDevice } from "./device-noise.js?v=device1";
 import { scientific } from "./probability.js?v=curve1";
 import { sweepValues, atProbability, matchingEstimates, curveData, curveCSV } from "./ler-curve.js?v=device1";
 import { lerPlot } from "./ler-plot.js?v=device1";
-import { kinds, title, codeLabel, methods, candidates, graphInfo, noResult } from "./pcm.js?v=spaceflags1";
+import { kinds, title, codeLabel, methods, candidates, graphInfo, noResult } from "./pcm.js?v=spacecss1";
 import { capacityProblem, routeLimits } from "./place-index.js?v=budget1";
 import { makePlan, protocols, verifyAlignment } from "./planner.js?v=device1";
 import { openReferences } from "./references.js?v=device1";
@@ -18,13 +18,13 @@ import { adaptiveMemoryQasm, extractionQasm, inputQasm } from "./openqasm.js?v=d
 import { encoderView, inputSummary } from "./encoder-view.js?v=device1";
 import { routedInput, verificationCount } from "./verification.js?v=device1";
 import { $, all, el, icon, icons, routeIcon, show, enableGroup, download, saveJSON, basename, pill, options, number } from "./ui.js";
-import { network } from "./graph.js?v=spaceflags1";
-import { summary, matrix, references, circuitView, showAnalysis, codeParameters, showDistances, preparationLabels } from "./views.js?v=spaceflags1";
-import { importPlacement, savedPreparation } from "./project.js?v=spaceflags1";
+import { network } from "./graph.js?v=spacecss1";
+import { summary, matrix, references, circuitView, showAnalysis, codeParameters, showDistances, preparationLabels } from "./views.js?v=spacecss1";
+import { importPlacement, savedPreparation } from "./project.js?v=spacecss1";
 import { sizeRange, rangeProblem, searchSizes, attemptLabels, solverAttempt, searchDefaults } from "./size-search.js?v=space1";
 
 const site=document.documentElement.dataset, catalogue=site.catalog==="true";
-const solveURL=new URL("../"+site.worker+"?v=spaceflags1",import.meta.url);
+const solveURL=new URL("../"+site.worker+"?v=spacecss1",import.meta.url);
 const analysisURL=new URL("./analysis-worker.js?v=device1",import.meta.url);
 const forms=["","synthesis","encoding","extraction","analysis"];
 const titles=["","PCM & placement","Encoding","Syndrome extraction","Analysis"];
@@ -392,6 +392,7 @@ function updateForm() {
   enableGroup("sharingField",!space);
   enableGroup("advancedFields",!space);
   enableGroup("spaceFlagsField",space);
+  enableGroup("spaceCssField",space);
   const auto=!synth && $("matrix").value===automatic;
   enableGroup("knownCode",!synth);
   enableGroup("paste",!synth && $("matrix").value==="custom");
@@ -473,7 +474,7 @@ function searchRequest() {
   if(usingSpace()) {
     const method=selectedMethod();
     return {mode:"synth",graph:hardware.graph.id,el:hardware.el,timeout_secs:$n("time"),
-      k_min:1,max_shared_ancilla:0,flags_per_ancilla:$n("spaceFlags"),css:false,
+      k_min:1,max_shared_ancilla:0,flags_per_ancilla:$n("spaceFlags"),css:$("spaceCss").checked,
       bridge_qubits:Number(method==="bridge" || method==="mixed"),
       synth:{engine:"space",method,d_min:$n("dMin")}};
   }
@@ -1047,8 +1048,29 @@ async function parseGraph(id,el,signal) {
   return graphInfo(graph,el);
 }
 function installGraph(hw,label) {
+  // Only trust catalogue metadata for an unchanged preset, including on import.
+  hw.azure=graphs.find(g=>g.id===hw.graph.id && g.el===hw.el)?.azure;
   hardware=hw; graphName=label;
   installDevice(hw);
+  const summary=$("deviceGraphNotes").querySelector("summary");
+  summary.textContent="Topology and calibration";
+  if(hw.azure) {
+    const {target,kind,retired}=hw.azure;
+    const vendor=target.split(".")[0];
+    const ions=kind==="all-to-all";
+    const source=el("a","","Azure target details");
+    source.href="https://learn.microsoft.com/en-us/azure/quantum/provider-"+vendor;
+    source.target="_blank";source.rel="noopener noreferrer";
+    summary.textContent=retired ? "Retired target · connectivity" :
+      ions ? "Azure Quantum · all-to-all" : "Azure Quantum · design topology";
+    const text=ions ?
+      "Any pair can interact. The ring is a schematic. Edges indicate gate access, with no timing or parallelism guarantee." :
+      "Rigetti’s April 2026 topology diagram (p. 3) includes qubit 8. The separate 107-qubit Braket graph omits it.";
+    const status=retired ? "IonQ has retired this target. Use it for historical comparisons only." :
+      "Check your workspace for access. EasyQECC simulates locally without live calibration.";
+    $("deviceGeometry").replaceChildren(el("code","",target)," · "+text+" "+status+" ",source);
+    show("deviceGraphNotes",true);
+  }
   noiseInputs();
   const sel=$("graph");
   if(hw.graph.id==="custom") {
@@ -1253,16 +1275,19 @@ upload("load","openProject",16000000,openPlacement);
 
 function graphMenu() {
   const featured=["grid-5x5","ibm-heavyhex-27","google-sycamore-23"];
-  const groups=new Map(["Featured","Hardware","Square grids","Other grids","Triangular & Trihex","Other graphs"]
+  const groups=new Map(["Featured","Hardware","Azure Quantum","Square grids","Other grids","Triangular & Trihex","Other graphs","Historical hardware"]
     .map(label=>{const group=el("optgroup");group.label=label;return [label,group];}));
   const ordered=featured.map(id=>graphs.find(g=>g.id===id)).concat(graphs.filter(g=>!featured.includes(g.id)));
-  for(const {id,label} of ordered) {
+  for(const {id,label,azure} of ordered) {
     // Keep the old rectangular preset's ID for previously exported projects.
-    const group=id==="iqm-garnet-20" ? "Other grids" :
+    const group=azure ? (azure.retired?"Historical hardware":"Azure Quantum") :
+      id==="iqm-garnet-20" ? "Other grids" :
       featured.includes(id) ? "Featured" : /^(ibm|iqm|rigetti|google)-/.test(id) ? "Hardware" :
       /^grid-(\d+)x\1$/.test(id) ? "Square grids" : id.startsWith("grid") ? "Other grids" :
       id.startsWith("tri") ? "Triangular & Trihex" : "Other graphs";
-    groups.get(group).append(new Option(label,id));
+    const display=azure ? label+" ("+azure.qubits+"q)" :
+      id==="rigetti-cepheus-1-108q" ? label+" · Braket (107q)" : label;
+    groups.get(group).append(new Option(display,id));
   }
   const grids=groups.get("Square grids");
   grids.replaceChildren(...[...grids.children].sort((a,b)=>a.value.localeCompare(b.value,"en",{numeric:true})));
@@ -1281,7 +1306,7 @@ async function init() {
     ...builtins.map(([id,label])=>[id,label]),["custom","Paste or open a PCM…"],
   ],catalogue ? automatic : builtins[0][0]);
   updateForm();
-  const response=await fetch(new URL("./graphs.json?v=braket1",import.meta.url));
+  const response=await fetch(new URL("./graphs.json?v=azure1",import.meta.url));
   if(!response.ok) throw Error("Could not load the hardware graph collection. Reload to retry.");
   graphs=await response.json();
   graphMenu();

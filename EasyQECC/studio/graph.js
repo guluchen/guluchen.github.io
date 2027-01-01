@@ -31,7 +31,8 @@ export function coordsFor(hw,width,height) {
     const d = Math.hypot(points[i][0]-points[j][0],points[i][1]-points[j][1]);
     if (d && d < nearest) nearest = d;
   }
-  return { points, radius:Math.max(2.6,Math.min(21,nearest*0.25,width/20)) };
+  const fill=hw.azure?.kind==="all-to-all" ? 0.39 : 0.25;
+  return { points, radius:Math.max(2.6,Math.min(21,nearest*fill,width/20)) };
 }
 
 const roles = {data:"Data", root:"Syndrome", bridge:"Bridge", shared:"Syndrome / bridge", tangled:"Tangled", flag:"Flag", idle:"Idle", site:"Qubit"};
@@ -88,6 +89,7 @@ export function network(inspect) {
   function draw() {
     if (!view || !board.clientWidth) return;
     const {hw,p,check,site,graphName,flags} = view;
+    const allPairs=hw.azure?.kind==="all-to-all";
     width=graph.clientWidth; height=graph.clientHeight;
     graph.setAttribute("viewBox","0 0 "+width+" "+height);
     const {points, radius:r} = coordsFor(hw,width,height);
@@ -135,6 +137,12 @@ export function network(inspect) {
       const which=active ? "on" : p || marked.size ? "idle" : "";
       const [x1,y1]=points[u], [x2,y2]=points[v];
       const attrs={x1,y1,x2,y2,class:"link "+which,"stroke-width":Math.max(1,Math.min(active ? 3.4 : 2.5,r*0.19))};
+      // Keep every available pair inspectable without letting a dense
+      // background obscure a selected qubit or an actual check route.
+      if(allPairs && !active) {
+        attrs.opacity=p || marked.size ? 0.025 : 0.14;
+        attrs["stroke-width"]=0.9;
+      }
       if (!hw.hard.has(key)) attrs["stroke-dasharray"]="4 4";
       (active ? foreground : background).append(svg("line",attrs));
     }
@@ -160,7 +168,8 @@ export function network(inspect) {
     layer.replaceChildren(background,foreground,nodes);
     position();
     $("graphTitle").textContent = p ? "Qubit placement" : "Connectivity graph";
-    $("graphLabel").textContent=graphName+" · "+hw.N+" qubits · "+hw.edges.length+" couplers";
+    $("graphLabel").textContent=graphName+" · "+hw.N+" qubits · "+hw.edges.length+
+      (allPairs?" gate pairs":hw.azure?" design links":" couplers");
     graph.setAttribute("aria-label", $("graphLabel").textContent);
     const legend = $("legend");
     legend.replaceChildren();
@@ -170,7 +179,8 @@ export function network(inspect) {
     else {
       const degree=el("span","degree","Up to "+hw.degree+" direct "+(hw.degree===1?"neighbour":"neighbours")+" per qubit");
       degree.title="Maximum number of adjacent qubits in the graph. Code distance d is a separate property of the PCM.";
-      legend.append(describe("site","Qubit"),describe("line","Coupler"),degree);
+      if(allPairs) degree.textContent="All-to-all · "+hw.degree+" partners per qubit";
+      legend.append(describe("site","Qubit"),describe("line",allPairs?"Gate pair":"Coupler"),degree);
     }
     if (hw.groups.length) legend.append(describe("optional","Optional"));
     show("graphTag",check != null || site != null);

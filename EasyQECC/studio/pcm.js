@@ -102,6 +102,9 @@ export function assertPlacement(p, hw, request) {
   const space=request?.synth?.engine==="space";
   const limit=space ? 0 : request?.max_shared_ancilla ?? (request?.distinct_ancilla ? 0 : null);
   if (space) {
+    if (request.css && (!p.css || pcm.some(s=>!/^([IX]+|[IZ]+)$/.test(s)))) {
+      throw Error("CSS checks only requires every SPACE row to use a single Pauli type, X or Z.");
+    }
     const flags=request.flags_per_ancilla ?? 0;
     if (!Number.isInteger(flags) || flags<0 || flags>255 || (request.max_shared_ancilla ?? 0)!==0 ||
         routes.some(r => r.flags.length!==flags || r.sites.length>2)) {
@@ -189,6 +192,7 @@ export function candidates(event, hw, knownDistance, request) {
     if(event.synth?.engine!=="space" || event.synth.method!==request.synth.method ||
        event.synth.d_min!==request.synth.d_min || list.length>1 ||
        (event.synth.flags_per_ancilla ?? 0)!==(request.flags_per_ancilla ?? 0) ||
+       (event.synth.css_only ?? false)!==(request.css ?? false) ||
        (p && (event.synth.counts?.stop!=="found" || p.k<1 || !Number.isInteger(p.d) ||
          p.d<request.synth.d_min || pcmMethod(p,request.synth.method)!==request.synth.method))) {
       throw Error("The solver returned a result inconsistent with the SPACE request.");
@@ -204,7 +208,8 @@ export function noResult(event) {
   const stop = event.synth?.counts.stop ?? event.status;
   if (event.synth?.engine==="space") {
     const f=event.synth.flags_per_ancilla ?? 0;
-    const target="d ≥ "+event.synth.d_min+(f?" with "+f+" dedicated flag"+(f===1?"":"s")+" per check":"");
+    const target="d ≥ "+event.synth.d_min+(event.synth.css_only?" under the CSS constraint":"")+
+      (f?" with "+f+" dedicated flag"+(f===1?"":"s")+" per check":"");
     if(stop==="exhausted") return "SPACE completed the search. No code meets "+target+
       " on this graph with "+title(event.synth.method)+" and dedicated ancillas. Try a lower distance, a different geometry or SAT with sharing.";
     if(stop==="resource_limit") return "SPACE reached its resource limit. Feasibility is unknown. Try a sparser graph or Direct.";

@@ -26,8 +26,16 @@ choose any of these routes per check. Direct rows remain legal in all modes.
 SPACE chooses the number of data sites and checks, encodes at least one
 logical qubit and reserves each helper for one check. Each search has one
 time budget (default 30 seconds). Select **Search engine → SAT** for explicit
-sizes, CSS-only rows, shared ancillas or flags, or several solutions.
+sizes, sharing limits or several solutions.
 **Place PCM** retains its separate solver for existing codes.
+
+**CSS checks only** is optional. When enabled, SPACE requires every
+stabilizer to be X-type or Z-type. It rejects three-axis columns and
+inconsistent row types while extending the PCM. A column may still swap
+X and Z when constructing the final CSS representative. This requirement
+never relaxes. It applies to each resulting stabilizer, including the
+product of local factors in a Tangled check. To combine both constraints,
+try IQM Emerald 54, Bridge, minimum distance 3 and one flag per check.
 
 **Flags / check** defaults to zero. Try Bridge on the 5 × 5 grid with
 minimum distance 3 and one flag per check. SPACE maintains a bipartite
@@ -41,6 +49,38 @@ further, so SPACE backtracks. Search statistics count matching checks
 and branches rejected by flag constraints, including site capacity.
 The placement reserves the wires. Fault tolerance still depends on
 the extraction protocol, order of gates and decoder.
+
+## Azure Quantum graphs
+
+Open **PCM → Connectivity graph → Azure Quantum**. Expand the note next
+to the graph selector for the Azure target ID and documentation.
+
+| Target | Sites | Pairs | Interpretation |
+| --- | ---: | ---: | --- |
+| [IonQ Forte 1](https://guluchen.github.io/EasyQECC/?graph=ionq-forte-1) and [Forte Enterprise 1](https://guluchen.github.io/EasyQECC/?graph=ionq-forte-enterprise-1) | 36 each | 630 | [IonQ gate access](https://learn.microsoft.com/en-us/azure/quantum/provider-ionq) |
+| [Quantinuum H2-1](https://guluchen.github.io/EasyQECC/?graph=quantinuum-h2-1) and [H2-2](https://guluchen.github.io/EasyQECC/?graph=quantinuum-h2-2) | 56 each | 1,540 | [Quantinuum gate access](https://learn.microsoft.com/en-us/azure/quantum/provider-quantinuum) |
+| [Rigetti Cepheus-1-108Q](https://guluchen.github.io/EasyQECC/?graph=rigetti-cepheus-1-108q-azure) | 108 | 195 | [Azure target](https://learn.microsoft.com/en-us/azure/quantum/provider-rigetti), nominal design |
+
+Ion-trap presets draw all possible two-qubit gate pairs on a schematic ring.
+Select a qubit to see its partners. The graph leaves timing, parallelism
+and routing inside the ion trap unspecified. On complete graphs, SPACE
+can permute unused sites. It tries progressively larger subsets and keeps
+the assignments of all active checks distinct. Direct checks already
+reach every other site, so a Bridge or Mixed search can return all Direct
+checks. Try Direct with minimum distance 3, CSS enabled and one flag per
+check for an example with dedicated flags.
+
+For Rigetti, the April 2026 *108Q Spec Sheet*, page 3, shows 195 adjacent
+pairs in a 9 × 12 array. We count the depicted pairs independently of
+the component count on page 1. The [Braket snapshot](https://guluchen.github.io/EasyQECC/?graph=rigetti-cepheus-1-108q)
+has 107 sites and 193 links, omitting site 8 and its two links. Its
+calibration stays attached to that snapshot.
+
+These are local graph presets. Target availability depends on the Azure
+workspace and region. The presets provide no live availability, calibration
+or job submission. **Historical hardware** includes the [retired IonQ Aria 1](https://docs.ionq.com/user-manual/backends)
+for comparison. [Pasqal’s analog targets](https://learn.microsoft.com/en-us/azure/quantum/provider-pasqal)
+use programmable atomic registers and pulses, outside the fixed gate graph model.
 
 ## Choose a square grid
 

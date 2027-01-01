@@ -780,8 +780,8 @@ function fillPresetSelect() {
   const sel = el("presetSelect");
   const prev = sel.value;
   sel.innerHTML = "";
-  const groups = { vendor: "Vendor (superconducting)", local: "Local lattices" };
-  for (const g of ["vendor", "local"]) {
+  const groups = { vendor: "Vendor (superconducting)", azure: "Azure Quantum", archive: "Historical hardware", local: "Local lattices" };
+  for (const g of Object.keys(groups)) {
     const optgroup = document.createElement("optgroup");
     optgroup.label = groups[g];
     for (const p of state.presets.filter((x) => x.group === g)) {
@@ -824,7 +824,7 @@ async function refreshCatalog() {
   }
   state.backend = data?.presets ? "http" : "wasm";
   try {
-    data ??= await fetchJson("presets.json?v=braket1");
+    data ??= await fetchJson("presets.json?v=azure1");
     if (!Array.isArray(data.presets) || !data.presets.length) throw new Error("Missing graph list");
     state.presets = data.presets;
     el("retryCatalog").hidden = true;
@@ -908,7 +908,9 @@ async function loadGraph(id, run = null) {
     if (!fresh()) return;
     if (g.el) state.graphEl[id] = g.el;
     else if (state.graphEl[id]) g.el = state.graphEl[id];
-    setLiveGraph(g, `${g.name || id}  ·  ${g.n_vertices} qubits  ·  ${g.edges.length} couplers`, id);
+    const links = /^(ionq|quantinuum)-/.test(id) ? "gate pairs"
+      : id === "rigetti-cepheus-1-108q-azure" ? "design links" : "couplers";
+    setLiveGraph(g, `${g.name || id}  ·  ${g.n_vertices} qubits  ·  ${g.edges.length} ${links}`, id);
     if (custom) {
       liveLog(`Loaded custom graph: ${g.n_vertices} qubits, ${g.edges.length} couplers.`, "ok");
       if (!coordsFromElText(text, g.vertices)) {
@@ -1245,10 +1247,13 @@ function draw() {
       ctx.strokeStyle = COLORS.edge;
       ctx.lineWidth = large ? 1.0 : 1.4;
     }
+    const faint = !isHover && !isUsed && /^(ionq|quantinuum)-/.test(g.id);
+    if (faint) ctx.globalAlpha = used.size ? 0.04 : 0.16;
     ctx.beginPath();
     ctx.moveTo(x0, y0);
     ctx.lineTo(x1, y1);
     ctx.stroke();
+    if (faint) ctx.globalAlpha = 1;
   }
 
   if (focused.length === 2 && focused.every(v => coords[v])) {
