@@ -30,7 +30,10 @@ export function summary(candidates,index,report,select) {
   const count = kinds(p).map(kind => p.routes.filter(r => r.kind === kind).length+" "+title(kind)).join(" · ");
   info.append(el("span","",count));
   const s=report?.synth;
-  if (s) info.append(el("span","",number(s.stats.trials)+(s.stats.trials===1 ? " SAT model · " : " SAT models · ")+(s.elapsed_ms/1000).toFixed(2)+" s"));
+  if (s?.engine==="space") {
+    const time=s.elapsed_ms<1 ? "<1 ms" : s.elapsed_ms<1000 ? s.elapsed_ms+" ms" : (s.elapsed_ms/1000).toFixed(2)+" s";
+    info.append(el("span","","SPACE · "+number(s.counts.nodes)+" nodes · "+time));
+  } else if (s) info.append(el("span","",number(s.stats.trials)+(s.stats.trials===1 ? " SAT model · " : " SAT models · ")+(s.elapsed_ms/1000).toFixed(2)+" s"));
   const {shared,peak}=sharingUsage(p);
   const usage=el("span","",shared ?
     shared+" shared "+(shared===1 ? "site" : "sites")+" · Peak use "+peak+" checks per site" :
